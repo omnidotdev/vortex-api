@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   IDP_EVENT_TRANSFORM,
   aetherSubscriptions,
+  beaconSubscriptions,
   eyrieSubscriptions,
   fractalSubscriptions,
   heraldMemberSubscriptions,
@@ -70,6 +71,25 @@ describe("Keystone and Fractal identity subscriptions", () => {
       typePattern: "gatekeeper.organization.deleted",
       targetUrl: "https://api.fractal.omni.dev/webhooks/idp",
       hmacSecret: "f-secret",
+    });
+  });
+
+  test("Beacon's gateway gets account deletions only, under /api", () => {
+    const subs = beaconSubscriptions({
+      gatewayUrl: "https://gateway.beacon.omni.dev/",
+      secret: "b-secret",
+    });
+
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).toMatchObject({
+      name: "beacon-idp-user-deleted",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl: "https://gateway.beacon.omni.dev/api/webhooks/idp",
+      hmacSecret: "b-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
     });
   });
 
