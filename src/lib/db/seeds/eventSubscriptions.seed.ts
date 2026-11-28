@@ -2,6 +2,8 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import {
   AETHER_IDP_WEBHOOK_SECRET,
+  BEACON_GATEWAY_URL,
+  BEACON_IDP_WEBHOOK_SECRET,
   BIFROST_API_URL,
   BIFROST_BILLING_WEBHOOK_SECRET,
   BIFROST_IDP_WEBHOOK_SECRET,
@@ -542,6 +544,30 @@ export const eyrieSubscriptions = ({
   });
 
 /**
+ * Beacon: a deleted account's chat history, memories, and settings are deleted
+ * by the gateway, whose webhooks live under `/api`. The secret is the
+ * gateway's IDP_WEBHOOK_SECRET
+ */
+export const beaconSubscriptions = ({
+  gatewayUrl,
+  secret,
+}: {
+  gatewayUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "beacon",
+    apiUrl: `${gatewayUrl.replace(/\/+$/, "")}/api`,
+    secret,
+    events: [
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete the account's chat history, memories, and settings",
+      },
+    ],
+  });
+
+/**
  * Products whose `/webhooks/idp` deletes what they keep for a deleted
  * workspace, each receiving only `gatekeeper.organization.deleted`. `secret`
  * must equal the product's own identity webhook secret (`receiverSecret`); a
@@ -818,6 +844,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "FRACTAL_API_URL / FRACTAL_IDP_WEBHOOK_SECRET not set, Fractal workspace-deletion delivery disabled",
+    );
+  }
+
+  if (BEACON_GATEWAY_URL && BEACON_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...beaconSubscriptions({
+        gatewayUrl: BEACON_GATEWAY_URL,
+        secret: BEACON_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "BEACON_GATEWAY_URL / BEACON_IDP_WEBHOOK_SECRET not set, Beacon account-deletion delivery disabled",
     );
   }
 

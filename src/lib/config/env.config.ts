@@ -103,6 +103,12 @@ const AETHER_IDP_WEBHOOK_SECRET = process.env.AETHER_IDP_WEBHOOK_SECRET;
 // eyrie-api's /webhooks/idp, which deletes the account's Eyrie data. The secret
 // must equal eyrie-api's AUTH_WEBHOOK_SECRET; seeded only when both are set
 const EYRIE_API_URL = process.env.EYRIE_API_URL;
+// Beacon account deletion: Vortex delivers gatekeeper.user.deleted to the
+// Beacon gateway's /api/webhooks/idp, which deletes the account's chat
+// history, memories, and settings. The secret must equal the gateway's
+// IDP_WEBHOOK_SECRET; seeded only when both are set
+const BEACON_GATEWAY_URL = process.env.BEACON_GATEWAY_URL;
+const BEACON_IDP_WEBHOOK_SECRET = process.env.BEACON_IDP_WEBHOOK_SECRET;
 const EYRIE_IDP_WEBHOOK_SECRET = process.env.EYRIE_IDP_WEBHOOK_SECRET;
 // Workspace teardown in more products: Vortex delivers
 // gatekeeper.organization.deleted to each product's /webhooks/idp, which
@@ -305,6 +311,9 @@ export {
   AUTH_DEBUG,
   // auth webhooks
   AUTH_WEBHOOK_SECRET,
+  // Beacon account-deletion delivery
+  BEACON_GATEWAY_URL,
+  BEACON_IDP_WEBHOOK_SECRET,
   // Bifrost workspace billing + identity delivery
   BIFROST_API_URL,
   BIFROST_BILLING_WEBHOOK_SECRET,
