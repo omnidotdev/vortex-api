@@ -94,11 +94,7 @@ const buildDeleteBatchQuery = (
  * Runs as a single autocommitted statement, so each batch commits on its own
  * and holds its row locks only for its own short duration
  */
-const deleteEventLogBatch: DeleteBatch = async (
-  floor,
-  cutoff,
-  limit,
-) => {
+const deleteEventLogBatch: DeleteBatch = async (floor, cutoff, limit) => {
   const result = await db.execute<{ deleted: number; last: string | null }>(
     buildDeleteBatchQuery(floor, cutoff, limit),
   );
