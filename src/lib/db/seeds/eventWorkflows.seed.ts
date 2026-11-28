@@ -119,6 +119,7 @@ export const eventWorkflows = [
               heraldSender: "{{ env.HERALD_SENDER_EMAIL_ADDRESS }}",
             },
             source:
+              // biome-ignore lint/suspicious/noTemplateCurlyInString: workflow script source, run later with its own template literals
               "const { to, senderAddress, html, subject, heraldUrl, heraldKey, heraldSender } = input;\nif (!heraldUrl || !heraldKey) throw new Error('Herald not configured');\nconst from = senderAddress || heraldSender || 'noreply@send.omni.dev';\nconst res = await fetch(`${heraldUrl}/messages`, {\n  method: 'POST',\n  headers: {\n    'Content-Type': 'application/json',\n    'Authorization': `Bearer ${heraldKey}`\n  },\n  body: JSON.stringify({ to, from, subject, html })\n});\nif (!res.ok) { const b = await res.text().catch(() => ''); throw new Error(`Herald failed: ${res.status} ${b}`); }\nconst json = await res.json();\nreturn { messageId: json.id };",
           },
           next: "end",
