@@ -873,9 +873,9 @@ const api = new Elysia({ prefix: "/api/v1" })
 
       // Pin the event `source` to the authenticated principal. Only the
       // internal service principal may emit the reserved `omni.platform`
-      // source; a tenant/product key forging it could amplify into a
-      // platform-wide entitlement reseed downstream (the worker bridges
-      // `platform.plan.*` platform-sourced events to a tier sync).
+      // source, and only platform principals may emit any other first-party
+      // `omni.*` source: a tenant key forging one could trigger platform side
+      // effects downstream (a tier sync, a billing suspension or restore)
       const source = resolveEventSource(authInfo, body.source);
       if (source === null) {
         return status(403, { error: "Forbidden: insufficient permissions" });
