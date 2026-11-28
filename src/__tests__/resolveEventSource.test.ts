@@ -5,6 +5,9 @@ import {
   resolveEventSource,
 } from "lib/auth/resolveAuth";
 
+const PLATFORM_ORG = "platform-org";
+const TENANT_ORG = "tenant-org";
+
 describe("resolveEventSource (event source pinning)", () => {
   test("the internal service principal may emit the reserved platform source", () => {
     expect(
@@ -28,10 +31,66 @@ describe("resolveEventSource (event source pinning)", () => {
     ).toBeNull();
   });
 
-  test("a tenant/product key may set its own product source", () => {
-    expect(resolveEventSource({ name: "runa-prod-key" }, "omni.runa")).toBe(
-      "omni.runa",
-    );
+  test("a platform-org product key may set its own product source", () => {
+    expect(
+      resolveEventSource(
+        { name: "runa-prod-key", organizationId: PLATFORM_ORG },
+        "omni.runa",
+        PLATFORM_ORG,
+      ),
+    ).toBe("omni.runa");
+  });
+
+  test("a tenant key may not claim a first-party product source", () => {
+    for (const source of ["omni.aether", "omni.gatekeeper", "OMNI.Aether "]) {
+      expect(
+        resolveEventSource(
+          { name: "tenant-key", organizationId: TENANT_ORG },
+          source,
+          PLATFORM_ORG,
+        ),
+      ).toBeNull();
+    }
+  });
+
+  test("a tenant key named like a first-party source cannot claim it by default", () => {
+    expect(
+      resolveEventSource(
+        { name: "omni.aether", organizationId: TENANT_ORG },
+        undefined,
+        PLATFORM_ORG,
+      ),
+    ).toBeNull();
+  });
+
+  test("first-party sources are refused when the platform org is not configured", () => {
+    expect(
+      resolveEventSource(
+        { name: "k", organizationId: TENANT_ORG },
+        "omni.aether",
+        undefined,
+      ),
+    ).toBeNull();
+  });
+
+  test("a platform-org key (not the service key) may not claim omni.platform", () => {
+    expect(
+      resolveEventSource(
+        { name: "k", organizationId: PLATFORM_ORG },
+        PLATFORM_EVENT_SOURCE,
+        PLATFORM_ORG,
+      ),
+    ).toBeNull();
+  });
+
+  test("a tenant key may use any source outside the reserved namespace", () => {
+    expect(
+      resolveEventSource(
+        { name: "k", organizationId: TENANT_ORG },
+        "acme.orders",
+        PLATFORM_ORG,
+      ),
+    ).toBe("acme.orders");
   });
 
   test("a service key may set an arbitrary (non-platform) source", () => {

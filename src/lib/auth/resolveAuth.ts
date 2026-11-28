@@ -1,6 +1,7 @@
 import validateApiKeyImpl from "lib/auth/apiKey";
 import validateSessionImpl from "lib/auth/session";
 import {
+  PLATFORM_ORG_ID,
   SELF_HOST_ORG_ID,
   SELF_HOST_OWNER_IDP_ID,
   SELF_HOST_OWNER_NAME,
@@ -90,21 +91,47 @@ export const resolveEventOrg = (
 export const PLATFORM_EVENT_SOURCE = "omni.platform";
 
 /**
+ * Prefix of every first-party product source (`omni.aether`, `omni.gatekeeper`,
+ * `omni.fractal`, ...). Platform subscriptions act on these sources (billing
+ * suspension, entitlement changes, identity lifecycle), so a tenant key that
+ * could claim one could forge a platform event
+ */
+const RESERVED_SOURCE_PREFIX = "omni.";
+
+/**
  * Effective CloudEvents `source` for an ingested event, pinned to the
- * authenticated principal. A trusted service key may set any source (including
- * the reserved platform source, as the Omni API does). Every other caller may
- * set its own product/tenant source but must NOT forge the reserved platform
- * source; doing so returns `null` so the ingest endpoint can reject the request.
- * When no source is supplied it defaults to the credential name.
+ * authenticated principal. The reserved platform source (`omni.platform`) may
+ * only be set by the internal service principal. Every other first-party
+ * source (any `omni.*`) may only be set by the service principal or a key of
+ * the platform organization. A tenant may use any source outside that
+ * namespace. A refused source returns `null` so the ingest endpoint can reject
+ * the request. When no source is supplied it defaults to the credential name,
+ * which is held to the same rule.
  */
 export const resolveEventSource = (
-  authInfo: { name?: string; isServiceKey?: boolean },
+  authInfo: {
+    name?: string;
+    isServiceKey?: boolean;
+    organizationId?: string;
+  },
   requestedSource: string | undefined,
+  // Self-host has a single owner, who is the platform
+  platformOrgId: string | undefined = isSelfHostDefault
+    ? SELF_HOST_ORG_ID
+    : PLATFORM_ORG_ID,
 ): string | null => {
   const source = requestedSource || authInfo.name || "unknown";
+  const normalized = source.trim().toLowerCase();
 
-  if (source === PLATFORM_EVENT_SOURCE && !authInfo.isServiceKey) {
-    return null;
+  if (normalized === PLATFORM_EVENT_SOURCE) {
+    return authInfo.isServiceKey ? source : null;
+  }
+
+  if (normalized.startsWith(RESERVED_SOURCE_PREFIX)) {
+    const isPlatformPrincipal =
+      authInfo.isServiceKey === true ||
+      (!!platformOrgId && authInfo.organizationId === platformOrgId);
+    return isPlatformPrincipal ? source : null;
   }
 
   return source;
