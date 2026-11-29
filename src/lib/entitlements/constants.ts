@@ -16,4 +16,7 @@ export const FEATURE_KEYS = {
   SSO_ENABLED: "sso_enabled",
   AUDIT_LOGS: "audit_logs",
   CUSTOM_PLUGINS: "custom_plugins",
+  MAX_FUNCTION_MEMORY_MB: "max_function_memory_mb",
+  MAX_FUNCTION_TIMEOUT_MS: "max_function_timeout_ms",
+  MAX_FUNCTION_OUTPUT_BYTES: "max_function_output_bytes",
 } as const;

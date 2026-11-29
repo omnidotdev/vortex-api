@@ -1,134 +1,124 @@
 /**
  * Entitlements enforcement for Vortex.
  *
- * Thin wrapper around @omnidotdev/providers BillingProvider.
- * When Aether is unavailable or no billing account exists,
- * defaults to free-tier limits instead of failing.
+ * Thin wrapper around @omnidotdev/providers BillingProvider. Entitlements are
+ * resolved with not-found/unavailable semantics (see `./resolve`): a workspace
+ * with no billing account is on the free tier, an Aether outage keeps the last
+ * known plan (else the free tier), and nothing ever degrades to unlimited
+ * unless the plan explicitly grants it.
  */
 
-import { isWithinLimit as checkLimit } from "@omnidotdev/providers/billing";
-import { and, count, eq, gte } from "drizzle-orm";
 import { SafeError } from "postgraphile/grafast";
 
 import { hasBilling } from "lib/config/env.config";
-import { dbPool as db } from "lib/db/db";
-import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { billing } from "lib/providers";
 import { FEATURE_KEYS } from "./constants";
+import {
+  UNLIMITED,
+  createEntitlementsResolver,
+  resolveLimit,
+  tierOf,
+} from "./resolve";
+import {
+  EXECUTIONS_METER,
+  createDbUsageStore,
+  currentPeriodStart,
+} from "./usageCounter";
 
 import type { EntitlementsResponse } from "@omnidotdev/providers/billing";
+import type { DefaultLimits, Tier } from "./resolve";
+import type { UsageStore } from "./usageCounter";
 
 /** Vortex app ID for entitlements */
 const APP_ID = "vortex";
 
 /**
- * Fallback free-tier limits used only when Aether is unreachable.
+ * Fallback plan limits, used when a workspace has no billing account (free),
+ * when Aether is unreachable and no plan has been seen yet (free), and when a
+ * plan's entitlements omit or garble a key (that tier's value).
  *
  * The SSOT for plan limits is omni-api `planConfigs.ts`, which Mosaic syncs to
- * Stripe and Aether reads via entitlements. These values are a last-resort safety
- * net so transient Aether outages and unprovisioned orgs degrade gracefully to
- * a sane free tier rather than failing open or crashing. Keep aligned with the
- * Vortex Free tier in `planConfigs.ts`
+ * Stripe and Aether reads via entitlements. Keep these aligned with the Vortex
+ * tiers there.
+ *
+ * The `max_function_*` keys are not in the catalog yet; until they are, these
+ * values are the plan ceilings for function resources. Free mirrors the
+ * worker's defaults, and timeouts stop at the worker's 120s function execution
+ * timeout
  */
-const DEFAULT_LIMITS: Record<string, Record<string, number>> = {
-  max_workflows: { free: 5 },
-  max_integrations: { free: 10 },
-  max_plugins: { free: 2 },
-  max_functions: { free: 5 },
-  max_subscriptions: { free: 25 },
-  max_mcp_servers: { free: 5 },
-  max_routing_rules: { free: 10 },
-  max_event_schemas: { free: 10 },
-  max_executions_per_month: { free: 2500 },
-  max_users: { free: 1 },
-  audit_logs: { free: 0 },
-  custom_plugins: { free: 0 },
-  sso_enabled: { free: 0 },
+const DEFAULT_LIMITS: DefaultLimits = {
+  max_workflows: { free: 5, pro: -1, team: -1 },
+  max_integrations: { free: 10, pro: -1, team: -1 },
+  max_plugins: { free: 2, pro: -1, team: -1 },
+  max_functions: { free: 5, pro: -1, team: -1 },
+  max_subscriptions: { free: 25, pro: -1, team: -1 },
+  max_mcp_servers: { free: 5, pro: -1, team: -1 },
+  max_routing_rules: { free: 10, pro: -1, team: -1 },
+  max_event_schemas: { free: 10, pro: -1, team: -1 },
+  max_executions_per_month: { free: 2500, pro: 50_000, team: 250_000 },
+  max_users: { free: 1, pro: -1, team: -1 },
+  audit_logs: { free: 0, pro: 0, team: 1 },
+  custom_plugins: { free: 0, pro: 1, team: 1 },
+  sso_enabled: { free: 0, pro: 0, team: 1 },
+  max_function_memory_mb: { free: 128, pro: 512, team: 1024 },
+  max_function_timeout_ms: { free: 30_000, pro: 120_000, team: 120_000 },
+  max_function_output_bytes: {
+    free: 1_048_576,
+    pro: 5_242_880,
+    team: 10_485_760,
+  },
 };
 
-/** Tier type */
-type Tier = "free" | "starter" | "pro" | "team" | "enterprise";
+const resolver = createEntitlementsResolver({ billing, appId: APP_ID });
 
-/**
- * Fetch entitlements for an organization from the billing provider.
- */
-async function getOrganizationEntitlements(
-  organizationId: string,
-): Promise<EntitlementsResponse | null> {
-  return billing.getEntitlements("organization", organizationId, APP_ID);
+/** Collaborators for entitlement reads, injectable in tests */
+interface EntitlementDeps {
+  hasBilling?: boolean;
+  resolveEntitlements?: (
+    organizationId: string,
+  ) => Promise<EntitlementsResponse | null>;
 }
 
 /**
  * Get the numeric plan limit for a feature key.
  *
- * Returns -1 for unlimited. When Aether is unreachable, falls back to
- * free-tier default so transient outages degrade gracefully
+ * Returns -1 for unlimited, which only an explicit plan value (or self-hosting
+ * without billing) can produce
  */
 export const getPlanLimit = async (
   organizationId: string,
   featureKey: string,
+  deps: EntitlementDeps = {},
 ): Promise<number> => {
+  const {
+    hasBilling: billingEnabled = hasBilling,
+    resolveEntitlements = resolver.resolve,
+  } = deps;
+
   // When billing is not configured (self-hosted), all limits are unlimited
-  if (!hasBilling) return -1;
+  if (!billingEnabled) return UNLIMITED;
 
-  let value: string | null;
+  const entitlements = await resolveEntitlements(organizationId);
 
-  try {
-    value = await billing.checkEntitlement(
-      "organization",
-      organizationId,
-      APP_ID,
-      featureKey,
-    );
-  } catch {
-    // Aether unreachable, fall back to free-tier default
-    const freeDefault = DEFAULT_LIMITS[featureKey]?.free;
-    return freeDefault ?? -1;
-  }
-
-  if (value === null) {
-    // No billing account, fall back to free-tier default
-    const freeDefault = DEFAULT_LIMITS[featureKey]?.free;
-    return freeDefault ?? -1;
-  }
-
-  const num = Number(value);
-  return Number.isNaN(num) ? -1 : num;
+  return resolveLimit(entitlements, featureKey, DEFAULT_LIMITS, APP_ID);
 };
 
 /**
  * Check whether a boolean feature is enabled for an organization.
- *
- * When Aether is unreachable, falls back to free-tier default
  */
 export const checkFeatureEnabled = async (
   organizationId: string,
   featureKey: string,
+  deps: EntitlementDeps = {},
 ): Promise<boolean> => {
+  const { hasBilling: billingEnabled = hasBilling } = deps;
+
   // When billing is not configured (self-hosted), all features are enabled
-  if (!hasBilling) return true;
+  if (!billingEnabled) return true;
 
-  let value: string | null;
+  const value = await getPlanLimit(organizationId, featureKey, deps);
 
-  try {
-    value = await billing.checkEntitlement(
-      "organization",
-      organizationId,
-      APP_ID,
-      featureKey,
-    );
-  } catch {
-    // Aether unreachable, fall back to free-tier default
-    const freeDefault = DEFAULT_LIMITS[featureKey]?.free;
-    return freeDefault !== undefined && freeDefault > 0;
-  }
-
-  if (value === null) {
-    const freeDefault = DEFAULT_LIMITS[featureKey]?.free;
-    return freeDefault !== undefined && freeDefault > 0;
-  }
-
-  return value === "true" || value === "1" || Number(value) > 0;
+  return value === UNLIMITED || value > 0;
 };
 
 /**
@@ -140,7 +130,7 @@ export const assertUnderLimit = (
   count: number,
   resource: string,
 ): void => {
-  if (limit === -1) return;
+  if (limit === UNLIMITED) return;
   if (count >= limit) {
     throw new SafeError(
       `Plan limit reached: ${resource} (${count}/${limit}). Upgrade your plan to continue.`,
@@ -171,9 +161,7 @@ export async function isWithinLimit(
     return true;
   }
 
-  const entitlements = await getOrganizationEntitlements(entity.organizationId);
-
-  return checkLimit(entitlements, limitKey, currentCount, DEFAULT_LIMITS);
+  return checkOrganizationLimit(entity.organizationId, limitKey, currentCount);
 }
 
 /**
@@ -184,12 +172,11 @@ export async function checkOrganizationLimit(
   organizationId: string,
   limitKey: string,
   currentCount: number,
+  deps: EntitlementDeps = {},
 ): Promise<boolean> {
-  if (!hasBilling) return true;
+  const limit = await getPlanLimit(organizationId, limitKey, deps);
 
-  const entitlements = await getOrganizationEntitlements(organizationId);
-
-  return checkLimit(entitlements, limitKey, currentCount, DEFAULT_LIMITS);
+  return limit === UNLIMITED || currentCount < limit;
 }
 
 /**
@@ -199,96 +186,118 @@ export async function checkOrganizationLimit(
  */
 export async function getOrganizationTier(
   organizationId: string,
+  deps: EntitlementDeps = {},
 ): Promise<Tier> {
-  if (!hasBilling) return "enterprise";
+  const {
+    hasBilling: billingEnabled = hasBilling,
+    resolveEntitlements = resolver.resolve,
+  } = deps;
 
-  const entitlements = await getOrganizationEntitlements(organizationId);
+  if (!billingEnabled) return "enterprise";
 
-  if (!entitlements) return "free";
-
-  const tierEntitlement = entitlements.entitlements.find(
-    (e) => e.featureKey === `${APP_ID}:tier` || e.featureKey === "tier",
-  );
-
-  return (tierEntitlement?.value as Tier) ?? "free";
+  return tierOf(await resolveEntitlements(organizationId), APP_ID);
 }
 
 /**
- * Check whether an organization has exceeded its monthly execution limit.
- *
- * @param organizationId - The organization to check.
- * @param additional - Number of additional executions to budget for
- *   (default 1). Use for bulk operations that will trigger multiple runs.
- * @returns `true` when the execution is allowed, `false` when the limit is reached.
- * Fault-tolerant: if Aether is unreachable the execution is allowed so that
- * billing outages don't break webhook triggers.
+ * Collaborators for the execution allowance checks. Each defaults to the real
+ * module-level implementation; tests inject the billing flag, an in-memory
+ * usage store, and a stubbed plan limit to exercise the metered path without
+ * module mocking.
  */
-/**
- * Collaborators for {@link isExecutionAllowed}. Each defaults to the real
- * module-level implementation; tests inject the billing flag, a fake database,
- * and a stubbed plan limit to exercise the metered path without module mocking.
- */
-interface ExecutionAllowedDeps {
+interface ExecutionDeps {
   hasBilling?: boolean;
-  db?: typeof db;
-  getPlanLimit?: typeof getPlanLimit;
+  store?: UsageStore;
+  getPlanLimit?: (
+    organizationId: string,
+    featureKey: string,
+  ) => Promise<number>;
+  now?: Date;
 }
 
-export async function isExecutionAllowed(
+const defaultStore = createDbUsageStore();
+
+/**
+ * Check, without consuming anything, whether `additional` executions still fit
+ * in the organization's monthly allowance.
+ *
+ * Use for paths that only cause executions indirectly (e.g. a DLQ replay that
+ * republishes events the router then turns into runs, which are admitted and
+ * counted there), so the same execution is never counted twice.
+ */
+export async function checkExecutionCapacity(
   organizationId: string,
   additional = 1,
-  deps: ExecutionAllowedDeps = {},
+  deps: ExecutionDeps = {},
 ): Promise<boolean> {
   const {
     hasBilling: billingEnabled = hasBilling,
-    db: database = db,
+    store = defaultStore,
     getPlanLimit: planLimit = getPlanLimit,
+    now = new Date(),
   } = deps;
 
   if (!billingEnabled) return true;
 
-  try {
-    const startOfMonth = new Date();
-    startOfMonth.setUTCDate(1);
-    startOfMonth.setUTCHours(0, 0, 0, 0);
+  const limit = await planLimit(
+    organizationId,
+    FEATURE_KEYS.MAX_EXECUTIONS_PER_MONTH,
+  );
 
-    const [runLimit, runCountResult] = await Promise.all([
-      planLimit(organizationId, FEATURE_KEYS.MAX_EXECUTIONS_PER_MONTH),
-      database
-        .select({ runCount: count() })
-        .from(workflowRunTable)
-        .innerJoin(
-          workflowTable,
-          eq(workflowRunTable.workflowId, workflowTable.id),
-        )
-        .where(
-          and(
-            eq(workflowTable.organizationId, organizationId),
-            gte(workflowRunTable.startedAt, startOfMonth.toISOString()),
-          ),
-        ),
-    ]);
+  if (limit === UNLIMITED) return true;
 
-    const runCount = runCountResult[0]?.runCount ?? 0;
+  const used = await store.current(
+    organizationId,
+    EXECUTIONS_METER,
+    currentPeriodStart(now),
+  );
 
-    // All tiers hard-cap at their included monthly execution allowance.
-    //
-    // The long-term model for paid tiers is metered overage (the SSOT defines
-    // `overage_rate_per_1k`), but honoring it safely requires end-to-end billing
-    // plumbing that is not yet wired: an Aether-exposed overage entitlement, a
-    // Stripe metered price synced by Mosaic, and per-execution usage reporting.
-    // Until that exists, allowing paid tiers past their allowance would let
-    // executions run unbilled, so we hard-cap here to stay truthful and avoid a
-    // revenue leak. When the metered path lands, gate this branch on the org's
-    // overage rate (allow when > 0, Aether meters it) rather than blocking.
-    if (runLimit !== -1 && runCount + additional > runLimit) {
-      return false;
-    }
+  return used + additional <= limit;
+}
 
-    return true;
-  } catch {
-    return true;
-  }
+/**
+ * Admit `units` executions (workflow runs or function invocations) against the
+ * organization's monthly allowance, counting them in the durable usage counter.
+ *
+ * Call immediately before starting the run(s). Returns `false` when the
+ * allowance is exhausted, in which case nothing is consumed and the caller must
+ * not start the run.
+ *
+ * All tiers hard-cap at their included monthly execution allowance. The
+ * long-term model for paid tiers is metered overage (the SSOT defines
+ * `overage_rate_per_1k`), but honoring it safely requires end-to-end billing
+ * plumbing that is not yet wired: an Aether-exposed overage entitlement, a
+ * Stripe metered price synced by Mosaic, and per-execution usage reporting.
+ * Until that exists, allowing paid tiers past their allowance would let
+ * executions run unbilled, so this hard-caps to stay truthful and avoid a
+ * revenue leak. When the metered path lands, gate this on the org's overage
+ * rate (admit when > 0, Aether meters it) rather than refusing.
+ */
+export async function reserveExecutions(
+  organizationId: string,
+  units = 1,
+  deps: ExecutionDeps = {},
+): Promise<boolean> {
+  const {
+    hasBilling: billingEnabled = hasBilling,
+    store = defaultStore,
+    getPlanLimit: planLimit = getPlanLimit,
+    now = new Date(),
+  } = deps;
+
+  if (!billingEnabled) return true;
+
+  const limit = await planLimit(
+    organizationId,
+    FEATURE_KEYS.MAX_EXECUTIONS_PER_MONTH,
+  );
+
+  return store.reserve(
+    organizationId,
+    EXECUTIONS_METER,
+    currentPeriodStart(now),
+    units,
+    limit,
+  );
 }
 
 /**
@@ -301,7 +310,9 @@ export function invalidateCache(pattern: string): void {
   const parts = pattern.replace(/:\*$/, "").split(":");
   if (parts.length >= 2) {
     billing.invalidateCache?.(parts[0], parts[1]);
+    if (parts[0] === "organization") resolver.forget(parts[1]);
   } else {
     billing.clearCache?.();
+    resolver.forget();
   }
 }

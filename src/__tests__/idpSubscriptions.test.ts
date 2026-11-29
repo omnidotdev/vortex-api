@@ -37,13 +37,14 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Aether gets account and workspace deletions", () => {
+  test("Aether gets workspace creations and account and workspace deletions", () => {
     const subs = aetherSubscriptions({
       apiUrl: "https://api.billing.omni.dev",
       secret: "a-secret",
     });
 
     expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["aether-idp-organization-created", "gatekeeper.organization.created"],
       ["aether-idp-user-deleted", "gatekeeper.user.deleted"],
       ["aether-idp-organization-deleted", "gatekeeper.organization.deleted"],
     ]);
@@ -149,6 +150,31 @@ describe("Keystone and Fractal identity subscriptions", () => {
       '"organizationId": data.organizationId',
     );
     expect(IDP_EVENT_TRANSFORM).toContain('"userId": data.userId');
+  });
+
+  test("the transform forwards the workspace type Aether provisions on", () => {
+    // Gatekeeper's organization.created carries data.organizationType
+    // ("personal" | "team"); Aether maps it to an individual or team account
+    expect(IDP_EVENT_TRANSFORM).toContain(
+      '"organizationType": data.organizationType',
+    );
+  });
+
+  test("Aether's creation subscription matches only organization.created", () => {
+    const [created] = aetherSubscriptions({ apiUrl: "https://a", secret: "s" });
+
+    expect(
+      matchGlobPattern(
+        created?.typePattern ?? "",
+        "gatekeeper.organization.created",
+      ),
+    ).toBe(true);
+    expect(
+      matchGlobPattern(
+        created?.typePattern ?? "",
+        "gatekeeper.organization.updated",
+      ),
+    ).toBe(false);
   });
 });
 

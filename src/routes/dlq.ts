@@ -5,7 +5,7 @@ import resolveAuth from "lib/auth/resolveAuth";
 import { recordUsage } from "lib/billing";
 import { dbPool as db } from "lib/db/db";
 import { deadLetterEventTable } from "lib/db/schema";
-import { isExecutionAllowed } from "lib/entitlements/enforce";
+import { checkExecutionCapacity } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import authorize from "lib/warden/authorize";
 
@@ -238,8 +238,10 @@ const dlqRoutes = new Elysia({ prefix: "/dlq" })
         }
       }
 
-      // Replay triggers workflow execution -- count against monthly run limit
-      if (!(await isExecutionAllowed(organizationId))) {
+      // Replay triggers workflow execution, so refuse when the monthly run
+      // allowance is already spent. Only a capacity check: the event router
+      // admits and counts the runs the replayed event starts
+      if (!(await checkExecutionCapacity(organizationId))) {
         void recordUsage(
           "organization",
           organizationId,
@@ -374,10 +376,11 @@ const dlqRoutes = new Elysia({ prefix: "/dlq" })
         .limit(maxLimit);
 
       // Bulk replay triggers N workflow executions -- check the entire
-      // replay batch against the monthly run limit BEFORE publishing
+      // replay batch against the monthly run limit BEFORE publishing (the
+      // router counts the runs themselves when it starts them)
       if (
         events.length > 0 &&
-        !(await isExecutionAllowed(organizationId, events.length))
+        !(await checkExecutionCapacity(organizationId, events.length))
       ) {
         void recordUsage(
           "organization",

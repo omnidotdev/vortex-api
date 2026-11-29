@@ -355,13 +355,16 @@ export const bifrostSubscriptions = ({
 /**
  * JSONata transform: a Gatekeeper identity event envelope to the flat shape
  * the `/webhooks/idp` receivers dispatch on. `eventType` drops the
- * `gatekeeper.` prefix (`organization.deleted`, `member.removed`,
- * `user.deleted`); ids the event does not carry are omitted
+ * `gatekeeper.` prefix (`organization.created`, `organization.deleted`,
+ * `member.removed`, `user.deleted`); `organizationType` (`personal` or `team`)
+ * is carried by `organization.created`. Fields the event does not carry are
+ * omitted
  */
 export const IDP_EVENT_TRANSFORM = [
   "{",
   '  "eventType": $substringAfter(type, "gatekeeper."),',
   '  "organizationId": data.organizationId,',
+  '  "organizationType": data.organizationType,',
   '  "userId": data.userId,',
   '  "timestamp": time',
   "}",
@@ -467,9 +470,10 @@ export const heraldMemberSubscriptions = ({
   });
 
 /**
- * Aether: a deleted account's or workspace's saved cards are removed from
- * Stripe (only the card verification record stays). The secret is
- * aether-api's IDP_WEBHOOK_SECRET
+ * Aether: a new workspace gets its free billing account (personal workspaces
+ * an individual account, team workspaces a team account), and a deleted
+ * account's or workspace's saved cards are removed from Stripe (only the card
+ * verification record stays). The secret is aether-api's IDP_WEBHOOK_SECRET
  */
 export const aetherSubscriptions = ({
   apiUrl,
@@ -483,6 +487,10 @@ export const aetherSubscriptions = ({
     apiUrl,
     secret,
     events: [
+      {
+        type: "gatekeeper.organization.created",
+        purpose: "provision the new workspace's free billing account",
+      },
       {
         type: "gatekeeper.user.deleted",
         purpose: "remove the deleted account's saved cards from Stripe",
@@ -830,7 +838,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "BILLING_BASE_URL / AETHER_IDP_WEBHOOK_SECRET not set, removing saved cards on account deletion disabled",
+      "BILLING_BASE_URL / AETHER_IDP_WEBHOOK_SECRET not set, workspace billing provisioning and removing saved cards on account deletion disabled",
     );
   }
 

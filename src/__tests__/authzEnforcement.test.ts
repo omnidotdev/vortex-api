@@ -38,15 +38,26 @@ describe("DLQ route authorization enforcement", () => {
 describe("function invocation billing enforcement", () => {
   const source = readSource("routes/functions.ts");
 
-  it("should import isExecutionAllowed", () => {
-    expect(source).toContain("isExecutionAllowed");
+  it("should import reserveExecutions", () => {
+    expect(source).toContain("reserveExecutions");
   });
 
-  it("should check execution limits before function invocation", () => {
-    // The invoke handler should call isExecutionAllowed
+  it("should count the invocation against the allowance before dispatch", () => {
+    // The invoke handler reserves an execution before pushing to the worker
     const invokeHandler = source.split('"/:id/invoke"')[1];
     expect(invokeHandler).toBeDefined();
-    expect(invokeHandler).toContain("isExecutionAllowed");
+    expect(invokeHandler).toContain("reserveExecutions");
+    expect(invokeHandler.indexOf("reserveExecutions")).toBeLessThan(
+      invokeHandler.indexOf('pushEvent("function:invoke"'),
+    );
+  });
+
+  it("should clamp function limits at registration and invocation", () => {
+    const [register, invoke] = source.split('"/:id/invoke"');
+    expect(register).toContain(
+      "clampFunctionLimits(organizationId, body.limits)",
+    );
+    expect(invoke).toContain("clampFunctionLimits(organizationId, fn.limits)");
   });
 
   it("should record rejected_executions when limit is exceeded", () => {
