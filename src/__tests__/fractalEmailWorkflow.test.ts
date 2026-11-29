@@ -50,4 +50,13 @@ describe("fractal-email-send seed", () => {
     expect(src).toContain("event.data.deadline");
     expect(src).toContain("templateData.domain = domain");
   });
+
+  it("links the service page at the @handle workspace route", () => {
+    const src = JSON.stringify(def?.definition);
+    expect(src).toContain("${fractalAppUrl}/@${");
+    expect(src).toContain("/services/${");
+    // The old /workspaces/<owner>/projects/<project> shape is not a Fractal route
+    expect(src).not.toContain("/workspaces/");
+    expect(src).not.toContain("/projects/${");
+  });
 });

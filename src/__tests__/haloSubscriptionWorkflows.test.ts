@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import orderConfirmed from "../lib/db/seeds/haloOrderConfirmed.workflow.json";
 import canceled from "../lib/db/seeds/haloSubscriptionCanceled.workflow.json";
 import paymentFailed from "../lib/db/seeds/haloSubscriptionPaymentFailed.workflow.json";
 
@@ -57,5 +58,37 @@ describe("halo subscription lifecycle workflows", () => {
     expect(out.buyerEmail).toBe("b@x.com");
     expect(out.buyerHtml).toContain("canceled");
     expect(out.buyerHtml).toContain("Acme Store");
+  });
+
+  it("payment-failed links the hosted invoice so the buyer can pay", () => {
+    const out = runBuild(paymentFailed as Wf, {
+      buyerEmail: "b@x.com",
+      storeName: "Acme Store",
+      hostedInvoiceUrl: "https://invoice.stripe.com/i/acct_1/test_abc",
+    });
+    expect(out.buyerHtml).toContain(
+      "href='https://invoice.stripe.com/i/acct_1/test_abc'",
+    );
+    expect(out.buyerHtml).not.toContain("mailto:support@omni.dev");
+  });
+
+  it("payment-failed without an invoice link points to support", () => {
+    const out = runBuild(paymentFailed as Wf, {
+      buyerEmail: "b@x.com",
+      storeName: "Acme Store",
+    });
+    expect(out.buyerHtml).toContain("href='mailto:support@omni.dev'");
+  });
+
+  it("order confirmation links support for questions", () => {
+    const out = runBuild(orderConfirmed as Wf, {
+      buyerEmail: "b@x.com",
+      storeName: "Acme Store",
+      orderNumber: "#1001",
+      lines: [],
+      total: 900,
+    });
+    expect(out.buyerHtml).toContain("href='mailto:support@omni.dev'");
+    expect(out.buyerHtml).not.toContain("reply to this email");
   });
 });

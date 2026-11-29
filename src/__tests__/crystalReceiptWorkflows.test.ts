@@ -164,4 +164,20 @@ describe("crystal receipt workflows", () => {
     expect(out.creatorHtml).not.toContain("Nope");
     expect(out.creatorHtml).not.toContain("<script>");
   });
+
+  it("sponsorship payment-failed links the hosted invoice, else support", () => {
+    const withInvoice = runBuild(sponsorshipPaymentFailed as Wf, {
+      sponsorEmail: "s@x.com",
+      creatorName: "Ada",
+      hostedInvoiceUrl: "https://invoice.stripe.com/i/acct_1/test_abc",
+    });
+    expect(withInvoice.sponsorHtml).toContain(
+      "href='https://invoice.stripe.com/i/acct_1/test_abc'",
+    );
+    const without = runBuild(sponsorshipPaymentFailed as Wf, {
+      sponsorEmail: "s@x.com",
+      creatorName: "Ada",
+    });
+    expect(without.sponsorHtml).toContain("href='mailto:support@omni.dev'");
+  });
 });
