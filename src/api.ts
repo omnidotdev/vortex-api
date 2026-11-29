@@ -21,7 +21,7 @@ import { FEATURE_KEYS } from "lib/entitlements/constants";
 import {
   checkFeatureEnabled,
   getPlanLimit,
-  isExecutionAllowed,
+  reserveExecutions,
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import oauthRoutes from "lib/oauth/routes";
@@ -111,7 +111,7 @@ const api = new Elysia({ prefix: "/api/v1" })
       let runId: string | null = null;
 
       try {
-        if (!(await isExecutionAllowed(organizationId))) {
+        if (!(await reserveExecutions(organizationId))) {
           void recordUsage(
             "organization",
             organizationId,

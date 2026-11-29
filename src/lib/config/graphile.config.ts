@@ -145,6 +145,13 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     match: "public.workflow_permission",
     tags: { behavior: ["-*"] },
   },
+  // Usage counters are billing plumbing written only by the run/invocation
+  // admission path through the direct pool, never by a GraphQL caller
+  {
+    kind: "class",
+    match: "public.usage_counter",
+    tags: { behavior: ["-*"] },
+  },
   ...MUTATION_LOCKED_TABLES.map((table) => ({
     kind: "class" as const,
     match: `public.${table}`,

@@ -10,7 +10,7 @@ import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
-import { isExecutionAllowed } from "lib/entitlements/enforce";
+import { reserveExecutions } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import authorize from "lib/warden/authorize";
 
@@ -430,7 +430,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
       }
 
       // Enforce monthly execution limit
-      if (!(await isExecutionAllowed(organizationId))) {
+      if (!(await reserveExecutions(organizationId))) {
         void recordUsage(
           "organization",
           organizationId,

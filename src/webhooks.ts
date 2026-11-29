@@ -14,7 +14,7 @@ import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
 import { entitlementsWebhook } from "lib/entitlements";
-import { isExecutionAllowed } from "lib/entitlements/enforce";
+import { reserveExecutions } from "lib/entitlements/enforce";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import { idpWebhook } from "lib/idp";
 import logger from "lib/logger";
@@ -88,7 +88,7 @@ const handleWorkflowWebhook = async ({
       return status(400, { error: "Workflow is disabled" });
     }
 
-    if (!(await isExecutionAllowed(workflow.organizationId))) {
+    if (!(await reserveExecutions(workflow.organizationId))) {
       void recordUsage(
         "organization",
         workflow.organizationId,
@@ -560,12 +560,18 @@ const s3Webhook = new Elysia().post(
       let triggeredCount = 0;
 
       for (const workflow of matchingWorkflows) {
-        if (!(await isExecutionAllowed(workflow.organizationId))) {
+        // Each record starts its own run, so admit the whole batch at once
+        if (
+          !(await reserveExecutions(
+            workflow.organizationId,
+            payload.Records.length,
+          ))
+        ) {
           void recordUsage(
             "organization",
             workflow.organizationId,
             "rejected_executions",
-            1,
+            payload.Records.length,
           );
           continue;
         }
@@ -775,7 +781,7 @@ const cdcWebhook = new Elysia().post(
       let triggeredCount = 0;
 
       for (const workflow of matchingWorkflows) {
-        if (!(await isExecutionAllowed(workflow.organizationId))) {
+        if (!(await reserveExecutions(workflow.organizationId))) {
           void recordUsage(
             "organization",
             workflow.organizationId,
@@ -1024,7 +1030,7 @@ const emailWebhook = new Elysia().post(
       let triggeredCount = 0;
 
       for (const workflow of matchingWorkflows) {
-        if (!(await isExecutionAllowed(workflow.organizationId))) {
+        if (!(await reserveExecutions(workflow.organizationId))) {
           void recordUsage(
             "organization",
             workflow.organizationId,

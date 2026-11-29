@@ -7,7 +7,8 @@ import { VORTEX_PUBLIC_URL } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
 import { fnTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
-import { getPlanLimit, isExecutionAllowed } from "lib/entitlements/enforce";
+import { getPlanLimit, reserveExecutions } from "lib/entitlements/enforce";
+import { clampFunctionLimits } from "lib/entitlements/functionLimits";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
 import authorize from "lib/warden/authorize";
@@ -82,6 +83,9 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         });
       }
 
+      // Cap requested sandbox resources at the plan's maximums
+      const limits = await clampFunctionLimits(organizationId, body.limits);
+
       try {
         const [fn] = await db
           .insert(fnTable)
@@ -92,7 +96,7 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
             source: body.source,
             wasmModuleUrl: body.wasmModuleUrl,
             executor: body.executor ?? "local",
-            limits: body.limits,
+            limits,
             metadata: body.metadata,
           })
           .returning();
@@ -147,9 +151,9 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         ),
         limits: t.Optional(
           t.Object({
-            memoryMb: t.Optional(t.Number()),
-            timeoutMs: t.Optional(t.Number()),
-            maxOutputBytes: t.Optional(t.Number()),
+            memoryMb: t.Optional(t.Number({ minimum: 1 })),
+            timeoutMs: t.Optional(t.Number({ minimum: 1 })),
+            maxOutputBytes: t.Optional(t.Number({ minimum: 1 })),
           }),
         ),
         metadata: t.Optional(t.Record(t.String(), t.Unknown())),
@@ -307,20 +311,6 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         }
       }
 
-      // Enforce execution limits before invocation
-      if (!(await isExecutionAllowed(organizationId))) {
-        void recordUsage(
-          "organization",
-          organizationId,
-          "rejected_executions",
-          1,
-        );
-        return status(403, {
-          error:
-            "Monthly execution limit reached. Upgrade your plan to continue.",
-        });
-      }
-
       const fn = await db.query.fnTable.findFirst({
         where: and(
           eq(fnTable.id, id),
@@ -336,6 +326,25 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         });
       }
 
+      // Count the invocation against the monthly execution allowance (shared
+      // with workflow runs) right before dispatch
+      if (!(await reserveExecutions(organizationId))) {
+        void recordUsage(
+          "organization",
+          organizationId,
+          "rejected_executions",
+          1,
+        );
+        return status(403, {
+          error:
+            "Monthly execution limit reached. Upgrade your plan to continue.",
+        });
+      }
+
+      // Re-clamp stored limits against the current plan (downgrades, rows
+      // stored before clamping existed)
+      const limits = await clampFunctionLimits(organizationId, fn.limits);
+
       try {
         // Dispatch to worker via Hatchet event
         await pushEvent("function:invoke", {
@@ -345,7 +354,7 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
           source: fn.source,
           wasmModuleUrl: fn.wasmModuleUrl,
           executor: fn.executor,
-          limits: fn.limits,
+          limits,
           input: body?.input ?? {},
         });
 

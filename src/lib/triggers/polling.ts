@@ -15,7 +15,8 @@ import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
-import { isExecutionAllowed } from "lib/entitlements/enforce";
+import { reserveExecutions } from "lib/entitlements/enforce";
+import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
 
 // Track active polling intervals per workflow
@@ -175,16 +176,17 @@ async function pollWorkflow(workflow: {
     if (!isNew) return;
 
     // Enforce monthly run limit
-    if (!(await isExecutionAllowed(workflow.organizationId))) {
+    if (!(await reserveExecutions(workflow.organizationId))) {
       void recordUsage(
         "organization",
         workflow.organizationId,
         "rejected_executions",
         1,
       );
-      logger.warn("Polling trigger skipped: monthly execution limit reached", {
+      await recordRunLimitReached({
         workflowId: workflow.id,
         organizationId: workflow.organizationId,
+        trigger: "polling",
       });
       return;
     }

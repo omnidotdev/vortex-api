@@ -15,6 +15,13 @@
       "when": 1789694498664,
       "tag": "0001_amazing_santa_claus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795899133107,
+      "tag": "0002_nice_stepford_cuckoos",
+      "breakpoints": true
     }
   ]
 }

@@ -12,12 +12,13 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  checkExecutionCapacity,
   checkFeatureEnabled,
   checkOrganizationLimit,
   getOrganizationTier,
   getPlanLimit,
-  isExecutionAllowed,
   isWithinLimit,
+  reserveExecutions,
 } from "lib/entitlements/enforce";
 
 describe("self-hosted entitlements (hasBilling = false)", () => {
@@ -64,9 +65,9 @@ describe("self-hosted entitlements (hasBilling = false)", () => {
     expect(allowed).toBe(true);
   });
 
-  test("isExecutionAllowed returns true", async () => {
-    const allowed = await isExecutionAllowed("org-test");
-    expect(allowed).toBe(true);
+  test("execution allowance checks always admit", async () => {
+    expect(await checkExecutionCapacity("org-test", 1_000_000)).toBe(true);
+    expect(await reserveExecutions("org-test", 1_000_000)).toBe(true);
   });
 
   test("getOrganizationTier returns enterprise for self-hosted", async () => {
