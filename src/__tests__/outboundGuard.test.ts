@@ -198,6 +198,40 @@ describe("DNS resolution (rebinding-style)", () => {
   });
 });
 
+describe("non-canonical IPv4 forms", () => {
+  // The system resolver reads a leading zero as octal: 012.0.0.1 is
+  // 10.0.0.1. These must never be parsed as decimal literals (012 would read
+  // as the public 12.0.0.1); they go to the resolver and its answer is vetted
+  it("sends a leading-zero form to the resolver instead of trusting it", async () => {
+    const resolver = resolverFor({});
+    await expect(vetHost("012.0.0.1", { resolver })).rejects.toThrow(
+      /Could not resolve/,
+    );
+    expect(resolver).toHaveBeenCalledWith("012.0.0.1");
+  });
+
+  it("refuses non-canonical forms that resolve internally", async () => {
+    const resolver = resolverFor({
+      "012.0.0.1": ["10.0.0.1"],
+      "0177.0.0.1": ["127.0.0.1"],
+      "0x7f.0.0.1": ["127.0.0.1"],
+    });
+    for (const host of ["012.0.0.1", "0177.0.0.1", "0x7f.0.0.1"]) {
+      await expect(vetHost(host, { resolver })).rejects.toThrow(
+        OutboundRequestBlockedError,
+      );
+    }
+  });
+
+  it("still accepts canonical public literals without a lookup", async () => {
+    const resolver = resolverFor({});
+    await expect(vetHost("12.0.0.1", { resolver })).resolves.toMatchObject({
+      address: "12.0.0.1",
+    });
+    expect(resolver).not.toHaveBeenCalled();
+  });
+});
+
 describe("guardedFetch", () => {
   it("allows only http and https", async () => {
     for (const url of [
