@@ -18,6 +18,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
+import { guardedFetch } from "lib/ssrf";
 
 // Track active polling intervals per workflow
 const activePollers = new Map<string, ReturnType<typeof setInterval>>();
@@ -149,11 +150,18 @@ async function pollWorkflow(workflow: {
   if (!config?.url) return;
 
   try {
-    const response = await fetch(config.url, {
-      method: config.method || "GET",
-      headers: config.headers,
-      body: config.method === "POST" ? JSON.stringify(config.body) : undefined,
-    });
+    // Outbound guard: the URL is tenant-chosen, so the resolved address is
+    // vetted and pinned on every poll and every redirect hop is re-vetted
+    const response = await guardedFetch(
+      config.url,
+      {
+        method: config.method || "GET",
+        headers: config.headers,
+        body:
+          config.method === "POST" ? JSON.stringify(config.body) : undefined,
+      },
+      { organizationId: workflow.organizationId },
+    );
 
     if (!response.ok) {
       logger.error("HTTP error polling workflow", {

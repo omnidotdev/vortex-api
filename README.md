@@ -45,6 +45,8 @@ curl -k https://localhost:4000/health
 curl -k https://localhost:4000/ready
 ```
 
+Outbound requests a workspace can aim (HTTP polling triggers, subscription test deliveries, and subscription target validation) go through the outbound guard in `src/lib/ssrf.ts`, which mirrors the worker's: hosts that name or resolve to loopback, private, CGNAT, link-local (cloud metadata), IPv6 internal, or cluster addresses are refused, connections are pinned to the checked address, and redirects are re-checked (max 5). `VORTEX_INTERNAL_HOST_WHITELIST` opens specific in-cluster hosts to the platform org only.
+
 ## Dev commands
 
 | Command | Description |
