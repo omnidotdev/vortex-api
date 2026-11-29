@@ -132,13 +132,19 @@ const BLOCKED_HOSTNAME_SUFFIXES = [
   ".internal",
 ];
 
-/** Parse a dotted-quad IPv4 string into an unsigned 32-bit integer */
+/**
+ * Parse a canonical dotted-quad IPv4 string into an unsigned 32-bit integer.
+ * Only canonical decimal octets count: `012.0.0.1` is octal 10.0.0.1 to the
+ * system resolver, so a non-canonical form (leading zero, hex, short form) is
+ * not treated as a literal here and goes through the resolver, whose real
+ * answer is then checked
+ */
 const ipv4ToInt = (ip: string): number | null => {
   const parts = ip.split(".");
   if (parts.length !== 4) return null;
   let n = 0;
   for (const p of parts) {
-    if (!/^\d{1,3}$/.test(p)) return null;
+    if (!/^(0|[1-9]\d{0,2})$/.test(p)) return null;
     const octet = Number(p);
     if (octet > 255) return null;
     n = (n << 8) | octet;
