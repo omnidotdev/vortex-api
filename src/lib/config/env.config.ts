@@ -36,6 +36,15 @@ const SEARCH_BOOTSTRAP_WEBHOOK_SECRET =
 const AUDIT_WEBHOOK_SECRET = process.env.AUDIT_WEBHOOK_SECRET;
 // Platform organization (owns built-in event schemas)
 const PLATFORM_ORG_ID = process.env.PLATFORM_ORG_ID;
+// Internal hosts that platform-org requests may reach past the outbound SSRF
+// guard (comma-separated exact hostnames, e.g. an in-cluster operator
+// webhook). Never honored for tenant orgs
+const VORTEX_INTERNAL_HOST_WHITELIST = (
+  process.env.VORTEX_INTERNAL_HOST_WHITELIST ?? ""
+)
+  .split(",")
+  .map((host) => host.trim().toLowerCase().replace(/\.+$/, ""))
+  .filter(Boolean);
 // Chronicle audit-log ingest (CHRONICLE_WEBHOOK_SECRET must match Chronicle's VORTEX_WEBHOOK_SECRET)
 const CHRONICLE_API_URL = process.env.CHRONICLE_API_URL;
 const CHRONICLE_WEBHOOK_SECRET = process.env.CHRONICLE_WEBHOOK_SECRET;
@@ -399,6 +408,8 @@ export {
   TEMPORAL_TASK_QUEUE,
   // Herald verification email delivery
   VERIFICATION_WEBHOOK_SECRET,
+  // Outbound SSRF guard: internal hosts only the platform org may reach
+  VORTEX_INTERNAL_HOST_WHITELIST,
   // Public URL for OAuth callbacks
   VORTEX_PUBLIC_URL,
   // Worker URL (for proxying execute-step)

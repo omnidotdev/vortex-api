@@ -11,6 +11,7 @@ import {
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { guardedFetch } from "lib/ssrf";
 import validateTargetUrl from "lib/validation/validateTargetUrl";
 import authorize from "lib/warden/authorize";
 
@@ -805,17 +806,23 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         .join("");
 
       try {
-        const response = await fetch(subscription.targetUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            [subscription.signatureHeader]: hex,
-            "X-Vortex-Event-Type": "vortex.subscription.test",
-            "X-Vortex-Delivery-Id": `test-${crypto.randomUUID()}`,
+        // Outbound guard: the stored target is re-vetted on every test (DNS
+        // can change after creation), pinned, and redirects are re-vetted
+        const response = await guardedFetch(
+          subscription.targetUrl,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              [subscription.signatureHeader]: hex,
+              "X-Vortex-Event-Type": "vortex.subscription.test",
+              "X-Vortex-Delivery-Id": `test-${crypto.randomUUID()}`,
+            },
+            body: payloadStr,
+            signal: AbortSignal.timeout(10000),
           },
-          body: payloadStr,
-          signal: AbortSignal.timeout(10000),
-        });
+          { organizationId: subscription.organizationId },
+        );
 
         // Record usage to Aether (fire-and-forget)
         void recordUsage(
