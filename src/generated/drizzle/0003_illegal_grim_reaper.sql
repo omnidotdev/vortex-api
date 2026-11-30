@@ -21,7 +21,6 @@ ALTER TABLE "subscription_delivery" ADD COLUMN "event" jsonb;--> statement-break
 ALTER TABLE "subscription_delivery" ADD COLUMN "error_class" text;--> statement-breakpoint
 ALTER TABLE "subscription_delivery" ADD COLUMN "last_attempt_at" timestamp(6) with time zone;--> statement-breakpoint
 ALTER TABLE "subscription_delivery_attempt" ADD CONSTRAINT "subscription_delivery_attempt_delivery_id_subscription_delivery_id_fk" FOREIGN KEY ("delivery_id") REFERENCES "public"."subscription_delivery"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "subscription_delivery_attempt_delivery_idx" ON "subscription_delivery_attempt" USING btree ("delivery_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "subscription_delivery_attempt_delivery_attempt_idx" ON "subscription_delivery_attempt" USING btree ("delivery_id","attempt");--> statement-breakpoint
 CREATE INDEX "subscription_delivery_attempt_org_idx" ON "subscription_delivery_attempt" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "subscription_delivery_event_idx" ON "subscription_delivery" USING btree ("event_id");--> statement-breakpoint
 CREATE POLICY "organization_isolation" ON "subscription_delivery_attempt" AS PERMISSIVE FOR ALL TO public USING (current_setting('app.organization_ids', true) IS NULL OR organization_id = ANY(coalesce(nullif(current_setting('app.organization_ids', true), ''), '{}')::text[])) WITH CHECK (current_setting('app.organization_ids', true) IS NULL OR organization_id = ANY(coalesce(nullif(current_setting('app.organization_ids', true), ''), '{}')::text[]));

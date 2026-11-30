@@ -4,6 +4,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -54,7 +55,12 @@ export const subscriptionDeliveryAttemptTable = pgTable(
     createdAt: generateDefaultDate(),
   },
   (table) => [
-    index("subscription_delivery_attempt_delivery_idx").on(table.deliveryId),
+    // One row per attempt number: a stale second writer fails instead of
+    // recording a duplicate attempt
+    uniqueIndex("subscription_delivery_attempt_delivery_attempt_idx").on(
+      table.deliveryId,
+      table.attempt,
+    ),
     index("subscription_delivery_attempt_org_idx").on(table.organizationId),
     organizationRlsPolicy(),
   ],

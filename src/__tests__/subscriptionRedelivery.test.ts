@@ -48,14 +48,53 @@ describe("planRedelivery from an event log row", () => {
       eventId: eventLogRow.id,
       eventType: "gatekeeper.user.deleted",
       organizationId: ORG,
-      event: snapshotFromEventLog(eventLogRow),
-      status: "pending",
+      event: {
+        specversion: "1.0",
+        id: eventLogRow.id,
+        type: "gatekeeper.user.deleted",
+        source: "omni.gatekeeper",
+        subject: "0d0eacd3-19e0-4d16-9a3b-0085266f3cdc",
+        data: { userId: "0d0eacd3-19e0-4d16-9a3b-0085266f3cdc" },
+        timestamp: eventLogRow.timestamp,
+        organizationId: ORG,
+      },
+      status: "queued",
       attempts: 0,
       nextRetryAt: NOW.toISOString(),
     });
     expect(plan.values.event.data).toEqual({
       userId: "0d0eacd3-19e0-4d16-9a3b-0085266f3cdc",
     });
+  });
+
+  it("keeps the original event id when the operator passes it", () => {
+    const plan = planRedelivery(subscription, {
+      kind: "eventLog",
+      row: eventLogRow,
+      eventId: "811cec68-8d78-4d3c-a690-d6573640f3ba",
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.values.eventId).toBe("811cec68-8d78-4d3c-a690-d6573640f3ba");
+    expect(plan.values.event.id).toBe("811cec68-8d78-4d3c-a690-d6573640f3ba");
+  });
+
+  it("refuses an event without a data object instead of sending empty data", () => {
+    const plan = planRedelivery(subscription, {
+      kind: "eventLog",
+      row: { ...eventLogRow, data: "not-an-object" },
+    });
+    expect(plan.ok).toBe(false);
+    if (plan.ok) return;
+    expect(plan.status).toBe(409);
+  });
+
+  it("matches type patterns case-sensitively, like the live router", () => {
+    const plan = planRedelivery(
+      { ...subscription, typePattern: "Gatekeeper.User.*" },
+      { kind: "eventLog", row: eventLogRow },
+    );
+    expect(plan.ok).toBe(false);
   });
 
   it("refuses a missing event", () => {
@@ -96,7 +135,9 @@ describe("planRedelivery from an event log row", () => {
 });
 
 describe("planRedelivery from an earlier delivery", () => {
-  const snapshot = snapshotFromEventLog(eventLogRow);
+  const built = snapshotFromEventLog(eventLogRow);
+  if (!built) throw new Error("fixture event has no data object");
+  const snapshot = built;
   const delivery: DeliverySource = {
     id: "5f2f3b9e-6a43-4c55-9b54-4c1f6f0e9d11",
     subscriptionId: subscription.id,
@@ -126,6 +167,14 @@ describe("planRedelivery from an earlier delivery", () => {
       status: 404,
       error: "Delivery not found",
     });
+  });
+
+  it("refuses a delivery whose snapshot belongs to another organization", () => {
+    const plan = planRedelivery(subscription, {
+      kind: "delivery",
+      row: { ...delivery, event: { ...snapshot, organizationId: "other" } },
+    });
+    expect(plan.ok).toBe(false);
   });
 
   it("refuses a legacy delivery that has no event snapshot", () => {

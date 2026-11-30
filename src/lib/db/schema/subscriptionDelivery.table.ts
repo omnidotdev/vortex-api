@@ -45,7 +45,10 @@ export const subscriptionDeliveryTable = pgTable(
      */
     payload: jsonb(),
 
-    /** Delivery status: pending, delivered, dlq, or failed */
+    /**
+     * Delivery status: queued (awaiting an attempt), delivered, dlq, or
+     * failed. `pending` is the legacy awaiting status of older rows
+     */
     status: text().notNull().default("pending"),
     /** Number of delivery attempts made so far */
     attempts: integer().notNull().default(0),
@@ -84,7 +87,6 @@ export const subscriptionDeliveryTable = pgTable(
       table.nextRetryAt,
     ),
     index("subscription_delivery_org_idx").on(table.organizationId),
-    index("subscription_delivery_event_idx").on(table.eventId),
     organizationRlsPolicy(),
   ],
 );

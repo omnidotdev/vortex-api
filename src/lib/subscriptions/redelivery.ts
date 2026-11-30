@@ -1,7 +1,7 @@
 /**
  * Subscription redelivery planning.
  *
- * A redelivery is a fresh `subscription_delivery` row queued as `pending` and
+ * A redelivery is a fresh `subscription_delivery` row queued as `queued` and
  * due now; the worker's retry poller claims it and runs it through the normal
  * attempt path, so it is recorded, retried with backoff, and dead-lettered
  * exactly like a first delivery. The source is either an earlier delivery of
@@ -63,7 +63,7 @@ type PlannedRedelivery = {
   eventType: string;
   organizationId: string;
   event: DeliveryEventSnapshot;
-  status: "pending";
+  status: "queued";
   attempts: 0;
   nextRetryAt: string;
 };
@@ -92,22 +92,29 @@ const parseSnapshot = (value: unknown): DeliveryEventSnapshot | null => {
   return value as DeliveryEventSnapshot;
 };
 
-/** Build the snapshot for an `event_log` row */
+/**
+ * Build the snapshot for an `event_log` row. `event_log` does not keep the
+ * original event id, so the operator passes it (`eventId`, e.g. from the
+ * worker log) to keep receiver dedupe working; otherwise the log row id
+ * stands in. Returns null when the row has no object `data`
+ */
 export const snapshotFromEventLog = (
   row: EventLogSource,
-): DeliveryEventSnapshot => ({
-  specversion: row.specversion ?? "1.0",
-  // `event_log` does not keep the original event id, so the log row id stands
-  // in as the stable id for this redelivery
-  id: row.id,
-  type: row.type,
-  source: row.source,
-  ...(row.subject ? { subject: row.subject } : {}),
-  data: isRecord(row.data) ? row.data : {},
-  timestamp: row.timestamp,
-  organizationId: row.organizationId,
-  ...(row.correlationId ? { correlationId: row.correlationId } : {}),
-});
+  eventId?: string,
+): DeliveryEventSnapshot | null => {
+  if (!isRecord(row.data)) return null;
+  return {
+    specversion: row.specversion ?? "1.0",
+    id: eventId ?? row.id,
+    type: row.type,
+    source: row.source,
+    ...(row.subject ? { subject: row.subject } : {}),
+    data: row.data,
+    timestamp: row.timestamp,
+    organizationId: row.organizationId,
+    ...(row.correlationId ? { correlationId: row.correlationId } : {}),
+  };
+};
 
 /**
  * Plan a redelivery of `source` to `subscription`. Refuses a source from
@@ -118,7 +125,7 @@ export const snapshotFromEventLog = (
 export const planRedelivery = (
   subscription: RedeliverySubscription,
   source:
-    | { kind: "eventLog"; row: EventLogSource | undefined }
+    | { kind: "eventLog"; row: EventLogSource | undefined; eventId?: string }
     | { kind: "delivery"; row: DeliverySource | undefined },
   now: Date = new Date(),
 ): RedeliveryPlan => {
@@ -142,7 +149,10 @@ export const planRedelivery = (
     if (!source.row) {
       return { ok: false, status: 404, error: "Event not found" };
     }
-    snapshot = snapshotFromEventLog(source.row);
+    snapshot = snapshotFromEventLog(source.row, source.eventId);
+    if (!snapshot) {
+      return { ok: false, status: 409, error: "Event has no data object" };
+    }
   }
 
   if (snapshot.organizationId !== subscription.organizationId) {
@@ -169,7 +179,7 @@ export const planRedelivery = (
       eventType: snapshot.type,
       organizationId: snapshot.organizationId,
       event: snapshot,
-      status: "pending",
+      status: "queued",
       attempts: 0,
       nextRetryAt: now.toISOString(),
     },

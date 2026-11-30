@@ -324,8 +324,9 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
    *
    * Body names exactly one source: `deliveryId` (an earlier delivery of this
    * subscription, same event id) or `eventLogId` (an `event_log` row, for an
-   * event whose original delivery left no row). The queued delivery is due
-   * now and runs through the worker's normal recorded, retried attempt path
+   * event whose original delivery left no row; pass the original `eventId`
+   * when known so receivers can dedupe). The queued delivery is due now and
+   * runs through the worker's normal recorded, retried attempt path
    */
   .post(
     "/subscriptions/:id/redeliver",
@@ -334,11 +335,14 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         return status(401, { error: "Unauthorized" });
       }
 
-      const { deliveryId, eventLogId } = body;
+      const { deliveryId, eventLogId, eventId } = body;
       if ((deliveryId === undefined) === (eventLogId === undefined)) {
         return status(400, {
           error: "Provide exactly one of deliveryId or eventLogId",
         });
+      }
+      if (eventId !== undefined && eventLogId === undefined) {
+        return status(400, { error: "eventId applies only with eventLogId" });
       }
 
       const [subscription] = await db
@@ -389,7 +393,11 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
           .from(eventLogTable)
           .where(eq(eventLogTable.id, eventLogId))
           .limit(1);
-        plan = planRedelivery(subscription, { kind: "eventLog", row });
+        plan = planRedelivery(subscription, {
+          kind: "eventLog",
+          row,
+          eventId,
+        });
       } else {
         return status(400, {
           error: "Provide exactly one of deliveryId or eventLogId",
@@ -400,13 +408,23 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         return status(plan.status, { error: plan.error });
       }
 
-      const [delivery] = await db
-        .insert(subscriptionDeliveryTable)
-        .values(plan.values)
-        .returning({
-          id: subscriptionDeliveryTable.id,
-          eventId: subscriptionDeliveryTable.eventId,
+      let delivery: { id: string; eventId: string } | undefined;
+      try {
+        [delivery] = await db
+          .insert(subscriptionDeliveryTable)
+          .values(plan.values)
+          .returning({
+            id: subscriptionDeliveryTable.id,
+            eventId: subscriptionDeliveryTable.eventId,
+          });
+      } catch (err) {
+        // Never log the ORM message: it embeds the query params (event data)
+        logger.error("Failed to queue subscription redelivery", {
+          subscriptionId: subscription.id,
+          error: err instanceof Error ? err.name : typeof err,
         });
+        return status(500, { error: "Failed to queue redelivery" });
+      }
 
       logger.info("Subscription redelivery queued", {
         subscriptionId: subscription.id,
@@ -423,6 +441,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
       body: t.Object({
         deliveryId: t.Optional(t.String({ format: "uuid" })),
         eventLogId: t.Optional(t.String({ format: "uuid" })),
+        eventId: t.Optional(t.String({ minLength: 1, maxLength: 200 })),
       }),
     },
   );

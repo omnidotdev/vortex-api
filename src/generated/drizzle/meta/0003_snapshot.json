@@ -1,5 +1,5 @@
 {
-  "id": "c8b81b3f-bc8a-4b8b-a3d6-d413dfcccd08",
+  "id": "1a167ef5-af43-46db-969c-f19b29bc8c58",
   "prevId": "96926e21-5760-4d8c-bb64-0b79f0f15303",
   "version": "7",
   "dialect": "postgresql",
@@ -3558,21 +3558,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "subscription_delivery_event_idx": {
-          "name": "subscription_delivery_event_idx",
-          "columns": [
-            {
-              "expression": "event_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -3693,17 +3678,23 @@
         }
       },
       "indexes": {
-        "subscription_delivery_attempt_delivery_idx": {
-          "name": "subscription_delivery_attempt_delivery_idx",
+        "subscription_delivery_attempt_delivery_attempt_idx": {
+          "name": "subscription_delivery_attempt_delivery_attempt_idx",
           "columns": [
             {
               "expression": "delivery_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "attempt",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
