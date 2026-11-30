@@ -19,6 +19,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import {
+  FRACTAL_EMAIL_CATEGORIES,
   SEND_FRACTAL_EMAIL_TIMEOUT_MS,
   SUPPRESSION_LOOKUP_WINDOW_MS,
   eventWorkflows,
@@ -45,6 +46,10 @@ const def = eventWorkflows.find((w) => w.name === "fractal-email-send");
 
 const sendStep = (def?.definition.steps as Step[] | undefined)?.find(
   (s) => s.id === "send-emails",
+);
+
+const resolveStep = (def?.definition.steps as Step[] | undefined)?.find(
+  (s) => s.id === "resolve-members",
 );
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
@@ -106,6 +111,10 @@ class Mailroom {
     [];
   renders: Json[] = [];
   sent: { to: string; idempotencyKey: string }[] = [];
+  /** Every body posted to Herald, as sent */
+  heraldBodies: Json[] = [];
+  /** Recipients who unsubscribed from every category: Herald skips them */
+  unsubscribed = new Set<string>();
 
   setTimeout = (callback: () => void, ms = 0) => {
     this.now += Math.max(0, ms);
@@ -142,11 +151,20 @@ class Mailroom {
       return json({ subject: "web crashed", html: "<p>web crashed</p>" });
     }
     if (url === `${HERALD}/messages`) {
+      this.heraldBodies.push(body);
+      // Herald answers a categorized send to someone who unsubscribed from it
+      // with a skip, not an error
+      if (body.category && this.unsubscribed.has(String(body.to)))
+        return json({
+          id: null,
+          status: "skipped",
+          reason: "category_unsubscribed",
+        });
       this.sent.push({
         to: String(body.to),
         idempotencyKey: String(body.idempotencyKey),
       });
-      return json({ id: `msg-${this.sent.length}`, status: "sent" });
+      return json({ id: `msg-${this.sent.length}`, status: "queued" });
     }
     return json({ error: `unexpected ${url}` }, 599);
   };
@@ -273,6 +291,7 @@ describe("fractal-email-send suppression check", () => {
     expect(result).toEqual({
       sent: 1,
       suppressed: 1,
+      unsubscribed: 0,
       invalid: 0,
       suppressionCheck: "checked",
     });
@@ -300,6 +319,7 @@ describe("fractal-email-send suppression check", () => {
     expect(result).toEqual({
       sent: 2,
       suppressed: 0,
+      unsubscribed: 0,
       invalid: 0,
       suppressionCheck: "checked",
     });
@@ -357,6 +377,7 @@ describe("fractal-email-send suppression check", () => {
     expect(result).toEqual({
       sent: 1,
       suppressed: 1,
+      unsubscribed: 0,
       invalid: 0,
       suppressionCheck: "checked",
     });
@@ -381,6 +402,7 @@ describe("fractal-email-send suppression check", () => {
       expect(result).toEqual({
         sent: 2,
         suppressed: 0,
+        unsubscribed: 0,
         invalid: 0,
         suppressionCheck: "unavailable",
       });
@@ -466,6 +488,7 @@ describe("fractal-email-send suppression check", () => {
     expect(result).toEqual({
       sent: 1,
       suppressed: 0,
+      unsubscribed: 0,
       invalid: 4,
       suppressionCheck: "checked",
     });
@@ -498,6 +521,7 @@ describe("fractal-email-send suppression check", () => {
     expect(result).toEqual({
       sent: 2,
       suppressed: 0,
+      unsubscribed: 0,
       invalid: 0,
       suppressionCheck: "disabled",
     });
@@ -515,5 +539,199 @@ describe("fractal-email-send suppression check", () => {
 
     expect(result).toEqual({ sent: 0, reason: "unknown event type" });
     expect(mailroom.lookups).toHaveLength(0);
+  });
+});
+
+/** A fake Gatekeeper for the recipient lookup */
+const gatekeeper = (
+  members: Array<{ role: string; email?: string }>,
+  org: Json = { id: "org-acme", name: "Acme Inc" },
+) => {
+  const calls: string[] = [];
+  const fetch = async (url: string, init?: RequestInit) => {
+    calls.push(url);
+    if (url.includes("/api/organization/by-slug/")) return json(org);
+    if (url.includes("/api/organization/members")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe(
+        "Bearer sync-token",
+      );
+      return json({
+        data: members.map((m) => ({
+          role: m.role,
+          user: m.email === undefined ? undefined : { email: m.email },
+        })),
+      });
+    }
+    return json({ error: `unexpected ${url}` }, 599);
+  };
+  const resolve = async () => {
+    const fn = new AsyncFunction(
+      "input",
+      "fetch",
+      `"use strict";\n${resolveStep?.code?.source ?? ""}`,
+    );
+    return (await fn(
+      {
+        owner: "acme",
+        gatekeeperApiUrl: "https://identity.test",
+        orgSyncServiceToken: "sync-token",
+      },
+      fetch,
+    )) as { recipients: string[]; workspaceName?: string };
+  };
+  return { calls, resolve };
+};
+
+describe("fractal-email-send recipients", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  it("emails the workspace's owners and admins, never its other members", async () => {
+    spyOn(console, "log").mockImplementation(() => {});
+    const { resolve } = gatekeeper([
+      { role: "owner", email: "Owner@Acme.test" },
+      { role: "admin", email: "admin@acme.test" },
+      { role: "member", email: "member@acme.test" },
+      // a member may hold several comma-separated roles
+      { role: "member, Admin", email: "lead@acme.test" },
+      // the same person listed twice, in another case
+      { role: "admin", email: " owner@acme.test " },
+      { role: "owner" },
+    ]);
+
+    const result = await resolve();
+
+    expect(result).toEqual({
+      recipients: ["owner@acme.test", "admin@acme.test", "lead@acme.test"],
+      workspaceName: "Acme Inc",
+    });
+  });
+
+  it("names the workspace by its handle when it has no name", async () => {
+    spyOn(console, "log").mockImplementation(() => {});
+    const { resolve } = gatekeeper([{ role: "owner", email: "o@acme.test" }], {
+      id: "org-acme",
+    });
+
+    expect((await resolve()).workspaceName).toBe("acme");
+  });
+
+  it("hands the workspace name on to the send step", () => {
+    expect(sendStep?.code?.inputs.workspaceName).toBe(
+      "{{ steps['resolve-members'].output.workspaceName }}",
+    );
+  });
+});
+
+describe("fractal-email-send categories", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  it.each([
+    ["fractal.service.crashed", "fractal.service-alerts"],
+    ["fractal.service.resource_warning", "fractal.service-alerts"],
+    ["fractal.build.failed", "fractal.build-failures"],
+  ])(
+    "sends %s in the %s category, and tells the template",
+    async (eventType, category) => {
+      const mailroom = new Mailroom();
+      mailroom.list.clear();
+
+      await mailroom.send({
+        eventType,
+        recipients: ["owner@acme.test"],
+        workspaceName: "Acme Inc",
+      });
+
+      expect(mailroom.heraldBodies.map((b) => b.category)).toEqual([category]);
+      expect(mailroom.renders[0]?.templateData).toMatchObject({
+        category,
+        workspaceName: "Acme Inc",
+      });
+    },
+  );
+
+  it.each(["fractal.domain.verification_failing", "fractal.domain.released"])(
+    "sends %s uncategorized, with no unsubscribe",
+    async (eventType) => {
+      const mailroom = new Mailroom();
+      mailroom.list.clear();
+
+      await mailroom.send({
+        eventType,
+        recipients: ["owner@acme.test"],
+        domain: "app.acme.test",
+        deadline: "2026-12-06T00:00:00Z",
+      });
+
+      expect(mailroom.heraldBodies).toHaveLength(1);
+      expect(mailroom.heraldBodies[0]).not.toHaveProperty("category");
+      expect(mailroom.renders[0]?.templateData).not.toHaveProperty("category");
+    },
+  );
+
+  it("covers exactly the alerts people can turn off", () => {
+    expect(FRACTAL_EMAIL_CATEGORIES).toEqual({
+      "build-failed": "fractal.build-failures",
+      "service-crashed": "fractal.service-alerts",
+      "resource-warning": "fractal.service-alerts",
+    });
+  });
+
+  it("counts a recipient Herald skipped for unsubscribing as handled, not failed", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+    mailroom.unsubscribed.add("owner@acme.test");
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const log = spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send({
+      recipients: ["owner@acme.test", "admin@acme.test"],
+    });
+
+    expect(result).toEqual({
+      sent: 1,
+      suppressed: 0,
+      unsubscribed: 1,
+      invalid: 0,
+      suppressionCheck: "checked",
+    });
+    expect(mailroom.sent.map((s) => s.to)).toEqual(["admin@acme.test"]);
+    expect(error).not.toHaveBeenCalled();
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain(
+      "skipped 1 recipients who unsubscribed from fractal.service-alerts",
+    );
+    expect(logged).not.toContain("owner@acme.test");
+  });
+
+  it("still checks the Vortex suppression list before a categorized send", async () => {
+    const mailroom = new Mailroom();
+    spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send();
+
+    expect(mailroom.lookups).toHaveLength(1);
+    expect(result).toMatchObject({ sent: 1, suppressed: 1 });
+    expect(mailroom.heraldBodies.map((b) => b.to)).toEqual(["owner@acme.test"]);
+  });
+
+  it("never logs a recipient's address when a render or send fails", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const failing = mailroom.fetch;
+    mailroom.fetch = async (url: string, init?: RequestInit) =>
+      url === `${HERALD}/messages`
+        ? json({ error: "Mail engine unavailable" }, 502)
+        : failing(url, init);
+
+    await mailroom.send({ recipients: ["owner@acme.test"] });
+
+    const logged = error.mock.calls.flat().join(" ");
+    expect(logged).toContain("herald failed: 502");
+    expect(logged).not.toContain("owner@acme.test");
   });
 });
