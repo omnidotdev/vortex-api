@@ -205,12 +205,22 @@ const SEND_STAFF_ALERT_SOURCE = [
 ].join("\n");
 
 /**
- * How long the Fractal send step waits before each retry of a suppression
- * lookup that failed. The worker never retries a failed workflow run (its
- * Hatchet task has no retries, and `settings.retryPolicy` is not applied), so
- * the step itself rides out a vortex-api restart or rollout
+ * How long the Fractal send step keeps retrying a suppression lookup that
+ * could not complete (network error, timeout, 404 from a vortex-api pod still
+ * on the old release, 429, 5xx) before sending without it. Long enough to ride
+ * out a restart or rollout; the worker never retries a failed run (its Hatchet
+ * task has no retries and `settings.retryPolicy` is not applied)
  */
-export const SUPPRESSION_LOOKUP_RETRY_DELAYS_MS = [200, 800];
+export const SUPPRESSION_LOOKUP_WINDOW_MS = 30_000;
+
+/** Longest single lookup attempt, and the longest wait between attempts */
+const SUPPRESSION_LOOKUP_ATTEMPT_MS = 5_000;
+
+/**
+ * The send step's own timeout. The native sandbox defaults to 30 seconds,
+ * which a full lookup window alone would use up before any email is sent
+ */
+export const SEND_FRACTAL_EMAIL_TIMEOUT_MS = 90_000;
 
 /**
  * Render a Fractal notification and send it to each workspace recipient
@@ -218,19 +228,21 @@ export const SUPPRESSION_LOOKUP_RETRY_DELAYS_MS = [200, 800];
  * suppression list (POST EMAIL_SUPPRESSION_LOOKUP_PATH with the worker's
  * VORTEX_API_KEY, which authorizes that lookup and nothing else).
  *
- * The check runs before anything is sent and fails closed:
- * - A suppressed recipient is skipped (counted, never logged by address)
- * - A lookup that errors (network, timeout, 404 while vortex-api rolls out,
- *   429, 5xx) is retried in the step. One that keeps failing, is refused (401,
- *   400), or answers something unreadable sends nothing and fails the run with
- *   the reason, so a listed address is never emailed because the list could
- *   not be read. Herald refuses its own suppressed addresses (bounces,
- *   complaints, unsubscribes) on every send, but that is a different list, so
- *   it is no reason to skip this one
+ * - The lookup runs before anything is sent, and a suppressed recipient is
+ *   skipped (counted, never logged by address)
+ * - A lookup that cannot complete is retried for up to
+ *   SUPPRESSION_LOOKUP_WINDOW_MS; one that is refused (4xx) or answers
+ *   something unreadable is not. If it still has no answer, the step warns
+ *   with the reason and sends anyway, recording `suppressionCheck:
+ *   "unavailable"`: the Vortex list is empty and nothing writes to it yet,
+ *   while Herald refuses its own suppressed addresses (bounces, complaints,
+ *   unsubscribes) on every send, so holding every notification on vortex-api
+ *   would protect no one
  * - With no key configured the check is off by design (the worker warns at
- *   boot): the step sends with Herald's suppressions only and says so in its
- *   log and output (`suppressionCheck: "disabled"`), rather than failing every
- *   notification on a config gap
+ *   boot), recorded as `suppressionCheck: "disabled"`
+ * - A recipient with no address or one longer than MAX_EMAIL_LENGTH can be
+ *   neither checked nor delivered: it is skipped and counted (`invalid`), and
+ *   the count is logged
  */
 const SEND_FRACTAL_EMAIL_SOURCE = [
   "const { recipients, eventType, service, project, owner, phase, image, commit, memory_limit, memory_usage, domain, deadline, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey, heraldSender, senderAddress, vortexApiUrl, vortexApiKey } = input;",
@@ -258,24 +270,29 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "",
   "// Check every recipient against the Vortex suppression list before anything is sent",
   "const normalize = (email) => String(email || '').trim().toLowerCase();",
+  "// No address, or one longer than any real one, can be neither checked nor delivered",
+  `const isValid = (address) => address !== '' && address.length <= ${MAX_EMAIL_LENGTH};`,
   "const suppressed = new Set();",
   "let suppressionCheck = 'checked';",
   "if (!vortexApiUrl || !vortexApiKey) {",
   "  suppressionCheck = 'disabled';",
   "  console.warn('[fractal-email] VORTEX_API_KEY not set, sending without the Vortex suppression check (Herald still refuses its suppressed addresses)');",
   "} else {",
-  `  const delays = ${JSON.stringify(SUPPRESSION_LOOKUP_RETRY_DELAYS_MS)};`,
+  "  // Retry a lookup that cannot complete (a vortex-api restart or rollout) until its window closes; a refused or unreadable one is final",
   "  const lookup = async (emails) => {",
+  `    const deadline = Date.now() + ${SUPPRESSION_LOOKUP_WINDOW_MS};`,
   "    let failure = 'no answer';",
-  "    for (let attempt = 0; attempt <= delays.length; attempt++) {",
-  "      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));",
+  "    for (let attempt = 0; Date.now() < deadline; attempt++) {",
+  `      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** (attempt - 1), ${SUPPRESSION_LOOKUP_ATTEMPT_MS}, Math.max(0, deadline - Date.now()))));`,
+  "      const left = deadline - Date.now();",
+  "      if (left <= 0) break;",
   "      let res;",
   "      try {",
   `        res = await fetch(vortexApiUrl + '${EMAIL_SUPPRESSION_LOOKUP_PATH}', {`,
   "          method: 'POST',",
   "          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + vortexApiKey },",
   "          body: JSON.stringify({ emails }),",
-  "          signal: AbortSignal.timeout(5000)",
+  `          signal: AbortSignal.timeout(Math.min(${SUPPRESSION_LOOKUP_ATTEMPT_MS}, left))`,
   "        });",
   "      } catch (err) {",
   "        failure = (err && err.name) || 'a network error';",
@@ -283,20 +300,25 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "      }",
   "      if (res.ok) {",
   "        const body = await res.json().catch(() => null);",
-  "        if (body && Array.isArray(body.suppressed)) return body.suppressed;",
-  "        failure = 'an unreadable answer';",
-  "        break;",
+  "        if (body && Array.isArray(body.suppressed)) return { suppressed: body.suppressed };",
+  "        return { failure: 'an unreadable answer' };",
   "      }",
   "      failure = 'status ' + res.status;",
-  "      // Only an outage, a rate limit, or a rollout still serving the old API clears on a retry",
-  "      if (res.status !== 404 && res.status !== 429 && res.status < 500) break;",
+  "      if (res.status !== 404 && res.status !== 429 && res.status < 500) return { failure };",
   "    }",
-  "    console.error('[fractal-email] suppression lookup failed (' + failure + '), sending nothing');",
-  "    throw new Error('[fractal-email] suppression lookup failed (' + failure + '), sent nothing');",
+  "    return { failure };",
   "  };",
-  `  const emails = [...new Set(recipients.map(normalize))].filter((email) => email && email.length <= ${MAX_EMAIL_LENGTH});`,
-  `  for (let i = 0; i < emails.length; i += ${MAX_EMAIL_SUPPRESSION_LOOKUP}) {`,
-  `    for (const email of await lookup(emails.slice(i, i + ${MAX_EMAIL_SUPPRESSION_LOOKUP}))) suppressed.add(normalize(email));`,
+  "  const emails = [...new Set(recipients.map(normalize))].filter(isValid);",
+  "  let failure = '';",
+  `  for (let i = 0; i < emails.length && !failure; i += ${MAX_EMAIL_SUPPRESSION_LOOKUP}) {`,
+  `    const result = await lookup(emails.slice(i, i + ${MAX_EMAIL_SUPPRESSION_LOOKUP}));`,
+  "    if (result.failure) failure = result.failure;",
+  "    else for (const email of result.suppressed) suppressed.add(normalize(email));",
+  "  }",
+  "  if (failure) {",
+  "    // Herald still refuses the addresses it suppresses on every send, so an unreachable list does not hold the notification back",
+  "    suppressionCheck = 'unavailable';",
+  "    console.warn('[fractal-email] suppression lookup unavailable (' + failure + '), sending with Herald suppressions only');",
   "  }",
   "}",
   "",
@@ -308,8 +330,14 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "const from = 'Fractal <fractal@send.omni.dev>';",
   "let sent = 0;",
   "let skipped = 0;",
+  "let invalid = 0;",
   "for (const email of recipients) {",
-  "  if (suppressed.has(normalize(email))) {",
+  "  const address = normalize(email);",
+  "  if (!isValid(address)) {",
+  "    invalid++;",
+  "    continue;",
+  "  }",
+  "  if (suppressed.has(address)) {",
   "    skipped++;",
   "    continue;",
   "  }",
@@ -337,8 +365,9 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "  }",
   "  sent++;",
   "}",
+  "if (invalid > 0) console.warn('[fractal-email] skipped ' + invalid + ' invalid recipient addresses');",
   "if (skipped > 0) console.log('[fractal-email] skipped ' + skipped + ' suppressed recipients');",
-  "return { sent, suppressed: skipped, suppressionCheck };",
+  "return { sent, suppressed: skipped, invalid, suppressionCheck };",
 ].join("\n");
 
 /**
@@ -691,6 +720,8 @@ export const eventWorkflows = [
               vortexApiKey: "{{ env.VORTEX_API_KEY }}",
             },
             source: SEND_FRACTAL_EMAIL_SOURCE,
+            // Room for a full suppression lookup window plus the sends
+            timeout: SEND_FRACTAL_EMAIL_TIMEOUT_MS,
           },
           next: "end",
         },

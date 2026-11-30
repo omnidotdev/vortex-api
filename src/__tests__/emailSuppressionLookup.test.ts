@@ -8,17 +8,20 @@
  * happen (401, 503) apart from an address that is not suppressed
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 
 import { Elysia } from "elysia";
 
 import {
   EMAIL_SUPPRESSION_LOOKUP_PATH,
+  MAX_EMAIL_LENGTH,
   MAX_EMAIL_SUPPRESSION_LOOKUP,
 } from "lib/email/suppression";
+import logger from "lib/logger";
 import {
   createEmailSuppressionRoutes,
   isSuppressionLookupRequest,
+  parseLookupEmails,
 } from "routes/emailSuppressions";
 
 const LOOKUP_KEY = "k".repeat(48);
@@ -44,21 +47,24 @@ const lookupApi = (
   return { app, asked };
 };
 
+const lookupRequest = (
+  rawBody: string,
+  authorization: string | null = `Bearer ${LOOKUP_KEY}`,
+) =>
+  new Request(`http://localhost${EMAIL_SUPPRESSION_LOOKUP_PATH}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
+    body: rawBody,
+  });
+
 const check = (
   app: { handle: (request: Request) => Promise<Response> },
   body: unknown,
   authorization: string | null = `Bearer ${LOOKUP_KEY}`,
-) =>
-  app.handle(
-    new Request(`http://localhost${EMAIL_SUPPRESSION_LOOKUP_PATH}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(authorization ? { Authorization: authorization } : {}),
-      },
-      body: JSON.stringify(body),
-    }),
-  );
+) => app.handle(lookupRequest(JSON.stringify(body), authorization));
 
 describe("POST /api/v1/email-suppressions/check", () => {
   it("answers which addresses are suppressed, matched trimmed and lowercased", async () => {
@@ -154,10 +160,37 @@ describe("POST /api/v1/email-suppressions/check", () => {
       { emails: [`${"a".repeat(320)}@acme.test`] },
     ]) {
       const res = await check(app, body);
-      expect(res.status).toBeGreaterThanOrEqual(400);
-      expect(res.status).toBeLessThan(500);
+      expect(res.status).toBe(400);
+    }
+    const notJson = await app.handle(lookupRequest("emails=a@acme.test"));
+    expect(notJson.status).toBe(400);
+    expect(asked).toEqual([]);
+  });
+
+  it("checks the key before the body: a stranger's junk gets 401 and is never read", async () => {
+    const { app, asked } = lookupApi();
+    const warn = spyOn(logger, "warn");
+    const error = spyOn(logger, "error");
+    const junk = '{"emails": ["secret-junk@acme.test"], "x": [[[[';
+
+    for (const authorization of [
+      null,
+      "Bearer wrong",
+      `Bearer ${LOOKUP_KEY}x`,
+    ]) {
+      const request = lookupRequest(junk, authorization);
+
+      const res = await app.handle(request);
+
+      expect(res.status).toBe(401);
+      expect(await res.text()).not.toContain("secret-junk");
+      // The body stream was never consumed, so nothing could parse or log it
+      expect(request.bodyUsed).toBe(false);
     }
     expect(asked).toEqual([]);
+    const logged = JSON.stringify([...warn.mock.calls, ...error.mock.calls]);
+    expect(logged).not.toContain("secret-junk");
+    mock.restore();
   });
 
   it("accepts a full batch", async () => {
@@ -174,6 +207,35 @@ describe("POST /api/v1/email-suppressions/check", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ suppressed: ["blocked@acme.test"] });
+  });
+});
+
+describe("parseLookupEmails", () => {
+  it("normalizes and dedupes a valid body", () => {
+    expect(
+      parseLookupEmails({ emails: [" A@Acme.test", "a@acme.test", " "] }),
+    ).toEqual(["a@acme.test"]);
+  });
+
+  it("refuses anything but a bounded list of bounded strings", () => {
+    for (const body of [
+      undefined,
+      null,
+      "a@acme.test",
+      [],
+      { emails: null },
+      { emails: [] },
+      { emails: ["a@acme.test", 7] },
+      { emails: ["x".repeat(MAX_EMAIL_LENGTH + 1)] },
+      {
+        emails: Array.from(
+          { length: MAX_EMAIL_SUPPRESSION_LOOKUP + 1 },
+          (_, i) => `u${i}@acme.test`,
+        ),
+      },
+    ]) {
+      expect(parseLookupEmails(body)).toBeNull();
+    }
   });
 });
 

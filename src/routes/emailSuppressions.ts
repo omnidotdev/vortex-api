@@ -1,5 +1,5 @@
 import { inArray, sql } from "drizzle-orm";
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 
 import { EMAIL_SUPPRESSION_LOOKUP_KEY } from "lib/config/env.config";
 import secretsMatch from "lib/crypto/secretsMatch";
@@ -50,6 +50,29 @@ export const isSuppressionLookupRequest = (
 };
 
 /**
+ * Read a lookup body into the addresses to check, normalized and unique.
+ * Returns `null` for anything but `{ emails }` holding 1 to
+ * MAX_EMAIL_SUPPRESSION_LOOKUP strings of at most MAX_EMAIL_LENGTH characters
+ */
+export const parseLookupEmails = (body: unknown): string[] | null => {
+  if (typeof body !== "object" || body === null) return null;
+
+  const { emails } = body as { emails?: unknown };
+  if (
+    !Array.isArray(emails) ||
+    emails.length === 0 ||
+    emails.length > MAX_EMAIL_SUPPRESSION_LOOKUP ||
+    !emails.every(
+      (email) => typeof email === "string" && email.length <= MAX_EMAIL_LENGTH,
+    )
+  ) {
+    return null;
+  }
+
+  return [...new Set((emails as string[]).map(normalizeEmail).filter(Boolean))];
+};
+
+/**
  * Email suppression lookup for the mail pipeline.
  * POST /api/v1/email-suppressions/check
  *
@@ -58,7 +81,11 @@ export const isSuppressionLookupRequest = (
  * Accepts only the dedicated lookup key, which authorizes nothing else, so the
  * worker's workflow templates never need the internal service secret.
  * Unconfigured answers 503 and a wrong or missing key 401, so a caller can tell
- * a lookup that did not happen from an address that is not suppressed
+ * a lookup that did not happen from an address that is not suppressed.
+ *
+ * The key is checked before the body is read: Elysia does not parse it
+ * (`parse: "none"`), so a stranger's payload is never parsed, validated,
+ * echoed, or logged, and gets a plain 401
  */
 export const createEmailSuppressionRoutes = ({
   lookupKey,
@@ -66,7 +93,7 @@ export const createEmailSuppressionRoutes = ({
 }: EmailSuppressionRoutesDeps) =>
   new Elysia({ prefix: "/email-suppressions" }).post(
     "/check",
-    async ({ body, headers, status }) => {
+    async ({ request, headers, status }) => {
       if (!lookupKey) {
         logger.warn("Email suppression lookup refused: no lookup key set");
         return status(503, { error: "Email suppression lookup unavailable" });
@@ -80,9 +107,10 @@ export const createEmailSuppressionRoutes = ({
         return status(401, { error: "Unauthorized" });
       }
 
-      const emails = [
-        ...new Set(body.emails.map(normalizeEmail).filter(Boolean)),
-      ];
+      const emails = parseLookupEmails(
+        await request.json().catch(() => undefined),
+      );
+      if (!emails) return status(400, { error: "Invalid lookup" });
       if (emails.length === 0) return { suppressed: [] };
 
       try {
@@ -95,14 +123,7 @@ export const createEmailSuppressionRoutes = ({
         return status(500, { error: "Email suppression lookup failed" });
       }
     },
-    {
-      body: t.Object({
-        emails: t.Array(t.String({ maxLength: MAX_EMAIL_LENGTH }), {
-          minItems: 1,
-          maxItems: MAX_EMAIL_SUPPRESSION_LOOKUP,
-        }),
-      }),
-    },
+    { parse: "none" },
   );
 
 const emailSuppressionRoutes = createEmailSuppressionRoutes({
