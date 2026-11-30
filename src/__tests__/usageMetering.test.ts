@@ -35,8 +35,10 @@ import {
 import type { EntitlementsResponse } from "@omnidotdev/providers/billing";
 import type { UsageStore } from "lib/entitlements/usageCounter";
 
+// Values are typed as strings by the shared billing type, but Aether sends raw
+// JSON, so tests feed both shapes
 const entitlements = (
-  values: Record<string, string>,
+  values: Record<string, string | number | boolean>,
 ): EntitlementsResponse => ({
   billingAccountId: "ba-1",
   entityType: "organization",
@@ -46,7 +48,7 @@ const entitlements = (
     id: featureKey,
     productId: "vortex",
     featureKey,
-    value,
+    value: value as string,
     source: "plan",
     validFrom: "2026-01-01T00:00:00Z",
     validUntil: null,
@@ -88,6 +90,24 @@ describe("parseLimitValue", () => {
     expect(parseLimitValue("false")).toBe(0);
   });
 
+  test("parses the raw JSON values Aether actually sends", () => {
+    expect(parseLimitValue(250000)).toBe(250000);
+    expect(parseLimitValue(0)).toBe(0);
+    expect(parseLimitValue(-1)).toBe(UNLIMITED);
+    expect(parseLimitValue(12.9)).toBe(12);
+    expect(parseLimitValue(true)).toBe(1);
+    expect(parseLimitValue(false)).toBe(0);
+    expect(parseLimitValue(" 2500 ")).toBe(2500);
+  });
+
+  test("returns null for a numeric or structured value it cannot trust", () => {
+    expect(parseLimitValue(-7)).toBeNull();
+    expect(parseLimitValue(Number.NaN)).toBeNull();
+    expect(parseLimitValue(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(parseLimitValue({ limit: 5 })).toBeNull();
+    expect(parseLimitValue([1])).toBeNull();
+  });
+
   test("returns null (fall back to the tier default) for garbage", () => {
     expect(parseLimitValue("lots")).toBeNull();
     expect(parseLimitValue("NaN")).toBeNull();
@@ -98,6 +118,24 @@ describe("parseLimitValue", () => {
 });
 
 describe("getPlanLimit never fails open", () => {
+  test("reads the numeric limits Aether sends on the wire", async () => {
+    const plan = entitlements({
+      tier: "team",
+      max_event_schemas: -1,
+      max_workflows: 25,
+      max_executions_per_month: 250000,
+    });
+    expect(
+      await getPlanLimit("org-1", "max_event_schemas", withPlan(plan)),
+    ).toBe(UNLIMITED);
+    expect(await getPlanLimit("org-1", "max_workflows", withPlan(plan))).toBe(
+      25,
+    );
+    expect(
+      await getPlanLimit("org-1", "max_executions_per_month", withPlan(plan)),
+    ).toBe(250000);
+  });
+
   test("no billing account resolves to the free tier", async () => {
     expect(
       await getPlanLimit("org-1", "max_executions_per_month", withPlan(null)),
