@@ -36,11 +36,10 @@ const MAX_REMEMBERED = 10_000;
  * Parse a raw entitlement value into a numeric limit.
  *
  * Aether returns entitlement values as raw JSON, so a limit arrives as a
- * number (`-1`, `250000`) even though the shared billing type declares a
- * string; both shapes are accepted, plus booleans and the `unlimited`
- * sentinel. Returns `null` when the value is absent or unparseable so the
- * caller falls back to the tier default rather than treating garbage as
- * unlimited
+ * number (`-1`, `250000`); a numeric string, a boolean and the `unlimited`
+ * sentinel are accepted too. Returns `null` when the value is absent or
+ * unparseable so the caller falls back to the tier default rather than
+ * treating garbage as unlimited
  */
 export const parseLimitValue = (value: unknown): number | null => {
   if (value === null || value === undefined) return null;
@@ -72,8 +71,8 @@ export const tierOf = (
   entitlements: EntitlementsResponse | null,
   appId: string,
 ): Tier => {
-  // Typed as a string, but read defensively since Aether sends raw JSON
-  const raw: unknown = entitlements?.entitlements.find(
+  // Only a string names a tier; any other shape is the free tier
+  const raw = entitlements?.entitlements.find(
     (e) => e.featureKey === `${appId}:tier` || e.featureKey === "tier",
   )?.value;
 
