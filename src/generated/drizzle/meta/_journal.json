@@ -29,6 +29,13 @@
       "when": 1795999534213,
       "tag": "0003_illegal_grim_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796016891522,
+      "tag": "0004_parallel_moonstone",
+      "breakpoints": true
     }
   ]
 }
