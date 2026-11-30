@@ -355,10 +355,11 @@ export const bifrostSubscriptions = ({
 /**
  * JSONata transform: a Gatekeeper identity event envelope to the flat shape
  * the `/webhooks/idp` receivers dispatch on. `eventType` drops the
- * `gatekeeper.` prefix (`organization.created`, `organization.deleted`,
- * `member.removed`, `user.deleted`); `organizationType` (`personal` or `team`)
- * is carried by `organization.created`. Fields the event does not carry are
- * omitted
+ * `gatekeeper.` prefix (`organization.created`, `organization.updated`,
+ * `organization.deleted`, `member.removed`, `user.deleted`);
+ * `organizationType` (`personal` or `team`) is carried by
+ * `organization.created` and `organization.updated`. Fields the event does
+ * not carry are omitted
  */
 export const IDP_EVENT_TRANSFORM = [
   "{",
