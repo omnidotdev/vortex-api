@@ -4,13 +4,15 @@
  * A held project deletion and a failed backup are emailed to the platform
  * workspace's owners and admins, never to the workspace the alert is about.
  * These run the seeded step sources the way the worker's in-process sandbox
- * does, against a stubbed fetch, so the recipients, links, and idempotency
- * keys asserted here are what production sends
+ * does, against a fake Gatekeeper, renderer, and Herald (whose idempotency
+ * keys behave like the real ones), so the recipients, links, keys, and daily
+ * cap asserted here are what production sends
  */
 
 import { describe, expect, it } from "bun:test";
 
 import {
+  BACKUP_FAILURE_ALERTS_A_DAY,
   FRACTAL_STAFF_ALERT_TYPES,
   eventWorkflows,
 } from "lib/db/seeds/eventWorkflows.seed";
@@ -20,7 +22,7 @@ type Step = {
   code?: { sandbox: string; inputs: Record<string, unknown>; source: string };
 };
 
-type Call = { url: string; init?: RequestInit };
+type Json = Record<string, unknown>;
 
 const workflow = eventWorkflows.find(
   (w) => w.name === "fractal-staff-alert-send",
@@ -34,57 +36,137 @@ const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   ...args: string[]
 ) => (...args: unknown[]) => Promise<unknown>;
 
-/** Run a step's source as the worker's native sandbox does */
-const run = async (
-  id: string,
-  input: Record<string, unknown>,
-  respond: (call: Call) => Response,
-) => {
-  const source = step(id)?.code?.source ?? "";
-  const calls: Call[] = [];
-  const fetchStub = async (url: string, init?: RequestInit) => {
-    const call = { url: String(url), init };
-    calls.push(call);
-    return respond(call);
-  };
-  const fn = new AsyncFunction(
-    "input",
-    "trigger",
-    "steps",
-    "fetch",
-    `"use strict";\n${source}`,
-  );
-  const result = (await fn(input, { data: {} }, {}, fetchStub)) as Record<
-    string,
-    unknown
-  >;
-  return { result, calls };
-};
-
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 
-const bodyOf = (call: Call) =>
-  JSON.parse(String(call.init?.body ?? "{}")) as Record<string, unknown>;
+const GATEKEEPER = "https://identity.test";
+const FRACTAL = "https://fractal.test";
+const HERALD = "https://herald.test";
 
-const staffInput = {
-  staffOrgId: "platform-org",
-  gatekeeperApiUrl: "https://identity.test",
-  orgSyncServiceToken: "org-sync-token",
-};
+/** A fake Gatekeeper, renderer, and Herald the step sources call */
+class World {
+  /** Members of each org, by org id */
+  orgs: Record<string, { role: string; userId: string; email: string }[]> = {
+    "platform-org": [
+      { role: "owner", userId: "u-owner", email: "Owner@Omni.test" },
+      { role: "member,admin", userId: "u-admin", email: "admin@omni.test" },
+      { role: "member", userId: "u-member", email: "member@omni.test" },
+    ],
+    "org-acme": [
+      { role: "owner", userId: "u-admin", email: "admin@omni.test" },
+    ],
+  };
+  /** Workspace handles Gatekeeper knows, by slug */
+  slugs: Record<string, string> = { acme: "org-acme" };
+  /** Status Gatekeeper answers a slug lookup with instead, when set */
+  slugStatus?: number;
+  /** Status Herald answers a send with instead, when set */
+  sendStatus?: number;
+  /** Status the renderer answers with instead, when set */
+  renderStatus?: number;
+  /** Herald's messages, by idempotency key */
+  messages = new Map<string, { id: string; to: string; subject: string }>();
+  /** The emails Herald actually sent (not deduplicated) */
+  delivered: { to: string; subject: string; html: string; key: string }[] = [];
+  renders: Json[] = [];
 
-const sendInput = {
-  recipients: ["staff@omni.test"],
-  fractalAppUrl: "https://fractal.test",
-  emailRenderSecret: "render-secret",
-  heraldUrl: "https://herald.test",
-  heraldKey: "herald-key",
-};
+  fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    const body = init?.body ? (JSON.parse(String(init.body)) as Json) : {};
+    if (url.startsWith(`${GATEKEEPER}/api/organization/members?orgId=`)) {
+      const orgId = decodeURIComponent(url.split("orgId=")[1]);
+      return json({
+        data: (this.orgs[orgId] ?? []).map((m) => ({
+          role: m.role,
+          userId: m.userId,
+          user: { id: m.userId, email: m.email },
+        })),
+      });
+    }
+    if (url.startsWith(`${GATEKEEPER}/api/organization/by-slug/`)) {
+      if (this.slugStatus) return json({ error: "down" }, this.slugStatus);
+      const slug = decodeURIComponent(url.split("/by-slug/")[1]);
+      const id = this.slugs[slug];
+      return id ? json({ id, slug }) : json({ error: "not found" }, 404);
+    }
+    if (url === `${FRACTAL}/api/email/render`) {
+      if (this.renderStatus) return json({ error: "nope" }, this.renderStatus);
+      this.renders.push(body);
+      const data = body.templateData as Json;
+      const subject =
+        body.templateId === "backup-failed"
+          ? `Backup failed for ${data.serviceName} in ${data.namespace}`
+          : `Deletion held for ${data.projectName}`;
+      return json({
+        subject,
+        html: JSON.stringify({
+          link: data.fractalUrl,
+          lastToday: data.lastToday,
+        }),
+      });
+    }
+    if (url === `${HERALD}/messages`) {
+      if (this.sendStatus) return json({ code: "refused" }, this.sendStatus);
+      const key = String(body.idempotencyKey);
+      const held = this.messages.get(key);
+      if (held) return json({ id: held.id, status: "sent" });
+      const message = {
+        id: `msg-${this.messages.size + 1}`,
+        to: String(body.to),
+        subject: String(body.subject),
+      };
+      this.messages.set(key, message);
+      this.delivered.push({
+        to: message.to,
+        subject: message.subject,
+        html: String(body.html),
+        key,
+      });
+      return json({ id: message.id, status: "sent" });
+    }
+    if (url.startsWith(`${HERALD}/messages/`)) {
+      const id = decodeURIComponent(url.split("/messages/")[1]);
+      const held = [...this.messages.values()].find((m) => m.id === id);
+      return held ? json(held) : json({ error: "not found" }, 404);
+    }
+    return json({ error: `unexpected ${url}` }, 599);
+  };
 
-const heldEvent = (timestamp: string, heldSince: string | null) => ({
+  /** Run a step's source as the worker's native sandbox does */
+  run = async (id: string, input: Json) => {
+    const fn = new AsyncFunction(
+      "input",
+      "trigger",
+      "steps",
+      "fetch",
+      `"use strict";\n${step(id)?.code?.source ?? ""}`,
+    );
+    return (await fn(input, { data: {} }, {}, this.fetch)) as Json;
+  };
+
+  /** Run the whole workflow for an event, as both steps would */
+  alert = async (event: Json) => {
+    const data = (event.data ?? {}) as Json;
+    const { recipients } = await this.run("resolve-staff", {
+      staffOrgId: "platform-org",
+      workspace: data.workspace ?? "",
+      gatekeeperApiUrl: GATEKEEPER,
+      orgSyncServiceToken: "org-sync-token",
+    });
+    return this.run("send-alert", {
+      event,
+      recipients,
+      fractalAppUrl: FRACTAL,
+      emailRenderSecret: "render-secret",
+      heraldUrl: HERALD,
+      heraldKey: "herald-key",
+    });
+  };
+}
+
+const heldEvent = (timestamp: string, data: Json = {}) => ({
   type: "fractal.project.deletion_held",
   source: "omni.fractal",
   timestamp,
@@ -92,54 +174,52 @@ const heldEvent = (timestamp: string, heldSince: string | null) => ({
     resourceType: "project",
     resourceId: "prj-shop",
     namespace: "fractal-prj-shop",
-    workspace: "Acme",
+    workspace: "acme",
     project: "shop",
     displayName: "Shop",
     deletionRequest: "req-1",
     reason: "BackupBlocked",
     message: "The final backup of db cannot start",
-    heldSince,
+    heldSince: "2026-11-30T01:00:00Z",
+    ...data,
   },
 });
 
-const backupEvent = (timestamp: string, service = "db") => ({
+const backupEvent = (timestamp: string, service: string, data: Json = {}) => ({
   type: "fractal.backup.failed",
   source: "omni.fractal",
   timestamp,
   data: {
     resourceType: "backup",
-    resourceId: `${service}-backup-1`,
+    resourceId: `${service}-backup`,
     namespace: "fractal-prj-shop",
     service,
     source: "Postgres",
     trigger: "scheduled",
-    destination: "s3://fractal-backups/shop/db/1.dump",
+    destination: "s3://fractal-backups/x",
     workspace: "acme",
     project: "shop",
     displayName: "Shop",
+    ...data,
   },
 });
 
-/** Answer the render with a fixed email and every Herald send with a 200 */
-const delivered = (call: Call) =>
-  call.url.endsWith("/api/email/render")
-    ? json({ subject: "Deletion held for Shop (@acme)", html: "<p>held</p>" })
-    : json({ id: "msg-1", status: "sent" });
+const to = (world: World, email: string) =>
+  world.delivered.filter((d) => d.to === email);
 
-const sends = (calls: Call[]) =>
-  calls.filter((c) => c.url === "https://herald.test/messages").map(bodyOf);
+const html = (sent: { html: string }) =>
+  JSON.parse(sent.html) as { link: string; lastToday: boolean };
 
 describe("fractal-staff-alert-send seed", () => {
-  it("is seeded and routes exactly the staff alert types from Fractal", () => {
+  it("routes the staff alert types from Fractal on type alone", () => {
     expect(workflow).toBeDefined();
     expect(workflow?.routes.map((r) => r.typePattern).sort()).toEqual(
       [...FRACTAL_STAFF_ALERT_TYPES].sort(),
     );
     for (const route of workflow?.routes ?? []) {
       expect(route.sourcePattern).toBe("omni.fractal");
-      // Only an alert that can link the project's dashboard page is sent
-      expect(route.celCondition).toContain("has(event.data.workspace)");
-      expect(route.celCondition).toContain("has(event.data.project)");
+      // An alert whose project is unknown still goes out
+      expect(route.celCondition).toBeNull();
     }
   });
 
@@ -148,7 +228,6 @@ describe("fractal-staff-alert-send seed", () => {
     for (const type of FRACTAL_STAFF_ALERT_TYPES) {
       expect(route?.celCondition).toContain(`event.type != "${type}"`);
     }
-    // The customer emails still need an owner and still skip deploys
     expect(route?.celCondition).toContain("has(event.data.owner)");
     expect(route?.celCondition).toContain(
       'event.type != "fractal.deploy.succeeded"',
@@ -177,205 +256,235 @@ describe("fractal-staff-alert-send seed", () => {
 });
 
 describe("staff recipients", () => {
-  const members = json({
-    data: [
-      { role: "owner", user: { email: "Owner@Omni.test" } },
-      { role: "admin", user: { email: "admin@omni.test" } },
-      { role: "member,admin", user: { email: "both@omni.test" } },
-      { role: "member", user: { email: "member@omni.test" } },
-      { role: "owner", user: { email: "owner@omni.test" } },
-      { role: "admin", user: { email: "" } },
-    ],
-  });
+  const resolve = (world: World, workspace: string) =>
+    world.run("resolve-staff", {
+      staffOrgId: "platform-org",
+      workspace,
+      gatekeeperApiUrl: GATEKEEPER,
+      orgSyncServiceToken: "org-sync-token",
+    });
 
-  it("are the platform workspace's owners and admins, never the alerted workspace", async () => {
-    const { result, calls } = await run("resolve-staff", staffInput, () =>
-      members.clone(),
-    );
-    expect(result.recipients).toEqual([
-      "owner@omni.test",
-      "admin@omni.test",
-      "both@omni.test",
+  it("are the platform workspace's owners and admins, marked when in the alert's workspace", async () => {
+    const { recipients } = await resolve(new World(), "Acme");
+    expect(recipients).toEqual([
+      { email: "owner@omni.test", member: false },
+      { email: "admin@omni.test", member: true },
     ]);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(
-      "https://identity.test/api/organization/members?orgId=platform-org",
-    );
-    const headers = calls[0].init?.headers as
-      | Record<string, string>
-      | undefined;
-    expect(headers?.Authorization).toBe("Bearer org-sync-token");
   });
 
-  it("fail the run when the roster cannot be read or names no one", async () => {
+  it("are no one's members when the workspace is unknown or not named", async () => {
+    for (const workspace of ["ghost", ""]) {
+      const { recipients } = await resolve(new World(), workspace);
+      expect(
+        (recipients as { member: boolean }[]).every((r) => !r.member),
+      ).toBe(true);
+    }
+  });
+
+  it("fail the run when Gatekeeper cannot answer or names no one", async () => {
+    const down = new World();
+    down.slugStatus = 503;
+    await expect(resolve(down, "acme")).rejects.toThrow(
+      "workspace lookup failed: 503",
+    );
+    const empty = new World();
+    empty.orgs["platform-org"] = [
+      { role: "member", userId: "u-1", email: "m@omni.test" },
+    ];
+    await expect(resolve(empty, "acme")).rejects.toThrow("no owner or admin");
     await expect(
-      run("resolve-staff", staffInput, () => json({ error: "down" }, 503)),
-    ).rejects.toThrow("staff lookup failed: 503");
-    await expect(
-      run("resolve-staff", staffInput, () =>
-        json({ data: [{ role: "member", user: { email: "m@omni.test" } }] }),
-      ),
-    ).rejects.toThrow("no owner or admin");
-    await expect(
-      run("resolve-staff", { ...staffInput, staffOrgId: "" }, () => json({})),
+      new World().run("resolve-staff", {
+        staffOrgId: "",
+        gatekeeperApiUrl: GATEKEEPER,
+        orgSyncServiceToken: "t",
+      }),
     ).rejects.toThrow("not configured");
   });
 });
 
 describe("held deletion alert", () => {
-  it("renders once and links the project's dashboard page", async () => {
-    const { result, calls } = await run(
-      "send-alert",
-      {
-        ...sendInput,
-        recipients: ["a@omni.test", "b@omni.test"],
-        event: heldEvent("2026-11-30T13:00:00Z", "2026-11-30T01:00:00Z"),
-      },
-      delivered,
-    );
-    expect(result.sent).toBe(2);
-    const renders = calls.filter((c) => c.url.endsWith("/api/email/render"));
-    expect(renders).toHaveLength(1);
-    expect(bodyOf(renders[0])).toEqual({
-      templateId: "project-deletion-held",
-      templateData: {
+  it("links the project's page only for staff in its workspace", async () => {
+    const world = new World();
+    expect((await world.alert(heldEvent("2026-11-30T13:00:00Z"))).sent).toBe(2);
+    const [member] = to(world, "admin@omni.test");
+    const [other] = to(world, "owner@omni.test");
+    expect(html(member).link).toBe("https://fractal.test/@acme/shop");
+    expect(html(other).link).toBe("");
+    // Every email names where the project is in the cluster
+    for (const render of world.renders) {
+      expect(render.templateData).toMatchObject({
         projectName: "Shop",
-        workspace: "Acme",
-        message: "The final backup of db cannot start",
+        workspace: "acme",
+        namespace: "fractal-prj-shop",
+        resourceName: "prj-shop",
         heldSince: "2026-11-30T01:00:00Z",
-        fractalUrl: "https://fractal.test/@acme/shop",
-      },
-    });
-    expect(sends(calls).map((s) => s.to)).toEqual([
-      "a@omni.test",
-      "b@omni.test",
-    ]);
-    for (const send of sends(calls)) {
-      expect(send.from).toBe("Fractal <fractal@send.omni.dev>");
-      expect(send.subject).toBe("Deletion held for Shop (@acme)");
-      expect(send.html).toBe("<p>held</p>");
+      });
     }
   });
 
   it("sends each recipient one email per day of the hold", async () => {
-    const keyAt = async (timestamp: string) => {
-      const { calls } = await run(
-        "send-alert",
-        { ...sendInput, event: heldEvent(timestamp, "2026-11-30T01:00:00Z") },
-        delivered,
-      );
-      return sends(calls)[0].idempotencyKey;
-    };
-    const first = await keyAt("2026-11-30T01:05:00Z");
-    expect(first).toBe(
-      "fractal.project.deletion_held:prj-shop:req-1:day-0:staff@omni.test",
-    );
-    // An operator restart re-raising the alert the same hold day reuses it
-    expect(await keyAt("2026-11-30T23:59:00Z")).toBe(first);
-    expect(await keyAt("2026-12-01T00:59:00Z")).toBe(first);
-    // The next day's alert is a new email
-    expect(await keyAt("2026-12-01T01:05:00Z")).toBe(
-      "fractal.project.deletion_held:prj-shop:req-1:day-1:staff@omni.test",
-    );
+    const world = new World();
+    for (const at of [
+      "2026-11-30T01:05:00Z",
+      "2026-11-30T23:59:00Z",
+      "2026-12-01T00:59:00Z",
+    ]) {
+      await world.alert(heldEvent(at));
+    }
+    expect(to(world, "admin@omni.test").map((d) => d.key)).toEqual([
+      "fractal.project.deletion_held:prj-shop:req-1:day-0:admin@omni.test",
+    ]);
+    await world.alert(heldEvent("2026-12-01T01:05:00Z"));
+    expect(to(world, "admin@omni.test").map((d) => d.key)).toEqual([
+      "fractal.project.deletion_held:prj-shop:req-1:day-0:admin@omni.test",
+      "fractal.project.deletion_held:prj-shop:req-1:day-1:admin@omni.test",
+    ]);
   });
 
-  it("falls back to the UTC day when the hold start is unknown", async () => {
-    const { calls } = await run(
-      "send-alert",
-      { ...sendInput, event: heldEvent("2026-11-30T13:00:00Z", null) },
-      delivered,
+  it("still goes out, naming its namespace, when it names no workspace", async () => {
+    const world = new World();
+    await world.alert(
+      heldEvent("2026-11-30T13:00:00Z", {
+        workspace: undefined,
+        project: undefined,
+        displayName: undefined,
+        heldSince: null,
+      }),
     );
-    expect(sends(calls)[0].idempotencyKey).toBe(
-      "fractal.project.deletion_held:prj-shop:req-1:2026-11-30:staff@omni.test",
+    expect(world.delivered).toHaveLength(2);
+    expect(world.delivered.every((d) => html(d).link === "")).toBe(true);
+    expect(world.renders[0].templateData).toMatchObject({
+      namespace: "fractal-prj-shop",
+      resourceName: "prj-shop",
+    });
+    expect(world.delivered[0].key).toBe(
+      "fractal.project.deletion_held:prj-shop:req-1:2026-11-30:owner@omni.test",
     );
   });
 });
 
-describe("failed backup alert", () => {
-  it("links the service page and throttles to one email per service a day", async () => {
-    const { calls } = await run(
-      "send-alert",
-      { ...sendInput, event: backupEvent("2026-11-30T13:00:00Z") },
-      delivered,
+describe("failed backup alerts", () => {
+  const day = "2026-11-30T13:00:00Z";
+
+  it("link the service page only for staff in its workspace", async () => {
+    const world = new World();
+    await world.alert(backupEvent(day, "db"));
+    expect(html(to(world, "admin@omni.test")[0]).link).toBe(
+      "https://fractal.test/@acme/shop/services/db",
     );
-    const render = bodyOf(
-      calls.find((c) => c.url.endsWith("/api/email/render")) as Call,
-    );
-    expect(render.templateId).toBe("backup-failed");
-    expect(render.templateData).toEqual({
+    expect(html(to(world, "owner@omni.test")[0]).link).toBe("");
+    expect(world.renders[0].templateData).toMatchObject({
       serviceName: "db",
-      projectName: "Shop",
-      workspace: "acme",
-      trigger: "scheduled",
+      namespace: "fractal-prj-shop",
+      resourceName: "db-backup",
       source: "Postgres",
-      fractalUrl: "https://fractal.test/@acme/shop/services/db",
     });
-    expect(sends(calls)[0].idempotencyKey).toBe(
-      "fractal.backup.failed:fractal-prj-shop:db:2026-11-30:staff@omni.test",
+  });
+
+  it(`stop at ${BACKUP_FAILURE_ALERTS_A_DAY} a day per recipient, the last one saying so`, async () => {
+    const world = new World();
+    const results = [];
+    for (let n = 1; n <= 7; n++) {
+      results.push(await world.alert(backupEvent(day, `svc-${n}`)));
+    }
+    for (const email of ["owner@omni.test", "admin@omni.test"]) {
+      const sent = to(world, email);
+      expect(sent.map((d) => d.subject)).toEqual(
+        [1, 2, 3, 4, 5].map(
+          (n) => `Backup failed for svc-${n} in fractal-prj-shop`,
+        ),
+      );
+      expect(sent.map((d) => html(d).lastToday)).toEqual([
+        false,
+        false,
+        false,
+        false,
+        true,
+      ]);
+      expect(sent.map((d) => d.key)).toEqual(
+        [1, 2, 3, 4, 5].map(
+          (n) => `fractal.backup.failed:2026-11-30:${n}:${email}`,
+        ),
+      );
+    }
+    expect(results.slice(5).map((r) => r.capped)).toEqual([2, 2]);
+  });
+
+  it("send nothing new for a retry or the same service failing again", async () => {
+    const world = new World();
+    await world.alert(backupEvent(day, "db"));
+    await world.alert(backupEvent(day, "cache"));
+    // A retried run of the first alert, and the first service failing again
+    await world.alert(backupEvent(day, "db"));
+    await world.alert(backupEvent("2026-11-30T18:00:00Z", "db"));
+    expect(to(world, "owner@omni.test").map((d) => d.subject)).toEqual([
+      "Backup failed for db in fractal-prj-shop",
+      "Backup failed for cache in fractal-prj-shop",
+    ]);
+  });
+
+  it("start over the next UTC day", async () => {
+    const world = new World();
+    for (let n = 1; n <= 6; n++)
+      await world.alert(backupEvent(day, `svc-${n}`));
+    await world.alert(backupEvent("2026-12-01T00:10:00Z", "svc-6"));
+    expect(to(world, "owner@omni.test").at(-1)?.key).toBe(
+      "fractal.backup.failed:2026-12-01:1:owner@omni.test",
     );
   });
 
-  it("links the project page when no service owns the backup", async () => {
-    const { calls } = await run(
-      "send-alert",
-      { ...sendInput, event: backupEvent("2026-11-30T13:00:00Z", "") },
-      delivered,
+  it("still go out, naming the namespace, when the project is unknown", async () => {
+    const world = new World();
+    await world.alert(
+      backupEvent(day, "db", {
+        workspace: undefined,
+        project: undefined,
+        displayName: undefined,
+      }),
     );
-    const render = bodyOf(
-      calls.find((c) => c.url.endsWith("/api/email/render")) as Call,
-    );
-    expect((render.templateData as Record<string, unknown>).fractalUrl).toBe(
-      "https://fractal.test/@acme/shop",
-    );
+    expect(world.delivered).toHaveLength(2);
+    expect(world.delivered.every((d) => html(d).link === "")).toBe(true);
+    expect(world.renders[0].templateData).toMatchObject({
+      namespace: "fractal-prj-shop",
+      resourceName: "db-backup",
+    });
   });
 });
 
 describe("delivery failures", () => {
-  it("retries the run when Herald is unavailable", async () => {
-    await expect(
-      run(
-        "send-alert",
-        { ...sendInput, event: backupEvent("2026-11-30T13:00:00Z") },
-        (call) =>
-          call.url.endsWith("/api/email/render")
-            ? delivered(call)
-            : json({ error: "unavailable" }, 503),
-      ),
-    ).rejects.toThrow("1 sends failed, retrying");
-  });
+  const event = backupEvent("2026-11-30T13:00:00Z", "db");
 
-  it("does not retry an address Herald refuses", async () => {
-    const { result } = await run(
-      "send-alert",
-      { ...sendInput, event: backupEvent("2026-11-30T13:00:00Z") },
-      (call) =>
-        call.url.endsWith("/api/email/render")
-          ? delivered(call)
-          : json({ error: "suppressed", code: "suppressed" }, 422),
+  it("retry the run when Herald is unavailable", async () => {
+    const world = new World();
+    world.sendStatus = 503;
+    await expect(world.alert(event)).rejects.toThrow(
+      "2 sends failed, retrying",
     );
-    expect(result.sent).toBe(0);
   });
 
-  it("fails the run when the email cannot be rendered", async () => {
-    await expect(
-      run(
-        "send-alert",
-        { ...sendInput, event: backupEvent("2026-11-30T13:00:00Z") },
-        () => json({ error: "Unknown templateId" }, 400),
-      ),
-    ).rejects.toThrow("render failed: 400");
+  it("do not retry an address Herald refuses", async () => {
+    const world = new World();
+    world.sendStatus = 422;
+    expect((await world.alert(event)).sent).toBe(0);
   });
 
-  it("ignores an event that is not a staff alert", async () => {
-    const { result, calls } = await run(
-      "send-alert",
-      {
-        ...sendInput,
-        event: { type: "fractal.service.crashed", timestamp: "", data: {} },
-      },
-      delivered,
-    );
+  it("fail the run when the email cannot be rendered", async () => {
+    const world = new World();
+    world.renderStatus = 400;
+    await expect(world.alert(event)).rejects.toThrow("render failed: 400");
+  });
+
+  it("ignore an event that is not a staff alert", async () => {
+    const world = new World();
+    const result = await world.run("send-alert", {
+      event: { type: "fractal.service.crashed", timestamp: "", data: {} },
+      recipients: [{ email: "owner@omni.test", member: true }],
+      fractalAppUrl: FRACTAL,
+      emailRenderSecret: "s",
+      heraldUrl: HERALD,
+      heraldKey: "k",
+    });
     expect(result).toEqual({ sent: 0, reason: "not a staff alert" });
-    expect(calls).toHaveLength(0);
+    expect(world.delivered).toHaveLength(0);
   });
 });
