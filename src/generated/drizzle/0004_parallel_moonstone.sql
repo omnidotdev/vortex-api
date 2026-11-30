@@ -1,0 +1,1 @@
+CREATE INDEX "subscription_delivery_sub_event_idx" ON "subscription_delivery" USING btree ("subscription_id","event_id");

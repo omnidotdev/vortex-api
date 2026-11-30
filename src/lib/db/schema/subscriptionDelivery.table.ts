@@ -82,6 +82,12 @@ export const subscriptionDeliveryTable = pgTable(
   },
   (table) => [
     index("subscription_delivery_sub_idx").on(table.subscriptionId),
+    // Backs the worker's "already recorded for this event" check, so a
+    // retried event does not deliver to a subscription twice
+    index("subscription_delivery_sub_event_idx").on(
+      table.subscriptionId,
+      table.eventId,
+    ),
     index("subscription_delivery_status_retry_idx").on(
       table.status,
       table.nextRetryAt,
