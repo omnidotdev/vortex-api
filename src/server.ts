@@ -27,6 +27,7 @@ import {
 import appConfig, { getEventsConfig } from "lib/config/app.config";
 import {
   CORS_ALLOWED_ORIGINS,
+  EMAIL_SUPPRESSION_LOOKUP_KEY,
   INTERNAL_API_SECRET,
   PLATFORM_ORG_ID,
   PORT,
@@ -64,6 +65,7 @@ import {
   stopWardenReconciler,
   stopWardenSyncPoller,
 } from "lib/triggers";
+import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
 // Fail fast on missing/invalid environment before standing up the server
 validateEnv();
@@ -151,7 +153,8 @@ const app = new Elysia({
     }),
   )
   // Rate limiting: 100 requests per minute per IP, except first-party services
-  // (see isServiceKeyRequest)
+  // (see isServiceKeyRequest) and the worker's suppression lookups (see
+  // isSuppressionLookupRequest)
   .use(
     rateLimit({
       max: 100,
@@ -163,12 +166,15 @@ const app = new Elysia({
         "unknown",
       skip: (req) => {
         const url = new URL(req.url);
+        const authorization = req.headers.get("authorization");
         return (
           url.pathname === "/health" ||
           url.pathname === "/ready" ||
-          isServiceKeyRequest(
-            req.headers.get("authorization"),
-            INTERNAL_API_SECRET,
+          isServiceKeyRequest(authorization, INTERNAL_API_SECRET) ||
+          isSuppressionLookupRequest(
+            url.pathname,
+            authorization,
+            EMAIL_SUPPRESSION_LOOKUP_KEY,
           )
         );
       },

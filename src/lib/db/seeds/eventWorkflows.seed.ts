@@ -2,6 +2,11 @@ import { and, eq } from "drizzle-orm";
 
 import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { eventRoutingRuleTable, workflowTable } from "lib/db/schema";
+import {
+  EMAIL_SUPPRESSION_LOOKUP_PATH,
+  MAX_EMAIL_LENGTH,
+  MAX_EMAIL_SUPPRESSION_LOOKUP,
+} from "lib/email/suppression";
 import crystalBountyFunded from "./crystalBountyFunded.workflow.json";
 import crystalDigitalPurchase from "./crystalDigitalPurchase.workflow.json";
 import crystalDonationReceived from "./crystalDonationReceived.workflow.json";
@@ -197,6 +202,143 @@ const SEND_STAFF_ALERT_SOURCE = [
   "if (capped > 0) console.log('[fractal-staff-alert] ' + capped + ' recipients are past the daily backup failure alerts');",
   "if (retryable > 0) throw new Error('[fractal-staff-alert] ' + retryable + ' sends failed, retrying');",
   "return { sent, capped };",
+].join("\n");
+
+/**
+ * How long the Fractal send step waits before each retry of a suppression
+ * lookup that failed. The worker never retries a failed workflow run (its
+ * Hatchet task has no retries, and `settings.retryPolicy` is not applied), so
+ * the step itself rides out a vortex-api restart or rollout
+ */
+export const SUPPRESSION_LOOKUP_RETRY_DELAYS_MS = [200, 800];
+
+/**
+ * Render a Fractal notification and send it to each workspace recipient
+ * through Herald, after checking every recipient against the Vortex email
+ * suppression list (POST EMAIL_SUPPRESSION_LOOKUP_PATH with the worker's
+ * VORTEX_API_KEY, which authorizes that lookup and nothing else).
+ *
+ * The check runs before anything is sent and fails closed:
+ * - A suppressed recipient is skipped (counted, never logged by address)
+ * - A lookup that errors (network, timeout, 404 while vortex-api rolls out,
+ *   429, 5xx) is retried in the step. One that keeps failing, is refused (401,
+ *   400), or answers something unreadable sends nothing and fails the run with
+ *   the reason, so a listed address is never emailed because the list could
+ *   not be read. Herald refuses its own suppressed addresses (bounces,
+ *   complaints, unsubscribes) on every send, but that is a different list, so
+ *   it is no reason to skip this one
+ * - With no key configured the check is off by design (the worker warns at
+ *   boot): the step sends with Herald's suppressions only and says so in its
+ *   log and output (`suppressionCheck: "disabled"`), rather than failing every
+ *   notification on a config gap
+ */
+const SEND_FRACTAL_EMAIL_SOURCE = [
+  "const { recipients, eventType, service, project, owner, phase, image, commit, memory_limit, memory_usage, domain, deadline, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey, heraldSender, senderAddress, vortexApiUrl, vortexApiKey } = input;",
+  "if (!recipients || recipients.length === 0) return { sent: 0 };",
+  "if (!heraldUrl || !heraldKey) {",
+  "  console.error('[fractal-email] Herald not configured');",
+  "  return { sent: 0, reason: 'no-email-provider' };",
+  "}",
+  "",
+  "let templateId;",
+  "if (eventType.includes('build.failed')) templateId = 'build-failed';",
+  "else if (eventType.includes('service.crashed')) templateId = 'service-crashed';",
+  "else if (eventType.includes('service.resource_warning')) templateId = 'resource-warning';",
+  "else if (eventType.includes('domain.verification_failing')) templateId = 'domain-verification-failing';",
+  "else if (eventType.includes('domain.released')) templateId = 'domain-released';",
+  "else return { sent: 0, reason: 'unknown event type' };",
+  "",
+  "// Fractal's service page lives at /@<workspace>/<project>/services/<service> (Omni URL grammar)",
+  "const fractalUrl = fractalAppUrl + '/@' + encodeURIComponent(String(owner).toLowerCase()) + '/' + encodeURIComponent(project) + '/services/' + encodeURIComponent(service);",
+  "const templateData = { serviceName: service, projectName: project, commitSha: commit, fractalUrl, imageTag: image?.split(':').pop() };",
+  "if (memory_limit) templateData.memoryLimit = memory_limit;",
+  "if (memory_usage) templateData.memoryUsage = memory_usage;",
+  "if (domain) templateData.domain = domain;",
+  "if (deadline) templateData.deadline = deadline;",
+  "",
+  "// Check every recipient against the Vortex suppression list before anything is sent",
+  "const normalize = (email) => String(email || '').trim().toLowerCase();",
+  "const suppressed = new Set();",
+  "let suppressionCheck = 'checked';",
+  "if (!vortexApiUrl || !vortexApiKey) {",
+  "  suppressionCheck = 'disabled';",
+  "  console.warn('[fractal-email] VORTEX_API_KEY not set, sending without the Vortex suppression check (Herald still refuses its suppressed addresses)');",
+  "} else {",
+  `  const delays = ${JSON.stringify(SUPPRESSION_LOOKUP_RETRY_DELAYS_MS)};`,
+  "  const lookup = async (emails) => {",
+  "    let failure = 'no answer';",
+  "    for (let attempt = 0; attempt <= delays.length; attempt++) {",
+  "      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));",
+  "      let res;",
+  "      try {",
+  `        res = await fetch(vortexApiUrl + '${EMAIL_SUPPRESSION_LOOKUP_PATH}', {`,
+  "          method: 'POST',",
+  "          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + vortexApiKey },",
+  "          body: JSON.stringify({ emails }),",
+  "          signal: AbortSignal.timeout(5000)",
+  "        });",
+  "      } catch (err) {",
+  "        failure = (err && err.name) || 'a network error';",
+  "        continue;",
+  "      }",
+  "      if (res.ok) {",
+  "        const body = await res.json().catch(() => null);",
+  "        if (body && Array.isArray(body.suppressed)) return body.suppressed;",
+  "        failure = 'an unreadable answer';",
+  "        break;",
+  "      }",
+  "      failure = 'status ' + res.status;",
+  "      // Only an outage, a rate limit, or a rollout still serving the old API clears on a retry",
+  "      if (res.status !== 404 && res.status !== 429 && res.status < 500) break;",
+  "    }",
+  "    console.error('[fractal-email] suppression lookup failed (' + failure + '), sending nothing');",
+  "    throw new Error('[fractal-email] suppression lookup failed (' + failure + '), sent nothing');",
+  "  };",
+  `  const emails = [...new Set(recipients.map(normalize))].filter((email) => email && email.length <= ${MAX_EMAIL_LENGTH});`,
+  `  for (let i = 0; i < emails.length; i += ${MAX_EMAIL_SUPPRESSION_LOOKUP}) {`,
+  `    for (const email of await lookup(emails.slice(i, i + ${MAX_EMAIL_SUPPRESSION_LOOKUP}))) suppressed.add(normalize(email));`,
+  "  }",
+  "}",
+  "",
+  "// Fractal notifications send from a dedicated, branded Fractal sender on the",
+  "// DKIM-verified send.omni.dev domain, NOT the shared HERALD_SENDER_EMAIL_ADDRESS",
+  "// (orders@) that other vortex workflows use. Herald's /messages accepts an",
+  "// RFC 5322 name-addr, so the display name renders in the header while the bare",
+  "// address passes the domain gate",
+  "const from = 'Fractal <fractal@send.omni.dev>';",
+  "let sent = 0;",
+  "let skipped = 0;",
+  "for (const email of recipients) {",
+  "  if (suppressed.has(normalize(email))) {",
+  "    skipped++;",
+  "    continue;",
+  "  }",
+  "  const renderRes = await fetch(fractalAppUrl + '/api/email/render', {",
+  "    method: 'POST',",
+  "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + emailRenderSecret },",
+  "    body: JSON.stringify({ templateId, templateData })",
+  "  });",
+  "  if (!renderRes.ok) {",
+  "    const body = await renderRes.text().catch(() => '');",
+  "    console.error('[fractal-email] render failed for ' + email + ': ' + renderRes.status + ' ' + body);",
+  "    continue;",
+  "  }",
+  "  const { html, subject } = await renderRes.json();",
+  "",
+  "  const sendRes = await fetch(heraldUrl + '/messages', {",
+  "    method: 'POST',",
+  "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
+  "    body: JSON.stringify({ to: email, from, subject, html, idempotencyKey: eventType + ':' + service + ':' + (commit || phase || 'na') + ':' + email })",
+  "  });",
+  "  if (!sendRes.ok) {",
+  "    const body = await sendRes.text().catch(() => '');",
+  "    console.error('[fractal-email] herald failed for ' + email + ': ' + sendRes.status + ' ' + body);",
+  "    continue;",
+  "  }",
+  "  sent++;",
+  "}",
+  "if (skipped > 0) console.log('[fractal-email] skipped ' + skipped + ' suppressed recipients');",
+  "return { sent, suppressed: skipped, suppressionCheck };",
 ].join("\n");
 
 /**
@@ -542,11 +684,13 @@ export const eventWorkflows = [
               heraldKey: "{{ env.HERALD_API_KEY }}",
               heraldSender: "{{ env.HERALD_SENDER_EMAIL_ADDRESS }}",
               senderAddress: "{{ env.SENDER_EMAIL_ADDRESS }}",
+              // Suppression lookup: the worker's VORTEX_API_KEY is the key
+              // this API checks as EMAIL_SUPPRESSION_LOOKUP_KEY. Keep the
+              // input named so the worker's step log redacts it (`*ApiKey`)
               vortexApiUrl: "{{ env.VORTEX_API_URL }}",
               vortexApiKey: "{{ env.VORTEX_API_KEY }}",
             },
-            source:
-              "const { recipients, eventType, service, project, owner, phase, image, commit, memory_limit, memory_usage, domain, deadline, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey, heraldSender, senderAddress, vortexApiUrl, vortexApiKey } = input;\nif (!recipients || recipients.length === 0) return { sent: 0 };\nif (!heraldUrl || !heraldKey) {\n  console.error('[fractal-email] Herald not configured');\n  return { sent: 0, reason: 'no-email-provider' };\n}\n\nlet templateId;\nif (eventType.includes('build.failed')) templateId = 'build-failed';\nelse if (eventType.includes('service.crashed')) templateId = 'service-crashed';\nelse if (eventType.includes('service.resource_warning')) templateId = 'resource-warning';\nelse if (eventType.includes('domain.verification_failing')) templateId = 'domain-verification-failing';\nelse if (eventType.includes('domain.released')) templateId = 'domain-released';\nelse return { sent: 0, reason: 'unknown event type' };\n\n// Fractal's service page lives at /@<workspace>/<project>/services/<service> (Omni URL grammar)\nconst fractalUrl = `${fractalAppUrl}/@${encodeURIComponent(String(owner).toLowerCase())}/${encodeURIComponent(project)}/services/${encodeURIComponent(service)}`;\nconst templateData = { serviceName: service, projectName: project, commitSha: commit, fractalUrl, imageTag: image?.split(':').pop() };\nif (memory_limit) templateData.memoryLimit = memory_limit;\nif (memory_usage) templateData.memoryUsage = memory_usage;\nif (domain) templateData.domain = domain;\nif (deadline) templateData.deadline = deadline;\n\n// Fractal notifications send from a dedicated, branded Fractal sender on the\n// DKIM-verified send.omni.dev domain, NOT the shared HERALD_SENDER_EMAIL_ADDRESS\n// (orders@) that other vortex workflows use. Herald's /messages accepts an\n// RFC 5322 name-addr, so the display name renders in the header while the bare\n// address passes the domain gate.\nconst from = 'Fractal <fractal@send.omni.dev>';\nlet sent = 0;\nfor (const email of recipients) {\n  const suppRes = await fetch(vortexApiUrl, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${vortexApiKey}` },\n    body: JSON.stringify({ query: `query($email:String!){emailSuppressions(condition:{email:$email}){totalCount}}`, variables: { email } })\n  });\n  const suppJson = await suppRes.json().catch(() => ({}));\n  if ((suppJson.data?.emailSuppressions?.totalCount ?? 0) > 0) continue;\n\n  const renderRes = await fetch(`${fractalAppUrl}/api/email/render`, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${emailRenderSecret}` },\n    body: JSON.stringify({ templateId, templateData })\n  });\n  if (!renderRes.ok) {\n    const body = await renderRes.text().catch(() => '');\n    console.error(`[fractal-email] render failed for ${email}: ${renderRes.status} ${body}`);\n    continue;\n  }\n  const { html, subject } = await renderRes.json();\n\n  const sendRes = await fetch(`${heraldUrl}/messages`, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${heraldKey}` },\n    body: JSON.stringify({ to: email, from, subject, html, idempotencyKey: `${eventType}:${service}:${commit || phase || 'na'}:${email}` })\n  });\n  if (!sendRes.ok) {\n    const body = await sendRes.text().catch(() => '');\n    console.error(`[fractal-email] herald failed for ${email}: ${sendRes.status} ${body}`);\n    continue;\n  }\n  sent++;\n}\nreturn { sent };",
+            source: SEND_FRACTAL_EMAIL_SOURCE,
           },
           next: "end",
         },

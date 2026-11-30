@@ -4,7 +4,10 @@ import { generateDefaultDate, generateDefaultId } from "lib/db/util";
 
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 
-/** @knipignore */
+/**
+ * Global never-email list. Kept off GraphQL; the mail pipeline reads it only
+ * through the suppression lookup (`routes/emailSuppressions`)
+ */
 export const emailSuppressionTable = pgTable(
   "email_suppression",
   {
