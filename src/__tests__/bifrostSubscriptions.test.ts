@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  BIFROST_ENTITLEMENT_TRANSFORM,
+  AETHER_ENTITLEMENT_TRANSFORM,
   BIFROST_ORG_DELETED_TRANSFORM,
   bifrostSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
@@ -24,7 +24,7 @@ describe("Bifrost subscriptions", () => {
       hmacSecret: "billing-secret",
       signatureHeader: "x-billing-signature",
       payloadMode: "envelope",
-      transform: BIFROST_ENTITLEMENT_TRANSFORM,
+      transform: AETHER_ENTITLEMENT_TRANSFORM,
     });
     expect(idp).toMatchObject({
       name: "bifrost-idp-org-deleted",
@@ -78,10 +78,10 @@ describe("Bifrost subscriptions", () => {
   });
 
   test("transforms emit the eventType the receivers switch on", () => {
-    expect(BIFROST_ENTITLEMENT_TRANSFORM).toContain(
+    expect(AETHER_ENTITLEMENT_TRANSFORM).toContain(
       '"eventType": $substringAfter(type, "aether.")',
     );
-    expect(BIFROST_ENTITLEMENT_TRANSFORM).toContain('"productId": data.appId');
+    expect(AETHER_ENTITLEMENT_TRANSFORM).toContain('"productId": data.appId');
     expect(BIFROST_ORG_DELETED_TRANSFORM).toContain(
       '"eventType": "organization.deleted"',
     );

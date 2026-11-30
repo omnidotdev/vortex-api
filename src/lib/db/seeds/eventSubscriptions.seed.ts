@@ -36,6 +36,8 @@ import {
   OMNI_API_URL,
   SIGNET_API_URL,
   SIGNET_IDP_WEBHOOK_SECRET,
+  TRELLIS_API_URL,
+  TRELLIS_BILLING_WEBHOOK_SECRET,
   VERIFICATION_WEBHOOK_SECRET,
 } from "lib/config/env.config";
 import { eventSubscriptionTable } from "lib/db/schema";
@@ -268,12 +270,13 @@ export const consentSourcesSubscriptions = ({
 
 /**
  * JSONata transform: Aether entitlement CloudEvent envelope to the flat billing
- * webhook shape Bifrost's /webhooks/billing dispatches on. Envelope mode so the
+ * webhook shape the entitlement receivers (Bifrost's /webhooks/billing,
+ * Trellis's /webhooks/entitlements) dispatch on. Envelope mode so the
  * `eventType` (`entitlement.updated` / `entitlement.deleted`) derives from the
  * CloudEvent type; the event data carries no organization id, only the billing
  * account and the app, so the receiver filters on `productId`
  */
-export const BIFROST_ENTITLEMENT_TRANSFORM = [
+export const AETHER_ENTITLEMENT_TRANSFORM = [
   "{",
   '  "eventType": $substringAfter(type, "aether."),',
   '  "entityType": "billingAccount",',
@@ -330,7 +333,7 @@ export const bifrostSubscriptions = ({
           hmacSecret: billingSecret,
           signatureHeader: "x-billing-signature",
           payloadMode: "envelope",
-          transform: BIFROST_ENTITLEMENT_TRANSFORM,
+          transform: AETHER_ENTITLEMENT_TRANSFORM,
         },
       ]
     : []),
@@ -350,6 +353,34 @@ export const bifrostSubscriptions = ({
         },
       ]
     : []),
+];
+
+/**
+ * Deliver plan changes to Trellis. Aether `aether.entitlement.*` goes to
+ * /webhooks/entitlements, signed `x-billing-signature` with Trellis's
+ * BILLING_WEBHOOK_SECRET, so a plan change drops the cached vault limits.
+ * Replaces the hand-registered row of the same name (updated in place), whose
+ * secret was never Trellis's own
+ */
+export const trellisSubscriptions = ({
+  apiUrl,
+  billingSecret,
+}: {
+  apiUrl: string;
+  billingSecret: string;
+}) => [
+  {
+    name: "trellis-entitlements",
+    description:
+      "Deliver aether.entitlement.* to Trellis to refresh vault plan limits",
+    sourcePattern: "omni.aether",
+    typePattern: "aether.entitlement.*",
+    targetUrl: `${apiUrl}/webhooks/entitlements`,
+    hmacSecret: billingSecret,
+    signatureHeader: "x-billing-signature",
+    payloadMode: "envelope",
+    transform: AETHER_ENTITLEMENT_TRANSFORM,
+  },
 ];
 
 /**
@@ -820,6 +851,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "BIFROST_API_URL / BIFROST_*_WEBHOOK_SECRET not set, Bifrost billing and workspace-deletion delivery disabled",
+    );
+  }
+
+  if (TRELLIS_API_URL && TRELLIS_BILLING_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...trellisSubscriptions({
+        apiUrl: TRELLIS_API_URL,
+        billingSecret: TRELLIS_BILLING_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "TRELLIS_API_URL / TRELLIS_BILLING_WEBHOOK_SECRET not set, Trellis vault plan delivery disabled",
     );
   }
 
