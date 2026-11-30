@@ -36,7 +36,7 @@ import type { EntitlementsResponse } from "@omnidotdev/providers/billing";
 import type { UsageStore } from "lib/entitlements/usageCounter";
 
 const entitlements = (
-  values: Record<string, string>,
+  values: Record<string, unknown>,
 ): EntitlementsResponse => ({
   billingAccountId: "ba-1",
   entityType: "organization",
@@ -46,7 +46,8 @@ const entitlements = (
     id: featureKey,
     productId: "vortex",
     featureKey,
-    value,
+    // Aether sends numbers too, although the SDK types values as strings
+    value: value as string,
     source: "plan",
     validFrom: "2026-01-01T00:00:00Z",
     validUntil: null,
@@ -97,7 +98,7 @@ describe("parseLimitValue", () => {
   });
 
   test("parses the numeric and boolean values Aether sends on the wire", () => {
-    // the SDK types values as strings, but Aether returns JSON numbers
+    // The SDK types values as strings, but Aether returns JSON numbers
     expect(parseLimitValue(2500)).toBe(2500);
     expect(parseLimitValue(0)).toBe(0);
     expect(parseLimitValue(-1)).toBe(UNLIMITED);
@@ -141,16 +142,19 @@ describe("getPlanLimit never fails open", () => {
   });
 
   test("a numeric plan value from Aether resolves instead of throwing", async () => {
-    const plan = entitlements({ tier: "free" });
-    plan.entitlements.push({
-      ...plan.entitlements[0]!,
-      featureKey: "max_event_schemas",
-      value: 10 as unknown as string,
-    });
+    // Distinct from the free default (10) so a fallback cannot pass this
+    const plan = entitlements({ tier: "free", max_event_schemas: 42 });
 
     expect(
       await getPlanLimit("org-1", "max_event_schemas", withPlan(plan)),
-    ).toBe(10);
+    ).toBe(42);
+    expect(
+      await getPlanLimit(
+        "org-1",
+        "max_event_schemas",
+        withPlan(entitlements({ tier: "free", max_event_schemas: -1 })),
+      ),
+    ).toBe(UNLIMITED);
   });
 
   test("an explicit plan value wins", async () => {
