@@ -37,7 +37,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Aether gets workspace creations and account and workspace deletions", () => {
+  test("Aether gets workspace creations, updates, and account and workspace deletions", () => {
     const subs = aetherSubscriptions({
       apiUrl: "https://api.billing.omni.dev",
       secret: "a-secret",
@@ -47,6 +47,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
       ["aether-idp-organization-created", "gatekeeper.organization.created"],
       ["aether-idp-user-deleted", "gatekeeper.user.deleted"],
       ["aether-idp-organization-deleted", "gatekeeper.organization.deleted"],
+      ["aether-idp-organization-updated", "gatekeeper.organization.updated"],
     ]);
     for (const sub of subs) {
       expect(sub).toMatchObject({
