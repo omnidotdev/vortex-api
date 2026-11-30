@@ -586,6 +586,85 @@ const privateEvents: Omit<
       ["service", "project", "namespace", "owner", "phase", "domain"],
     ),
   },
+  // Fractal staff alerts (routed to fractal-staff-alert-send, emailed to Omni
+  // staff only). Neither carries `owner`, which routes a fractal event to the
+  // workspace's own notification emails
+  {
+    name: "fractal.project.deletion_held",
+    source: "omni.fractal",
+    description:
+      "A project's deletion is held because its final backups have not completed",
+    payloadSchema: schema(
+      {
+        resourceType: str("Always project"),
+        resourceId: str("Project resource name"),
+        namespace: str("Project namespace"),
+        workspace: str("Workspace handle"),
+        project: str("Project dashboard slug, or its resource name"),
+        displayName: str("Project display name"),
+        deletionRequest: str("Deletion request the hold belongs to"),
+        reason: str(
+          "Why the deletion is held (BackupBlocked, BackupFailed, BackupInProgress)",
+        ),
+        message: str("What holds the deletion, as the dashboard reports it"),
+        heldSince: {
+          type: ["string", "null"],
+          description: "RFC 3339 time the hold started, or null when unknown",
+        },
+      },
+      [
+        "resourceType",
+        "resourceId",
+        "namespace",
+        "workspace",
+        "project",
+        "displayName",
+        "deletionRequest",
+        "reason",
+        "message",
+      ],
+    ),
+  },
+  {
+    name: "fractal.backup.failed",
+    source: "omni.fractal",
+    description: "A backup failed",
+    payloadSchema: schema(
+      {
+        resourceType: str("Always backup"),
+        resourceId: str("Backup resource name"),
+        namespace: str("Namespace the backup ran in"),
+        service: str(
+          "Service the backup copies, empty when no service owns it",
+        ),
+        source: str(
+          "Backup source kind (Postgres, PostgresCluster, Volume, VolumeClaim)",
+        ),
+        trigger: str(
+          "How the backup started (scheduled, manual, predeletion, presleep)",
+        ),
+        destination: str("Object the backup was written to"),
+        workspace: str(
+          "Workspace handle, when the namespace belongs to a project",
+        ),
+        project: str(
+          "Project dashboard slug, when the namespace belongs to a project",
+        ),
+        displayName: str(
+          "Project display name, when the namespace belongs to a project",
+        ),
+      },
+      [
+        "resourceType",
+        "resourceId",
+        "namespace",
+        "service",
+        "source",
+        "trigger",
+        "destination",
+      ],
+    ),
+  },
   // Warden (AuthZ PDP)
   {
     name: "warden.role.assigned",
