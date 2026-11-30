@@ -38,6 +38,7 @@ export * from "./sagaRun.table";
 export * from "./sagaStepLog.table";
 // Subscription delivery tracking
 export * from "./subscriptionDelivery.table";
+export * from "./subscriptionDeliveryAttempt.table";
 // Durable metered usage counters (monthly execution allowance)
 export * from "./usageCounter.table";
 // User and authentication

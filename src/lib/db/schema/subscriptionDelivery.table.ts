@@ -4,6 +4,7 @@ import {
   jsonb,
   pgTable,
   text,
+  timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -12,8 +13,11 @@ import { organizationRlsPolicy } from "lib/db/util/rls.util";
 import { eventSubscriptionTable } from "./eventSubscription.table";
 
 /**
- * Subscription delivery table for tracking webhook delivery attempts.
- * Records each delivery attempt with status, retry tracking, and error details.
+ * Subscription delivery table: one row per (event, subscription) delivery.
+ *
+ * The row is the delivery's durable state machine (`pending` -> `delivered`
+ * or `dlq`/`failed`) and the retry queue the worker polls. Every individual
+ * HTTP attempt is recorded in `subscription_delivery_attempt`.
  */
 export const subscriptionDeliveryTable = pgTable(
   "subscription_delivery",
@@ -23,28 +27,53 @@ export const subscriptionDeliveryTable = pgTable(
     subscriptionId: uuid()
       .notNull()
       .references(() => eventSubscriptionTable.id, { onDelete: "cascade" }),
-    /** Original event ID that triggered delivery */
+    /** Original event ID that triggered delivery (stable across attempts) */
     eventId: text().notNull(),
     /** Event type for filtering/debugging */
     eventType: text().notNull(),
     /** Organization ID for scoping queries */
     organizationId: text().notNull(),
-    /** Stored delivery payload for retry attempts */
+    /**
+     * Snapshot of the source event. Each attempt rebuilds the request body
+     * from it with the subscription's current payload mode and transform, so
+     * the request body itself is never stored
+     */
+    event: jsonb(),
+    /**
+     * Legacy: request body stored by deliveries created before `event`
+     * existed. Never written by new deliveries; read only as a retry fallback
+     */
     payload: jsonb(),
 
-    /** Delivery status */
+    /** Delivery status: pending, delivered, dlq, or failed */
     status: text().notNull().default("pending"),
-    /** Number of delivery attempts */
+    /** Number of delivery attempts made so far */
     attempts: integer().notNull().default(0),
-    /** HTTP response status code from target */
+    /** HTTP response status code of the latest attempt */
     httpStatus: integer(),
-    /** Truncated error message on failure */
+    /** Error class of the latest failed attempt (e.g. `http_5xx`, `timeout`) */
+    errorClass: text(),
+    /** Truncated, body-free error message of the latest failed attempt */
     error: text(),
 
-    /** Next retry timestamp (for pending retries) */
-    nextRetryAt: generateDefaultDate(),
+    /** When the latest attempt finished */
+    lastAttemptAt: timestamp({
+      precision: 6,
+      mode: "string",
+      withTimezone: true,
+    }),
+    /** When the next attempt is due (also the claim lease while in flight) */
+    nextRetryAt: timestamp({
+      precision: 6,
+      mode: "string",
+      withTimezone: true,
+    }),
     /** When delivery completed successfully or moved to DLQ */
-    completedAt: generateDefaultDate(),
+    completedAt: timestamp({
+      precision: 6,
+      mode: "string",
+      withTimezone: true,
+    }),
 
     createdAt: generateDefaultDate(),
   },
@@ -55,6 +84,7 @@ export const subscriptionDeliveryTable = pgTable(
       table.nextRetryAt,
     ),
     index("subscription_delivery_org_idx").on(table.organizationId),
+    index("subscription_delivery_event_idx").on(table.eventId),
     organizationRlsPolicy(),
   ],
 );

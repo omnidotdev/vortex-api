@@ -66,6 +66,7 @@ const MUTATION_LOCKED_TABLES = [
   "saga_run",
   "saga_step_log",
   "subscription_delivery",
+  "subscription_delivery_attempt",
   // Organization membership is synced from the IDP only; a user must never be
   // able to insert/patch/delete their own membership or role (owner escalation)
   "user_organization",

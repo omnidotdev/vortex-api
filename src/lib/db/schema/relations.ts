@@ -20,6 +20,7 @@ import { rivetGraphTable } from "./rivetGraph.table";
 import { sagaRunTable } from "./sagaRun.table";
 import { sagaStepLogTable } from "./sagaStepLog.table";
 import { subscriptionDeliveryTable } from "./subscriptionDelivery.table";
+import { subscriptionDeliveryAttemptTable } from "./subscriptionDeliveryAttempt.table";
 import { userTable } from "./user.table";
 import { userOrganizationTable } from "./userOrganization.table";
 import { workflowTable } from "./workflow.table";
@@ -203,10 +204,22 @@ export const eventSubscriptionRelations = relations(
 // Subscription Delivery relations
 export const subscriptionDeliveryRelations = relations(
   subscriptionDeliveryTable,
-  ({ one }) => ({
+  ({ one, many }) => ({
     subscription: one(eventSubscriptionTable, {
       fields: [subscriptionDeliveryTable.subscriptionId],
       references: [eventSubscriptionTable.id],
+    }),
+    deliveryAttempts: many(subscriptionDeliveryAttemptTable),
+  }),
+);
+
+// Subscription Delivery Attempt relations
+export const subscriptionDeliveryAttemptRelations = relations(
+  subscriptionDeliveryAttemptTable,
+  ({ one }) => ({
+    delivery: one(subscriptionDeliveryTable, {
+      fields: [subscriptionDeliveryAttemptTable.deliveryId],
+      references: [subscriptionDeliveryTable.id],
     }),
   }),
 );
