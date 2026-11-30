@@ -355,10 +355,11 @@ export const bifrostSubscriptions = ({
 /**
  * JSONata transform: a Gatekeeper identity event envelope to the flat shape
  * the `/webhooks/idp` receivers dispatch on. `eventType` drops the
- * `gatekeeper.` prefix (`organization.created`, `organization.deleted`,
- * `member.removed`, `user.deleted`); `organizationType` (`personal` or `team`)
- * is carried by `organization.created`. Fields the event does not carry are
- * omitted
+ * `gatekeeper.` prefix (`organization.created`, `organization.updated`,
+ * `organization.deleted`, `member.removed`, `user.deleted`);
+ * `organizationType` (`personal` or `team`) is carried by
+ * `organization.created` and `organization.updated`. Fields the event does
+ * not carry are omitted
  */
 export const IDP_EVENT_TRANSFORM = [
   "{",
@@ -471,7 +472,8 @@ export const heraldMemberSubscriptions = ({
 
 /**
  * Aether: a new workspace gets its free billing account (personal workspaces
- * an individual account, team workspaces a team account), and a deleted
+ * an individual account, team workspaces a team account), a personal workspace
+ * that becomes a team has its billing account relabeled as team, and a deleted
  * account's or workspace's saved cards are removed from Stripe (only the card
  * verification record stays). The secret is aether-api's IDP_WEBHOOK_SECRET
  */
@@ -498,6 +500,11 @@ export const aetherSubscriptions = ({
       {
         type: "gatekeeper.organization.deleted",
         purpose: "remove the deleted workspace's saved cards from Stripe",
+      },
+      {
+        type: "gatekeeper.organization.updated",
+        purpose:
+          "relabel a personal workspace's billing account as team when it becomes a team",
       },
     ],
   });

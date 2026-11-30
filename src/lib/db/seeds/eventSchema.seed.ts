@@ -315,13 +315,27 @@ const privateEvents: Omit<
   {
     name: "gatekeeper.organization.updated",
     source: "omni.gatekeeper",
-    description: "Organization display identity (name, slug, logo) changed",
+    description:
+      "Organization display identity (name, slug, logo, banner) or type changed",
+    // Mirrors what Gatekeeper's emitOrganizationUpdated sends
     payloadSchema: schema(
       {
         organizationId: str("Organization ID"),
         name: str("New organization display name"),
         slug: str("New organization URL slug"),
-        logo: str("New organization logo URL"),
+        logo: {
+          type: ["string", "null"],
+          description: "New organization logo URL, or null when removed",
+        },
+        banner: {
+          type: ["string", "null"],
+          description: "New organization banner URL, or null when removed",
+        },
+        organizationType: {
+          type: "string",
+          enum: ["personal", "team"],
+          description: "Organization type, sent when known",
+        },
       },
       ["organizationId", "name", "slug"],
     ),
