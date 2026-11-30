@@ -95,6 +95,17 @@ describe("parseLimitValue", () => {
     expect(parseLimitValue("-7")).toBeNull();
     expect(parseLimitValue(null)).toBeNull();
   });
+
+  test("parses the numeric and boolean values Aether sends on the wire", () => {
+    // the SDK types values as strings, but Aether returns JSON numbers
+    expect(parseLimitValue(2500)).toBe(2500);
+    expect(parseLimitValue(0)).toBe(0);
+    expect(parseLimitValue(-1)).toBe(UNLIMITED);
+    expect(parseLimitValue(true)).toBe(1);
+    expect(parseLimitValue(false)).toBe(0);
+    expect(parseLimitValue(Number.NaN)).toBeNull();
+    expect(parseLimitValue({})).toBeNull();
+  });
 });
 
 describe("getPlanLimit never fails open", () => {
@@ -127,6 +138,19 @@ describe("getPlanLimit never fails open", () => {
     expect(await getPlanLimit("org-1", "max_workflows", withPlan(plan))).toBe(
       UNLIMITED,
     );
+  });
+
+  test("a numeric plan value from Aether resolves instead of throwing", async () => {
+    const plan = entitlements({ tier: "free" });
+    plan.entitlements.push({
+      ...plan.entitlements[0]!,
+      featureKey: "max_event_schemas",
+      value: 10 as unknown as string,
+    });
+
+    expect(
+      await getPlanLimit("org-1", "max_event_schemas", withPlan(plan)),
+    ).toBe(10);
   });
 
   test("an explicit plan value wins", async () => {

@@ -38,12 +38,17 @@ const MAX_REMEMBERED = 10_000;
  * Returns `null` when the value is absent or unparseable so the caller falls
  * back to the tier default rather than treating garbage as unlimited
  */
-export const parseLimitValue = (
-  value: string | null | undefined,
-): number | null => {
-  if (value === null || value === undefined) return null;
+export const parseLimitValue = (value: unknown): number | null => {
+  // Aether sends JSON numbers and booleans although the SDK types every value
+  // as a string, so normalize any primitive and reject everything else
+  if (
+    typeof value !== "string" &&
+    typeof value !== "number" &&
+    typeof value !== "boolean"
+  )
+    return null;
 
-  const normalized = value.trim().toLowerCase();
+  const normalized = String(value).trim().toLowerCase();
 
   if (normalized === "") return null;
   if (normalized === "unlimited") return UNLIMITED;
