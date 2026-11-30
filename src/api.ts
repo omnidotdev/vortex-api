@@ -28,6 +28,7 @@ import oauthRoutes from "lib/oauth/routes";
 import authorize from "lib/warden/authorize";
 import authzRoutes from "routes/authz";
 import dlqRoutes from "routes/dlq";
+import emailSuppressionRoutes from "routes/emailSuppressions";
 import functionRoutes from "routes/functions";
 import internalRoutes from "routes/internal";
 import marketplaceRoutes from "routes/marketplace";
@@ -1339,6 +1340,11 @@ const api = new Elysia({ prefix: "/api/v1" })
   /**
    * Internal routes consumed by the edge worker.
    */
-  .use(internalRoutes);
+  .use(internalRoutes)
+
+  /**
+   * Email suppression lookup for the mail pipeline (dedicated key only).
+   */
+  .use(emailSuppressionRoutes);
 
 export default api;

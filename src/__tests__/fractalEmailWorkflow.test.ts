@@ -8,15 +8,175 @@
  * needless workflow run per event. These assertions pin that deploy.succeeded is
  * dropped at the routing layer AND that no render branch references the missing
  * template, so a future edit cannot silently re-introduce the storm.
+ *
+ * The send step also checks every recipient against the Vortex suppression
+ * list first. It runs here the way the worker's in-process sandbox runs it,
+ * against a fake suppression lookup, renderer, and Herald, so the recipients,
+ * retries, and fallbacks asserted below are what production does. Its timers
+ * run on a virtual clock, so the 30 second retry window takes no real time
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 
-import { eventWorkflows } from "lib/db/seeds/eventWorkflows.seed";
+import {
+  SEND_FRACTAL_EMAIL_TIMEOUT_MS,
+  SUPPRESSION_LOOKUP_WINDOW_MS,
+  eventWorkflows,
+} from "lib/db/seeds/eventWorkflows.seed";
+import {
+  EMAIL_SUPPRESSION_LOOKUP_PATH,
+  MAX_EMAIL_LENGTH,
+  MAX_EMAIL_SUPPRESSION_LOOKUP,
+} from "lib/email/suppression";
+
+type Step = {
+  id: string;
+  code?: {
+    sandbox: string;
+    inputs: Record<string, unknown>;
+    source: string;
+    timeout?: number;
+  };
+};
+
+type Json = Record<string, unknown>;
+
+const def = eventWorkflows.find((w) => w.name === "fractal-email-send");
+
+const sendStep = (def?.definition.steps as Step[] | undefined)?.find(
+  (s) => s.id === "send-emails",
+);
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
+  ...args: string[]
+) => (...args: unknown[]) => Promise<unknown>;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const VORTEX = "http://vortex-api.test:4000";
+const FRACTAL = "https://fractal.test";
+const HERALD = "https://herald.test";
+const LOOKUP_KEY = "lookup-key";
+
+/** What the worker resolves the send step's inputs to for a crash event */
+const crashInput = (input: Json = {}): Json => ({
+  recipients: ["owner@acme.test", "Blocked@Acme.test "],
+  eventType: "fractal.service.crashed",
+  service: "web",
+  project: "shop",
+  owner: "Acme",
+  phase: "CrashLoopBackOff",
+  image: "registry.test/shop-web:abc123",
+  commit: "abc123",
+  memory_limit: "",
+  memory_usage: "",
+  domain: "",
+  deadline: "",
+  fractalAppUrl: FRACTAL,
+  emailRenderSecret: "render-secret",
+  heraldUrl: HERALD,
+  heraldKey: "herald-key",
+  heraldSender: "orders@send.omni.dev",
+  senderAddress: "",
+  vortexApiUrl: VORTEX,
+  vortexApiKey: LOOKUP_KEY,
+  ...input,
+});
+
+/** A fake suppression lookup, renderer, and Herald the step calls */
+class Mailroom {
+  /** Virtual time (ms): the step's `setTimeout` advances it at once */
+  now = 0;
+  /** The Vortex suppression list (normalized addresses) */
+  list = new Set(["blocked@acme.test"]);
+  /** Statuses the lookup answers with, one per call, before answering normally */
+  lookupStatuses: number[] = [];
+  /** How many lookups fail as network errors first */
+  lookupNetworkErrors = 0;
+  /** The lookup answers `downStatus` (or a network error) until this time */
+  downUntil = 0;
+  downStatus: number | "network" = 404;
+  /** A body the lookup answers with instead of the list, when set */
+  lookupBody?: unknown;
+  lookups: { emails: string[]; authorization: string | null; at: number }[] =
+    [];
+  renders: Json[] = [];
+  sent: { to: string; idempotencyKey: string }[] = [];
+
+  setTimeout = (callback: () => void, ms = 0) => {
+    this.now += Math.max(0, ms);
+    callback();
+    return 0;
+  };
+
+  clock = { now: () => this.now };
+
+  fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    const body = init?.body ? (JSON.parse(String(init.body)) as Json) : {};
+    if (url === `${VORTEX}${EMAIL_SUPPRESSION_LOOKUP_PATH}`) {
+      const emails = body.emails as string[];
+      this.lookups.push({
+        emails,
+        authorization: new Headers(init?.headers).get("authorization"),
+        at: this.now,
+      });
+      if (this.now < this.downUntil) {
+        if (this.downStatus === "network") throw new TypeError("fetch failed");
+        return json({ error: "unavailable" }, this.downStatus);
+      }
+      if (this.lookupNetworkErrors > 0) {
+        this.lookupNetworkErrors--;
+        throw new TypeError("fetch failed");
+      }
+      const status = this.lookupStatuses.shift();
+      if (status) return json({ error: "unavailable" }, status);
+      if (this.lookupBody !== undefined) return json(this.lookupBody);
+      return json({ suppressed: emails.filter((e) => this.list.has(e)) });
+    }
+    if (url === `${FRACTAL}/api/email/render`) {
+      this.renders.push(body);
+      return json({ subject: "web crashed", html: "<p>web crashed</p>" });
+    }
+    if (url === `${HERALD}/messages`) {
+      this.sent.push({
+        to: String(body.to),
+        idempotencyKey: String(body.idempotencyKey),
+      });
+      return json({ id: `msg-${this.sent.length}`, status: "sent" });
+    }
+    return json({ error: `unexpected ${url}` }, 599);
+  };
+
+  /**
+   * Run the send step as the worker's native sandbox does, with its timers on
+   * the virtual clock (the extra parameters shadow the globals)
+   */
+  send = async (input: Json = {}) => {
+    const fn = new AsyncFunction(
+      "input",
+      "trigger",
+      "steps",
+      "fetch",
+      "setTimeout",
+      "Date",
+      `"use strict";\n${sendStep?.code?.source ?? ""}`,
+    );
+    return (await fn(
+      crashInput(input),
+      { data: {} },
+      {},
+      this.fetch,
+      this.setTimeout,
+      this.clock,
+    )) as Json;
+  };
+}
 
 describe("fractal-email-send seed", () => {
-  const def = eventWorkflows.find((w) => w.name === "fractal-email-send");
-
   it("is seeded", () => {
     expect(def).toBeDefined();
   });
@@ -51,12 +211,309 @@ describe("fractal-email-send seed", () => {
     expect(src).toContain("templateData.domain = domain");
   });
 
-  it("links the service page at the @handle workspace route", () => {
-    const src = JSON.stringify(def?.definition);
-    expect(src).toContain("${fractalAppUrl}/@${");
-    expect(src).toContain("/services/${");
+  it("links the service page at the @handle workspace route", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+
+    await mailroom.send();
+
+    const templateData = mailroom.renders[0]?.templateData as Json;
+    expect(templateData.fractalUrl).toBe(`${FRACTAL}/@acme/shop/services/web`);
     // The old /workspaces/<owner>/projects/<project> shape is not a Fractal route
+    const src = JSON.stringify(def?.definition);
     expect(src).not.toContain("/workspaces/");
-    expect(src).not.toContain("/projects/${");
+    expect(src).not.toContain("/projects/");
+  });
+
+  it("keys each Herald send by event, service, commit, and recipient", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+
+    await mailroom.send({ recipients: ["owner@acme.test"] });
+
+    expect(mailroom.sent).toEqual([
+      {
+        to: "owner@acme.test",
+        idempotencyKey: "fractal.service.crashed:web:abc123:owner@acme.test",
+      },
+    ]);
+  });
+});
+
+describe("fractal-email-send suppression check", () => {
+  afterEach(() => {
+    // Restore any console spies a test installed
+    mock.restore();
+  });
+
+  it("reads the lookup URL and key from the worker env, under an input name the worker's step log redacts", () => {
+    const inputs = sendStep?.code?.inputs ?? {};
+    expect(inputs.vortexApiUrl).toBe("{{ env.VORTEX_API_URL }}");
+    expect(inputs.vortexApiKey).toBe("{{ env.VORTEX_API_KEY }}");
+    // The worker redacts step inputs by name; a key under another name would be
+    // written to the step log in the clear
+    const keyInput = Object.entries(inputs).find(
+      ([, value]) => value === "{{ env.VORTEX_API_KEY }}",
+    )?.[0];
+    expect(keyInput).toMatch(/apikey/i);
+  });
+
+  it("asks the lookup route, not GraphQL (the list is kept off GraphQL)", () => {
+    const source = sendStep?.code?.source ?? "";
+    expect(source).toContain(EMAIL_SUPPRESSION_LOOKUP_PATH);
+    expect(source).not.toContain("emailSuppressions");
+  });
+
+  it("skips a suppressed recipient and sends the rest", async () => {
+    const mailroom = new Mailroom();
+    const log = spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send();
+
+    expect(result).toEqual({
+      sent: 1,
+      suppressed: 1,
+      invalid: 0,
+      suppressionCheck: "checked",
+    });
+    expect(mailroom.sent.map((s) => s.to)).toEqual(["owner@acme.test"]);
+    // One lookup for the whole event, normalized, with the lookup key
+    expect(mailroom.lookups).toEqual([
+      {
+        emails: ["owner@acme.test", "blocked@acme.test"],
+        authorization: `Bearer ${LOOKUP_KEY}`,
+        at: 0,
+      },
+    ]);
+    // The skip is counted, never logged by address
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("skipped 1 suppressed recipients");
+    expect(logged).not.toContain("blocked@acme.test");
+  });
+
+  it("sends to every recipient when none is suppressed", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+
+    const result = await mailroom.send();
+
+    expect(result).toEqual({
+      sent: 2,
+      suppressed: 0,
+      invalid: 0,
+      suppressionCheck: "checked",
+    });
+    expect(mailroom.sent.map((s) => s.to)).toEqual([
+      "owner@acme.test",
+      "Blocked@Acme.test ",
+    ]);
+  });
+
+  it("looks recipients up in batches the lookup accepts", async () => {
+    const mailroom = new Mailroom();
+    const recipients = Array.from(
+      { length: MAX_EMAIL_SUPPRESSION_LOOKUP + 50 },
+      (_, i) => `user${i}@acme.test`,
+    );
+    recipients.push("blocked@acme.test");
+    spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send({ recipients });
+
+    expect(mailroom.lookups.map((l) => l.emails.length)).toEqual([
+      MAX_EMAIL_SUPPRESSION_LOOKUP,
+      51,
+    ]);
+    expect(result.sent).toBe(MAX_EMAIL_SUPPRESSION_LOOKUP + 50);
+    expect(result.suppressed).toBe(1);
+  });
+
+  it("retries a lookup that fails for a moment, then checks", async () => {
+    const mailroom = new Mailroom();
+    mailroom.lookupStatuses = [503];
+    mailroom.lookupNetworkErrors = 1;
+    spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send();
+
+    expect(mailroom.lookups).toHaveLength(3);
+    expect(result.suppressionCheck).toBe("checked");
+    expect(mailroom.sent.map((s) => s.to)).toEqual(["owner@acme.test"]);
+  });
+
+  it("rides out a rollout whose old pods 404 the route, and still checks", async () => {
+    // The new seed runs while vortex-api pods on the old release, which have
+    // no lookup route, keep answering 404 for most of the window
+    const mailroom = new Mailroom();
+    mailroom.downUntil = 20_000;
+    mailroom.downStatus = 404;
+    spyOn(console, "log").mockImplementation(() => {});
+
+    const result = await mailroom.send();
+
+    expect(mailroom.lookups.length).toBeGreaterThan(2);
+    expect(mailroom.now).toBeGreaterThanOrEqual(20_000);
+    expect(mailroom.now).toBeLessThan(SUPPRESSION_LOOKUP_WINDOW_MS);
+    expect(result).toEqual({
+      sent: 1,
+      suppressed: 1,
+      invalid: 0,
+      suppressionCheck: "checked",
+    });
+    expect(mailroom.sent.map((s) => s.to)).toEqual(["owner@acme.test"]);
+  });
+
+  it("sends anyway, relying on Herald, when the lookup stays down for the whole window", async () => {
+    for (const downStatus of [404, 500, 503, "network"] as const) {
+      const mailroom = new Mailroom();
+      mailroom.downUntil = Number.POSITIVE_INFINITY;
+      mailroom.downStatus = downStatus;
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+      const result = await mailroom.send();
+
+      // Retried for the whole window, then let through
+      expect(mailroom.lookups.length).toBeGreaterThan(5);
+      expect(mailroom.now).toBeGreaterThanOrEqual(
+        SUPPRESSION_LOOKUP_WINDOW_MS - 5_000,
+      );
+      expect(mailroom.now).toBeLessThanOrEqual(SUPPRESSION_LOOKUP_WINDOW_MS);
+      expect(result).toEqual({
+        sent: 2,
+        suppressed: 0,
+        invalid: 0,
+        suppressionCheck: "unavailable",
+      });
+      expect(mailroom.sent.map((s) => s.to)).toEqual([
+        "owner@acme.test",
+        "Blocked@Acme.test ",
+      ]);
+      const warned = warn.mock.calls.flat().join(" ");
+      expect(warned).toContain("suppression lookup unavailable");
+      expect(warned).toContain(
+        downStatus === "network" ? "TypeError" : `status ${downStatus}`,
+      );
+      mock.restore();
+    }
+  });
+
+  it("does not retry a refused lookup, and sends anyway", async () => {
+    for (const status of [400, 401, 403]) {
+      const mailroom = new Mailroom();
+      mailroom.lookupStatuses = [status];
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+      const result = await mailroom.send();
+
+      expect(mailroom.lookups).toHaveLength(1);
+      expect(mailroom.now).toBe(0);
+      expect(result.suppressionCheck).toBe("unavailable");
+      expect(result.sent).toBe(2);
+      expect(warn.mock.calls.flat().join(" ")).toContain(`status ${status}`);
+      mock.restore();
+    }
+  });
+
+  it("treats an unreadable answer as unavailable, not as no suppressions", async () => {
+    for (const body of [{}, { data: { emailSuppressions: null } }, null]) {
+      const mailroom = new Mailroom();
+      mailroom.lookupBody = body;
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+      const result = await mailroom.send();
+
+      expect(mailroom.lookups).toHaveLength(1);
+      expect(result.suppressionCheck).toBe("unavailable");
+      expect(warn.mock.calls.flat().join(" ")).toContain(
+        "an unreadable answer",
+      );
+      mock.restore();
+    }
+  });
+
+  it("keeps what earlier batches found when a later batch fails", async () => {
+    const mailroom = new Mailroom();
+    mailroom.lookupStatuses = [0, 401];
+    spyOn(console, "warn").mockImplementation(() => {});
+    spyOn(console, "log").mockImplementation(() => {});
+    const recipients = [
+      "blocked@acme.test",
+      ...Array.from(
+        { length: MAX_EMAIL_SUPPRESSION_LOOKUP },
+        (_, i) => `user${i}@acme.test`,
+      ),
+    ];
+
+    const result = await mailroom.send({ recipients });
+
+    expect(mailroom.lookups).toHaveLength(2);
+    expect(result.suppressionCheck).toBe("unavailable");
+    expect(result.suppressed).toBe(1);
+    expect(result.sent).toBe(MAX_EMAIL_SUPPRESSION_LOOKUP);
+    expect(mailroom.sent.map((s) => s.to)).not.toContain("blocked@acme.test");
+  });
+
+  it("skips recipient addresses it can neither check nor deliver, logged by count", async () => {
+    const mailroom = new Mailroom();
+    mailroom.list.clear();
+    const tooLong = `${"a".repeat(MAX_EMAIL_LENGTH)}@acme.test`;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await mailroom.send({
+      recipients: ["owner@acme.test", tooLong, "", null, "   "],
+    });
+
+    expect(result).toEqual({
+      sent: 1,
+      suppressed: 0,
+      invalid: 4,
+      suppressionCheck: "checked",
+    });
+    // Only the valid address is looked up and sent
+    expect(mailroom.lookups.map((l) => l.emails)).toEqual([
+      ["owner@acme.test"],
+    ]);
+    expect(mailroom.sent.map((s) => s.to)).toEqual(["owner@acme.test"]);
+    const warned = warn.mock.calls.flat().join(" ");
+    expect(warned).toContain("skipped 4 invalid recipient addresses");
+    expect(warned).not.toContain("aaaa");
+  });
+
+  it("gives the step room for a full lookup window before its sends", () => {
+    // The native sandbox's default 30 second timeout would end the step
+    // before a full lookup window let any email out
+    expect(sendStep?.code?.timeout).toBe(SEND_FRACTAL_EMAIL_TIMEOUT_MS);
+    expect(SEND_FRACTAL_EMAIL_TIMEOUT_MS).toBeGreaterThanOrEqual(
+      SUPPRESSION_LOOKUP_WINDOW_MS + 30_000,
+    );
+  });
+
+  it("sends with Herald's suppressions only, and says so, when no lookup key is configured", async () => {
+    const mailroom = new Mailroom();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await mailroom.send({ vortexApiKey: "" });
+
+    expect(mailroom.lookups).toHaveLength(0);
+    expect(result).toEqual({
+      sent: 2,
+      suppressed: 0,
+      invalid: 0,
+      suppressionCheck: "disabled",
+    });
+    expect(warn.mock.calls.flat().join(" ")).toContain(
+      "VORTEX_API_KEY not set",
+    );
+  });
+
+  it("does not look anyone up for an event it does not email", async () => {
+    const mailroom = new Mailroom();
+
+    const result = await mailroom.send({
+      eventType: "fractal.project.reconciled",
+    });
+
+    expect(result).toEqual({ sent: 0, reason: "unknown event type" });
+    expect(mailroom.lookups).toHaveLength(0);
   });
 });

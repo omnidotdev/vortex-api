@@ -167,6 +167,10 @@ const PLUGIN_STORAGE_BUCKET = process.env.PLUGIN_STORAGE_BUCKET;
 const PLUGIN_STORAGE_BASE_URL = process.env.PLUGIN_STORAGE_BASE_URL;
 // Internal API secret (shared with edge worker)
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET;
+// Email suppression lookup: the only key POST /api/v1/email-suppressions/check
+// accepts. The worker sends it (as VORTEX_API_KEY) from the fractal-email-send
+// workflow; it authorizes nothing else, unlike INTERNAL_API_SECRET
+const EMAIL_SUPPRESSION_LOOKUP_KEY = process.env.EMAIL_SUPPRESSION_LOOKUP_KEY;
 // Worker URL (for proxying execute-step)
 const WORKER_URL = process.env.WORKER_URL;
 
@@ -304,6 +308,10 @@ export function validateEnv(): void {
     console.warn("WORKER_URL not set, step execution proxy disabled");
   if (!PLUGIN_STORAGE_BUCKET)
     console.warn("PLUGIN_STORAGE_BUCKET not set, plugin storage disabled");
+  if (!EMAIL_SUPPRESSION_LOOKUP_KEY)
+    console.warn(
+      "EMAIL_SUPPRESSION_LOOKUP_KEY not set, email suppression lookup disabled",
+    );
 }
 
 // Export validated variables
@@ -345,6 +353,8 @@ export {
   DATABASE_URL,
   DISCORD_OAUTH_CLIENT_ID,
   DISCORD_OAUTH_CLIENT_SECRET,
+  // Email suppression lookup key
+  EMAIL_SUPPRESSION_LOOKUP_KEY,
   // Inbound email webhook (Resend)
   EMAIL_WEBHOOK_SECRET,
   ENCRYPTION_KEY,
