@@ -65,8 +65,8 @@ type Query implements Node {
   """Get a single `PluginMarketplace`."""
   pluginMarketplace(rowId: UUID!): PluginMarketplace
 
-  """Get a single `SubscriptionDelivery`."""
-  subscriptionDelivery(rowId: UUID!): SubscriptionDelivery
+  """Get a single `SubscriptionDeliveryAttempt`."""
+  subscriptionDeliveryAttempt(rowId: UUID!): SubscriptionDeliveryAttempt
 
   """Get a single `McpServer`."""
   mcpServer(rowId: UUID!): McpServer
@@ -82,6 +82,9 @@ type Query implements Node {
 
   """Get a single `Plugin`."""
   plugin(rowId: UUID!): Plugin
+
+  """Get a single `SubscriptionDelivery`."""
+  subscriptionDelivery(rowId: UUID!): SubscriptionDelivery
 
   """Get a single `ApprovalRequest`."""
   approvalRequest(rowId: UUID!): ApprovalRequest
@@ -214,13 +217,15 @@ type Query implements Node {
     id: ID!
   ): PluginMarketplace
 
-  """Reads a single `SubscriptionDelivery` using its globally unique `ID`."""
-  subscriptionDeliveryById(
+  """
+  Reads a single `SubscriptionDeliveryAttempt` using its globally unique `ID`.
+  """
+  subscriptionDeliveryAttemptById(
     """
-    The globally unique `ID` to be used in selecting a single `SubscriptionDelivery`.
+    The globally unique `ID` to be used in selecting a single `SubscriptionDeliveryAttempt`.
     """
     id: ID!
-  ): SubscriptionDelivery
+  ): SubscriptionDeliveryAttempt
 
   """Reads a single `McpServer` using its globally unique `ID`."""
   mcpServerById(
@@ -257,6 +262,14 @@ type Query implements Node {
     """The globally unique `ID` to be used in selecting a single `Plugin`."""
     id: ID!
   ): Plugin
+
+  """Reads a single `SubscriptionDelivery` using its globally unique `ID`."""
+  subscriptionDeliveryById(
+    """
+    The globally unique `ID` to be used in selecting a single `SubscriptionDelivery`.
+    """
+    id: ID!
+  ): SubscriptionDelivery
 
   """Reads a single `ApprovalRequest` using its globally unique `ID`."""
   approvalRequestById(
@@ -808,8 +821,10 @@ type Query implements Node {
     orderBy: [PluginMarketplaceOrderBy!] = [PRIMARY_KEY_ASC]
   ): PluginMarketplaceConnection
 
-  """Reads and enables pagination through a set of `SubscriptionDelivery`."""
-  subscriptionDeliveries(
+  """
+  Reads and enables pagination through a set of `SubscriptionDeliveryAttempt`.
+  """
+  subscriptionDeliveryAttempts(
     """Only read the first `n` values of the set."""
     first: Int
 
@@ -831,16 +846,16 @@ type Query implements Node {
     """
     A condition to be used in determining which values should be returned by the collection.
     """
-    condition: SubscriptionDeliveryCondition
+    condition: SubscriptionDeliveryAttemptCondition
 
     """
     A filter to be used in determining which values should be returned by the collection.
     """
-    filter: SubscriptionDeliveryFilter
+    filter: SubscriptionDeliveryAttemptFilter
 
-    """The method to use when ordering `SubscriptionDelivery`."""
-    orderBy: [SubscriptionDeliveryOrderBy!] = [PRIMARY_KEY_ASC]
-  ): SubscriptionDeliveryConnection
+    """The method to use when ordering `SubscriptionDeliveryAttempt`."""
+    orderBy: [SubscriptionDeliveryAttemptOrderBy!] = [PRIMARY_KEY_ASC]
+  ): SubscriptionDeliveryAttemptConnection
 
   """Reads and enables pagination through a set of `McpServer`."""
   mcpServers(
@@ -1011,6 +1026,40 @@ type Query implements Node {
     """The method to use when ordering `Plugin`."""
     orderBy: [PluginOrderBy!] = [PRIMARY_KEY_ASC]
   ): PluginConnection
+
+  """Reads and enables pagination through a set of `SubscriptionDelivery`."""
+  subscriptionDeliveries(
+    """Only read the first `n` values of the set."""
+    first: Int
+
+    """Only read the last `n` values of the set."""
+    last: Int
+
+    """
+    Skip the first `n` values from our `after` cursor, an alternative to cursor
+    based pagination. May not be used with `last`.
+    """
+    offset: Int
+
+    """Read all values in the set before (above) this cursor."""
+    before: Cursor
+
+    """Read all values in the set after (below) this cursor."""
+    after: Cursor
+
+    """
+    A condition to be used in determining which values should be returned by the collection.
+    """
+    condition: SubscriptionDeliveryCondition
+
+    """
+    A filter to be used in determining which values should be returned by the collection.
+    """
+    filter: SubscriptionDeliveryFilter
+
+    """The method to use when ordering `SubscriptionDelivery`."""
+    orderBy: [SubscriptionDeliveryOrderBy!] = [PRIMARY_KEY_ASC]
+  ): SubscriptionDeliveryConnection
 
   """Reads and enables pagination through a set of `ApprovalRequest`."""
   approvalRequests(
@@ -7181,6 +7230,31 @@ type PluginMarketplace implements Node {
   updatedAt: Datetime
 }
 
+type SubscriptionDeliveryAttempt implements Node {
+  """
+  A globally unique identifier. Can be used in various places throughout the system to identify this single value.
+  """
+  id: ID!
+  rowId: UUID!
+  deliveryId: UUID!
+  subscriptionId: UUID!
+  organizationId: String!
+  attempt: Int!
+  outcome: String!
+  httpStatus: Int
+  errorClass: String
+  error: String
+  durationMs: Int
+  startedAt: Datetime!
+  finishedAt: Datetime!
+  createdAt: Datetime
+
+  """
+  Reads a single `SubscriptionDelivery` that is related to this `SubscriptionDeliveryAttempt`.
+  """
+  delivery: SubscriptionDelivery
+}
+
 type SubscriptionDelivery implements Node {
   """
   A globally unique identifier. Can be used in various places throughout the system to identify this single value.
@@ -7199,11 +7273,50 @@ type SubscriptionDelivery implements Node {
   nextRetryAt: Datetime
   completedAt: Datetime
   createdAt: Datetime
+  event: JSON
+  errorClass: String
+  lastAttemptAt: Datetime
 
   """
   Reads a single `EventSubscription` that is related to this `SubscriptionDelivery`.
   """
   subscription: EventSubscription
+
+  """
+  Reads and enables pagination through a set of `SubscriptionDeliveryAttempt`.
+  """
+  subscriptionDeliveryAttemptsByDeliveryId(
+    """Only read the first `n` values of the set."""
+    first: Int
+
+    """Only read the last `n` values of the set."""
+    last: Int
+
+    """
+    Skip the first `n` values from our `after` cursor, an alternative to cursor
+    based pagination. May not be used with `last`.
+    """
+    offset: Int
+
+    """Read all values in the set before (above) this cursor."""
+    before: Cursor
+
+    """Read all values in the set after (below) this cursor."""
+    after: Cursor
+
+    """
+    A condition to be used in determining which values should be returned by the collection.
+    """
+    condition: SubscriptionDeliveryAttemptCondition
+
+    """
+    A filter to be used in determining which values should be returned by the collection.
+    """
+    filter: SubscriptionDeliveryAttemptFilter
+
+    """The method to use when ordering `SubscriptionDeliveryAttempt`."""
+    orderBy: [SubscriptionDeliveryAttemptOrderBy!] = [PRIMARY_KEY_ASC]
+  ): SubscriptionDeliveryAttemptConnection!
 }
 
 type EventSubscription implements Node {
@@ -7406,6 +7519,15 @@ type SubscriptionDeliveryDistinctCountAggregates {
 
   """Distinct count of createdAt across the matching connection"""
   createdAt: BigInt
+
+  """Distinct count of event across the matching connection"""
+  event: BigInt
+
+  """Distinct count of errorClass across the matching connection"""
+  errorClass: BigInt
+
+  """Distinct count of lastAttemptAt across the matching connection"""
+  lastAttemptAt: BigInt
 }
 
 type SubscriptionDeliveryMinAggregates {
@@ -7490,6 +7612,11 @@ enum SubscriptionDeliveryGroupBy {
   CREATED_AT
   CREATED_AT_TRUNCATED_TO_HOUR
   CREATED_AT_TRUNCATED_TO_DAY
+  EVENT
+  ERROR_CLASS
+  LAST_ATTEMPT_AT
+  LAST_ATTEMPT_AT_TRUNCATED_TO_HOUR
+  LAST_ATTEMPT_AT_TRUNCATED_TO_DAY
 }
 
 """Conditions for `SubscriptionDelivery` aggregates."""
@@ -7513,6 +7640,7 @@ input SubscriptionDeliveryHavingSumInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingDistinctCountInput {
@@ -7521,6 +7649,7 @@ input SubscriptionDeliveryHavingDistinctCountInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingMinInput {
@@ -7529,6 +7658,7 @@ input SubscriptionDeliveryHavingMinInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingMaxInput {
@@ -7537,6 +7667,7 @@ input SubscriptionDeliveryHavingMaxInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingAverageInput {
@@ -7545,6 +7676,7 @@ input SubscriptionDeliveryHavingAverageInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingStddevSampleInput {
@@ -7553,6 +7685,7 @@ input SubscriptionDeliveryHavingStddevSampleInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingStddevPopulationInput {
@@ -7561,6 +7694,7 @@ input SubscriptionDeliveryHavingStddevPopulationInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingVarianceSampleInput {
@@ -7569,6 +7703,7 @@ input SubscriptionDeliveryHavingVarianceSampleInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 input SubscriptionDeliveryHavingVariancePopulationInput {
@@ -7577,6 +7712,7 @@ input SubscriptionDeliveryHavingVariancePopulationInput {
   nextRetryAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  lastAttemptAt: HavingDatetimeFilter
 }
 
 """
@@ -7619,6 +7755,12 @@ input SubscriptionDeliveryCondition {
 
   """Checks for equality with the object’s `createdAt` field."""
   createdAt: Datetime
+
+  """Checks for equality with the object’s `errorClass` field."""
+  errorClass: String
+
+  """Checks for equality with the object’s `lastAttemptAt` field."""
+  lastAttemptAt: Datetime
 }
 
 """
@@ -7661,6 +7803,20 @@ input SubscriptionDeliveryFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
+  """Filter by the object’s `errorClass` field."""
+  errorClass: StringFilter
+
+  """Filter by the object’s `lastAttemptAt` field."""
+  lastAttemptAt: DatetimeFilter
+
+  """
+  Filter by the object’s `subscriptionDeliveryAttemptsByDeliveryId` relation.
+  """
+  subscriptionDeliveryAttemptsByDeliveryId: SubscriptionDeliveryToManySubscriptionDeliveryAttemptFilter
+
+  """Some related `subscriptionDeliveryAttemptsByDeliveryId` exist."""
+  subscriptionDeliveryAttemptsByDeliveryIdExist: Boolean
+
   """Filter by the object’s `subscription` relation."""
   subscription: EventSubscriptionFilter
 
@@ -7672,6 +7828,200 @@ input SubscriptionDeliveryFilter {
 
   """Negates the expression."""
   not: SubscriptionDeliveryFilter
+}
+
+"""
+A filter to be used against many `SubscriptionDeliveryAttempt` object types. All fields are combined with a logical ‘and.’
+"""
+input SubscriptionDeliveryToManySubscriptionDeliveryAttemptFilter {
+  """
+  Every related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
+  """
+  every: SubscriptionDeliveryAttemptFilter
+
+  """
+  Some related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
+  """
+  some: SubscriptionDeliveryAttemptFilter
+
+  """
+  No related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
+  """
+  none: SubscriptionDeliveryAttemptFilter
+
+  """
+  Aggregates across related `SubscriptionDeliveryAttempt` match the filter criteria.
+  """
+  aggregates: SubscriptionDeliveryAttemptAggregatesFilter
+}
+
+"""
+A filter to be used against `SubscriptionDeliveryAttempt` object types. All fields are combined with a logical ‘and.’
+"""
+input SubscriptionDeliveryAttemptFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `deliveryId` field."""
+  deliveryId: UUIDFilter
+
+  """Filter by the object’s `subscriptionId` field."""
+  subscriptionId: UUIDFilter
+
+  """Filter by the object’s `organizationId` field."""
+  organizationId: StringFilter
+
+  """Filter by the object’s `attempt` field."""
+  attempt: IntFilter
+
+  """Filter by the object’s `outcome` field."""
+  outcome: StringFilter
+
+  """Filter by the object’s `httpStatus` field."""
+  httpStatus: IntFilter
+
+  """Filter by the object’s `errorClass` field."""
+  errorClass: StringFilter
+
+  """Filter by the object’s `error` field."""
+  error: StringFilter
+
+  """Filter by the object’s `durationMs` field."""
+  durationMs: IntFilter
+
+  """Filter by the object’s `startedAt` field."""
+  startedAt: DatetimeFilter
+
+  """Filter by the object’s `finishedAt` field."""
+  finishedAt: DatetimeFilter
+
+  """Filter by the object’s `createdAt` field."""
+  createdAt: DatetimeFilter
+
+  """Filter by the object’s `delivery` relation."""
+  delivery: SubscriptionDeliveryFilter
+
+  """Checks for all expressions in this list."""
+  and: [SubscriptionDeliveryAttemptFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [SubscriptionDeliveryAttemptFilter!]
+
+  """Negates the expression."""
+  not: SubscriptionDeliveryAttemptFilter
+}
+
+"""
+A filter to be used against aggregates of `SubscriptionDeliveryAttempt` object types.
+"""
+input SubscriptionDeliveryAttemptAggregatesFilter {
+  """
+  A filter that must pass for the relevant `SubscriptionDeliveryAttempt` object to be included within the aggregate.
+  """
+  filter: SubscriptionDeliveryAttemptFilter
+
+  """Sum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
+  sum: SubscriptionDeliveryAttemptSumAggregateFilter
+
+  """
+  Distinct count aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  distinctCount: SubscriptionDeliveryAttemptDistinctCountAggregateFilter
+
+  """Minimum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
+  min: SubscriptionDeliveryAttemptMinAggregateFilter
+
+  """Maximum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
+  max: SubscriptionDeliveryAttemptMaxAggregateFilter
+
+  """
+  Mean average aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  average: SubscriptionDeliveryAttemptAverageAggregateFilter
+
+  """
+  Sample standard deviation aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  stddevSample: SubscriptionDeliveryAttemptStddevSampleAggregateFilter
+
+  """
+  Population standard deviation aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  stddevPopulation: SubscriptionDeliveryAttemptStddevPopulationAggregateFilter
+
+  """
+  Sample variance aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  varianceSample: SubscriptionDeliveryAttemptVarianceSampleAggregateFilter
+
+  """
+  Population variance aggregate over matching `SubscriptionDeliveryAttempt` objects.
+  """
+  variancePopulation: SubscriptionDeliveryAttemptVariancePopulationAggregateFilter
+}
+
+input SubscriptionDeliveryAttemptSumAggregateFilter {
+  attempt: BigIntFilter
+  httpStatus: BigIntFilter
+  durationMs: BigIntFilter
+}
+
+input SubscriptionDeliveryAttemptDistinctCountAggregateFilter {
+  rowId: BigIntFilter
+  deliveryId: BigIntFilter
+  subscriptionId: BigIntFilter
+  organizationId: BigIntFilter
+  attempt: BigIntFilter
+  outcome: BigIntFilter
+  httpStatus: BigIntFilter
+  errorClass: BigIntFilter
+  error: BigIntFilter
+  durationMs: BigIntFilter
+  startedAt: BigIntFilter
+  finishedAt: BigIntFilter
+  createdAt: BigIntFilter
+}
+
+input SubscriptionDeliveryAttemptMinAggregateFilter {
+  attempt: IntFilter
+  httpStatus: IntFilter
+  durationMs: IntFilter
+}
+
+input SubscriptionDeliveryAttemptMaxAggregateFilter {
+  attempt: IntFilter
+  httpStatus: IntFilter
+  durationMs: IntFilter
+}
+
+input SubscriptionDeliveryAttemptAverageAggregateFilter {
+  attempt: BigFloatFilter
+  httpStatus: BigFloatFilter
+  durationMs: BigFloatFilter
+}
+
+input SubscriptionDeliveryAttemptStddevSampleAggregateFilter {
+  attempt: BigFloatFilter
+  httpStatus: BigFloatFilter
+  durationMs: BigFloatFilter
+}
+
+input SubscriptionDeliveryAttemptStddevPopulationAggregateFilter {
+  attempt: BigFloatFilter
+  httpStatus: BigFloatFilter
+  durationMs: BigFloatFilter
+}
+
+input SubscriptionDeliveryAttemptVarianceSampleAggregateFilter {
+  attempt: BigFloatFilter
+  httpStatus: BigFloatFilter
+  durationMs: BigFloatFilter
+}
+
+input SubscriptionDeliveryAttemptVariancePopulationAggregateFilter {
+  attempt: BigFloatFilter
+  httpStatus: BigFloatFilter
+  durationMs: BigFloatFilter
 }
 
 """
@@ -7836,6 +8186,9 @@ input SubscriptionDeliveryDistinctCountAggregateFilter {
   nextRetryAt: BigIntFilter
   completedAt: BigIntFilter
   createdAt: BigIntFilter
+  event: BigIntFilter
+  errorClass: BigIntFilter
+  lastAttemptAt: BigIntFilter
 }
 
 input SubscriptionDeliveryMinAggregateFilter {
@@ -7900,6 +8253,514 @@ enum SubscriptionDeliveryOrderBy {
   NEXT_RETRY_AT_DESC
   COMPLETED_AT_ASC
   COMPLETED_AT_DESC
+  CREATED_AT_ASC
+  CREATED_AT_DESC
+  ERROR_CLASS_ASC
+  ERROR_CLASS_DESC
+  LAST_ATTEMPT_AT_ASC
+  LAST_ATTEMPT_AT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_COUNT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_COUNT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_SUM_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ROW_ID_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ROW_ID_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_DELIVERY_ID_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_DELIVERY_ID_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ORGANIZATION_ID_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ORGANIZATION_ID_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_OUTCOME_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_OUTCOME_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ERROR_CLASS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ERROR_CLASS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ERROR_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_ERROR_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_STARTED_AT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_STARTED_AT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_FINISHED_AT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_FINISHED_AT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_CREATED_AT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_DISTINCT_COUNT_CREATED_AT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MIN_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_MAX_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_AVERAGE_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_SAMPLE_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_STDDEV_POPULATION_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_SAMPLE_DURATION_MS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_ATTEMPT_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_ATTEMPT_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_DURATION_MS_ASC
+  SUBSCRIPTION_DELIVERY_ATTEMPTS_BY_DELIVERY_ID_VARIANCE_POPULATION_DURATION_MS_DESC
+}
+
+"""A connection to a list of `SubscriptionDeliveryAttempt` values."""
+type SubscriptionDeliveryAttemptConnection {
+  """A list of `SubscriptionDeliveryAttempt` objects."""
+  nodes: [SubscriptionDeliveryAttempt!]!
+
+  """
+  A list of edges which contains the `SubscriptionDeliveryAttempt` and cursor to aid in pagination.
+  """
+  edges: [SubscriptionDeliveryAttemptEdge!]!
+
+  """Information to aid in pagination."""
+  pageInfo: PageInfo!
+
+  """
+  The count of *all* `SubscriptionDeliveryAttempt` you could get from the connection.
+  """
+  totalCount: Int!
+
+  """
+  Aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  aggregates: SubscriptionDeliveryAttemptAggregates
+
+  """
+  Grouped aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  groupedAggregates(
+    """
+    The method to use when grouping `SubscriptionDeliveryAttempt` for these aggregates.
+    """
+    groupBy: [SubscriptionDeliveryAttemptGroupBy!]!
+
+    """Conditions on the grouped aggregates."""
+    having: SubscriptionDeliveryAttemptHavingInput
+  ): [SubscriptionDeliveryAttemptAggregates!]
+}
+
+"""A `SubscriptionDeliveryAttempt` edge in the connection."""
+type SubscriptionDeliveryAttemptEdge {
+  """A cursor for use in pagination."""
+  cursor: Cursor
+
+  """The `SubscriptionDeliveryAttempt` at the end of the edge."""
+  node: SubscriptionDeliveryAttempt!
+}
+
+type SubscriptionDeliveryAttemptAggregates {
+  keys: [String]
+
+  """
+  Sum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  sum: SubscriptionDeliveryAttemptSumAggregates
+
+  """
+  Distinct count aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  distinctCount: SubscriptionDeliveryAttemptDistinctCountAggregates
+
+  """
+  Minimum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  min: SubscriptionDeliveryAttemptMinAggregates
+
+  """
+  Maximum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  max: SubscriptionDeliveryAttemptMaxAggregates
+
+  """
+  Mean average aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  average: SubscriptionDeliveryAttemptAverageAggregates
+
+  """
+  Sample standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  stddevSample: SubscriptionDeliveryAttemptStddevSampleAggregates
+
+  """
+  Population standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  stddevPopulation: SubscriptionDeliveryAttemptStddevPopulationAggregates
+
+  """
+  Sample variance aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  varianceSample: SubscriptionDeliveryAttemptVarianceSampleAggregates
+
+  """
+  Population variance aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  variancePopulation: SubscriptionDeliveryAttemptVariancePopulationAggregates
+}
+
+type SubscriptionDeliveryAttemptSumAggregates {
+  """Sum of attempt across the matching connection"""
+  attempt: BigInt!
+
+  """Sum of httpStatus across the matching connection"""
+  httpStatus: BigInt!
+
+  """Sum of durationMs across the matching connection"""
+  durationMs: BigInt!
+}
+
+type SubscriptionDeliveryAttemptDistinctCountAggregates {
+  """Distinct count of rowId across the matching connection"""
+  rowId: BigInt
+
+  """Distinct count of deliveryId across the matching connection"""
+  deliveryId: BigInt
+
+  """Distinct count of subscriptionId across the matching connection"""
+  subscriptionId: BigInt
+
+  """Distinct count of organizationId across the matching connection"""
+  organizationId: BigInt
+
+  """Distinct count of attempt across the matching connection"""
+  attempt: BigInt
+
+  """Distinct count of outcome across the matching connection"""
+  outcome: BigInt
+
+  """Distinct count of httpStatus across the matching connection"""
+  httpStatus: BigInt
+
+  """Distinct count of errorClass across the matching connection"""
+  errorClass: BigInt
+
+  """Distinct count of error across the matching connection"""
+  error: BigInt
+
+  """Distinct count of durationMs across the matching connection"""
+  durationMs: BigInt
+
+  """Distinct count of startedAt across the matching connection"""
+  startedAt: BigInt
+
+  """Distinct count of finishedAt across the matching connection"""
+  finishedAt: BigInt
+
+  """Distinct count of createdAt across the matching connection"""
+  createdAt: BigInt
+}
+
+type SubscriptionDeliveryAttemptMinAggregates {
+  """Minimum of attempt across the matching connection"""
+  attempt: Int
+
+  """Minimum of httpStatus across the matching connection"""
+  httpStatus: Int
+
+  """Minimum of durationMs across the matching connection"""
+  durationMs: Int
+}
+
+type SubscriptionDeliveryAttemptMaxAggregates {
+  """Maximum of attempt across the matching connection"""
+  attempt: Int
+
+  """Maximum of httpStatus across the matching connection"""
+  httpStatus: Int
+
+  """Maximum of durationMs across the matching connection"""
+  durationMs: Int
+}
+
+type SubscriptionDeliveryAttemptAverageAggregates {
+  """Mean average of attempt across the matching connection"""
+  attempt: BigFloat
+
+  """Mean average of httpStatus across the matching connection"""
+  httpStatus: BigFloat
+
+  """Mean average of durationMs across the matching connection"""
+  durationMs: BigFloat
+}
+
+type SubscriptionDeliveryAttemptStddevSampleAggregates {
+  """Sample standard deviation of attempt across the matching connection"""
+  attempt: BigFloat
+
+  """Sample standard deviation of httpStatus across the matching connection"""
+  httpStatus: BigFloat
+
+  """Sample standard deviation of durationMs across the matching connection"""
+  durationMs: BigFloat
+}
+
+type SubscriptionDeliveryAttemptStddevPopulationAggregates {
+  """
+  Population standard deviation of attempt across the matching connection
+  """
+  attempt: BigFloat
+
+  """
+  Population standard deviation of httpStatus across the matching connection
+  """
+  httpStatus: BigFloat
+
+  """
+  Population standard deviation of durationMs across the matching connection
+  """
+  durationMs: BigFloat
+}
+
+type SubscriptionDeliveryAttemptVarianceSampleAggregates {
+  """Sample variance of attempt across the matching connection"""
+  attempt: BigFloat
+
+  """Sample variance of httpStatus across the matching connection"""
+  httpStatus: BigFloat
+
+  """Sample variance of durationMs across the matching connection"""
+  durationMs: BigFloat
+}
+
+type SubscriptionDeliveryAttemptVariancePopulationAggregates {
+  """Population variance of attempt across the matching connection"""
+  attempt: BigFloat
+
+  """Population variance of httpStatus across the matching connection"""
+  httpStatus: BigFloat
+
+  """Population variance of durationMs across the matching connection"""
+  durationMs: BigFloat
+}
+
+"""
+Grouping methods for `SubscriptionDeliveryAttempt` for usage during aggregation.
+"""
+enum SubscriptionDeliveryAttemptGroupBy {
+  DELIVERY_ID
+  SUBSCRIPTION_ID
+  ORGANIZATION_ID
+  ATTEMPT
+  OUTCOME
+  HTTP_STATUS
+  ERROR_CLASS
+  ERROR
+  DURATION_MS
+  STARTED_AT
+  STARTED_AT_TRUNCATED_TO_HOUR
+  STARTED_AT_TRUNCATED_TO_DAY
+  FINISHED_AT
+  FINISHED_AT_TRUNCATED_TO_HOUR
+  FINISHED_AT_TRUNCATED_TO_DAY
+  CREATED_AT
+  CREATED_AT_TRUNCATED_TO_HOUR
+  CREATED_AT_TRUNCATED_TO_DAY
+}
+
+"""Conditions for `SubscriptionDeliveryAttempt` aggregates."""
+input SubscriptionDeliveryAttemptHavingInput {
+  AND: [SubscriptionDeliveryAttemptHavingInput!]
+  OR: [SubscriptionDeliveryAttemptHavingInput!]
+  sum: SubscriptionDeliveryAttemptHavingSumInput
+  distinctCount: SubscriptionDeliveryAttemptHavingDistinctCountInput
+  min: SubscriptionDeliveryAttemptHavingMinInput
+  max: SubscriptionDeliveryAttemptHavingMaxInput
+  average: SubscriptionDeliveryAttemptHavingAverageInput
+  stddevSample: SubscriptionDeliveryAttemptHavingStddevSampleInput
+  stddevPopulation: SubscriptionDeliveryAttemptHavingStddevPopulationInput
+  varianceSample: SubscriptionDeliveryAttemptHavingVarianceSampleInput
+  variancePopulation: SubscriptionDeliveryAttemptHavingVariancePopulationInput
+}
+
+input SubscriptionDeliveryAttemptHavingSumInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingDistinctCountInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingMinInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingMaxInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingAverageInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingStddevSampleInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingStddevPopulationInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingVarianceSampleInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+input SubscriptionDeliveryAttemptHavingVariancePopulationInput {
+  attempt: HavingIntFilter
+  httpStatus: HavingIntFilter
+  durationMs: HavingIntFilter
+  startedAt: HavingDatetimeFilter
+  finishedAt: HavingDatetimeFilter
+  createdAt: HavingDatetimeFilter
+}
+
+"""
+A condition to be used against `SubscriptionDeliveryAttempt` object types. All
+fields are tested for equality and combined with a logical ‘and.’
+"""
+input SubscriptionDeliveryAttemptCondition {
+  """Checks for equality with the object’s `rowId` field."""
+  rowId: UUID
+
+  """Checks for equality with the object’s `deliveryId` field."""
+  deliveryId: UUID
+
+  """Checks for equality with the object’s `subscriptionId` field."""
+  subscriptionId: UUID
+
+  """Checks for equality with the object’s `organizationId` field."""
+  organizationId: String
+
+  """Checks for equality with the object’s `attempt` field."""
+  attempt: Int
+
+  """Checks for equality with the object’s `outcome` field."""
+  outcome: String
+
+  """Checks for equality with the object’s `httpStatus` field."""
+  httpStatus: Int
+
+  """Checks for equality with the object’s `errorClass` field."""
+  errorClass: String
+
+  """Checks for equality with the object’s `error` field."""
+  error: String
+
+  """Checks for equality with the object’s `durationMs` field."""
+  durationMs: Int
+
+  """Checks for equality with the object’s `startedAt` field."""
+  startedAt: Datetime
+
+  """Checks for equality with the object’s `finishedAt` field."""
+  finishedAt: Datetime
+
+  """Checks for equality with the object’s `createdAt` field."""
+  createdAt: Datetime
+}
+
+"""Methods to use when ordering `SubscriptionDeliveryAttempt`."""
+enum SubscriptionDeliveryAttemptOrderBy {
+  NATURAL
+  PRIMARY_KEY_ASC
+  PRIMARY_KEY_DESC
+  ROW_ID_ASC
+  ROW_ID_DESC
+  DELIVERY_ID_ASC
+  DELIVERY_ID_DESC
+  SUBSCRIPTION_ID_ASC
+  SUBSCRIPTION_ID_DESC
+  ORGANIZATION_ID_ASC
+  ORGANIZATION_ID_DESC
+  ATTEMPT_ASC
+  ATTEMPT_DESC
+  OUTCOME_ASC
+  OUTCOME_DESC
+  HTTP_STATUS_ASC
+  HTTP_STATUS_DESC
+  ERROR_CLASS_ASC
+  ERROR_CLASS_DESC
+  ERROR_ASC
+  ERROR_DESC
+  DURATION_MS_ASC
+  DURATION_MS_DESC
+  STARTED_AT_ASC
+  STARTED_AT_DESC
+  FINISHED_AT_ASC
+  FINISHED_AT_DESC
   CREATED_AT_ASC
   CREATED_AT_DESC
 }
@@ -11685,6 +12546,12 @@ enum EventSubscriptionOrderBy {
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_COMPLETED_AT_DESC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_ASC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_DESC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_ASC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_DESC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_HTTP_STATUS_ASC

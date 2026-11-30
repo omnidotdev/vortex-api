@@ -41,6 +41,7 @@ const ORG_SCOPED_TABLES = [
   "rivet_graph",
   "saga_run",
   "subscription_delivery",
+  "subscription_delivery_attempt",
   "user_organization",
   "workflow",
   "workflow_executor_config",

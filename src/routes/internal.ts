@@ -5,9 +5,18 @@ import { cacheClient } from "lib/cache/client";
 import { INTERNAL_API_SECRET, WORKER_URL } from "lib/config/env.config";
 import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
-import { workflowRunTable, workflowTable } from "lib/db/schema";
+import {
+  eventLogTable,
+  eventSubscriptionTable,
+  subscriptionDeliveryTable,
+  workflowRunTable,
+  workflowTable,
+} from "lib/db/schema";
 import fetchCatalogFromNpm from "lib/integrations/catalogSync";
 import logger from "lib/logger";
+import { planRedelivery } from "lib/subscriptions/redelivery";
+
+import type { RedeliveryPlan } from "lib/subscriptions/redelivery";
 
 /**
  * Validate the `Authorization: Bearer <secret>` header for internal endpoints.
@@ -307,6 +316,134 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
       });
       return status(502, { error: "Failed to fetch catalog from npm" });
     }
-  });
+  })
+
+  /**
+   * Operator redelivery: queue one event for one subscription again.
+   * POST /api/v1/internal/subscriptions/:id/redeliver
+   *
+   * Body names exactly one source: `deliveryId` (an earlier delivery of this
+   * subscription, same event id) or `eventLogId` (an `event_log` row, for an
+   * event whose original delivery left no row; pass the original `eventId`
+   * when known so receivers can dedupe). The queued delivery is due now and
+   * runs through the worker's normal recorded, retried attempt path
+   */
+  .post(
+    "/subscriptions/:id/redeliver",
+    async ({ params, body, headers, status }) => {
+      if (!validateInternalSecret(headers.authorization)) {
+        return status(401, { error: "Unauthorized" });
+      }
+
+      const { deliveryId, eventLogId, eventId } = body;
+      if ((deliveryId === undefined) === (eventLogId === undefined)) {
+        return status(400, {
+          error: "Provide exactly one of deliveryId or eventLogId",
+        });
+      }
+      if (eventId !== undefined && eventLogId === undefined) {
+        return status(400, { error: "eventId applies only with eventLogId" });
+      }
+
+      const [subscription] = await db
+        .select({
+          id: eventSubscriptionTable.id,
+          organizationId: eventSubscriptionTable.organizationId,
+          typePattern: eventSubscriptionTable.typePattern,
+          sourcePattern: eventSubscriptionTable.sourcePattern,
+          enabled: eventSubscriptionTable.enabled,
+        })
+        .from(eventSubscriptionTable)
+        .where(eq(eventSubscriptionTable.id, params.id))
+        .limit(1);
+
+      if (!subscription) {
+        return status(404, { error: "Subscription not found" });
+      }
+      if (!subscription.enabled) {
+        return status(409, { error: "Subscription is disabled" });
+      }
+
+      let plan: RedeliveryPlan;
+      if (deliveryId) {
+        const [row] = await db
+          .select({
+            id: subscriptionDeliveryTable.id,
+            subscriptionId: subscriptionDeliveryTable.subscriptionId,
+            organizationId: subscriptionDeliveryTable.organizationId,
+            event: subscriptionDeliveryTable.event,
+          })
+          .from(subscriptionDeliveryTable)
+          .where(eq(subscriptionDeliveryTable.id, deliveryId))
+          .limit(1);
+        plan = planRedelivery(subscription, { kind: "delivery", row });
+      } else if (eventLogId) {
+        const [row] = await db
+          .select({
+            id: eventLogTable.id,
+            specversion: eventLogTable.specversion,
+            type: eventLogTable.type,
+            source: eventLogTable.source,
+            subject: eventLogTable.subject,
+            organizationId: eventLogTable.organizationId,
+            data: eventLogTable.data,
+            correlationId: eventLogTable.correlationId,
+            timestamp: eventLogTable.timestamp,
+          })
+          .from(eventLogTable)
+          .where(eq(eventLogTable.id, eventLogId))
+          .limit(1);
+        plan = planRedelivery(subscription, {
+          kind: "eventLog",
+          row,
+          eventId,
+        });
+      } else {
+        return status(400, {
+          error: "Provide exactly one of deliveryId or eventLogId",
+        });
+      }
+
+      if (!plan.ok) {
+        return status(plan.status, { error: plan.error });
+      }
+
+      let delivery: { id: string; eventId: string } | undefined;
+      try {
+        [delivery] = await db
+          .insert(subscriptionDeliveryTable)
+          .values(plan.values)
+          .returning({
+            id: subscriptionDeliveryTable.id,
+            eventId: subscriptionDeliveryTable.eventId,
+          });
+      } catch (err) {
+        // Never log the ORM message: it embeds the query params (event data)
+        logger.error("Failed to queue subscription redelivery", {
+          subscriptionId: subscription.id,
+          error: err instanceof Error ? err.name : typeof err,
+        });
+        return status(500, { error: "Failed to queue redelivery" });
+      }
+
+      logger.info("Subscription redelivery queued", {
+        subscriptionId: subscription.id,
+        deliveryId: delivery?.id,
+        eventId: delivery?.eventId,
+        eventType: plan.values.eventType,
+        source: deliveryId ? "delivery" : "eventLog",
+      });
+
+      return { deliveryId: delivery?.id, eventId: delivery?.eventId };
+    },
+    {
+      params: t.Object({ id: t.String({ format: "uuid" }) }),
+      body: t.Object({
+        deliveryId: t.Optional(t.String({ format: "uuid" })),
+        eventLogId: t.Optional(t.String({ format: "uuid" })),
+        eventId: t.Optional(t.String({ minLength: 1, maxLength: 200 })),
+      }),
+    },
+  );
 
 export default internalRoutes;
