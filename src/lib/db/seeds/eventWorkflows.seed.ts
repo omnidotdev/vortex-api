@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
+import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { eventRoutingRuleTable, workflowTable } from "lib/db/schema";
 import crystalBountyFunded from "./crystalBountyFunded.workflow.json";
 import crystalDigitalPurchase from "./crystalDigitalPurchase.workflow.json";
@@ -11,6 +12,192 @@ import crystalSponsorshipRenewed from "./crystalSponsorshipRenewed.workflow.json
 import haloOrderConfirmed from "./haloOrderConfirmed.workflow.json";
 import haloSubscriptionCanceled from "./haloSubscriptionCanceled.workflow.json";
 import haloSubscriptionPaymentFailed from "./haloSubscriptionPaymentFailed.workflow.json";
+
+/**
+ * Fractal operator alerts for Omni staff: a project deletion held on final
+ * backups that have not completed, and a failed backup. They route only to
+ * fractal-staff-alert-send, which emails the platform workspace's owners and
+ * admins, and the customer route (fractal-email-send) excludes them by type,
+ * so a workspace never receives one
+ */
+export const FRACTAL_STAFF_ALERT_TYPES = [
+  "fractal.project.deletion_held",
+  "fractal.backup.failed",
+] as const;
+
+/**
+ * Most backup failures emailed to each staff recipient a UTC day. A broad
+ * outage then sends a few alerts, not one per service, on the Herald tenant
+ * the customer notifications share; the last one says where the rest are
+ */
+export const BACKUP_FAILURE_ALERTS_A_DAY = 5;
+
+/**
+ * Resolve who a Fractal staff alert goes to: the owners and admins of the
+ * platform workspace, read from Gatekeeper with the same org-sync lookup the
+ * customer notifications use, each marked with whether they are a member of
+ * the alert's workspace (only a member can open its dashboard page, so only a
+ * member gets the link). Throws (failing the run, which is retried) when the
+ * roster cannot be read or names no one, so an alert is never dropped
+ * silently. A workspace Gatekeeper does not know just makes no one a member
+ */
+const RESOLVE_STAFF_SOURCE = [
+  "const { staffOrgId, workspace, gatekeeperApiUrl, orgSyncServiceToken } = input;",
+  "if (!staffOrgId || !gatekeeperApiUrl || !orgSyncServiceToken) {",
+  "  throw new Error('[fractal-staff-alert] staff lookup is not configured');",
+  "}",
+  "const membersOf = async (orgId) => {",
+  "  const res = await fetch(gatekeeperApiUrl + '/api/organization/members?orgId=' + encodeURIComponent(orgId), {",
+  "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + orgSyncServiceToken }",
+  "  });",
+  "  if (!res.ok) throw new Error('[fractal-staff-alert] member lookup failed: ' + res.status);",
+  "  const body = await res.json();",
+  "  return Array.isArray(body && body.data) ? body.data : [];",
+  "};",
+  "const userIdOf = (m) => m.userId || (m.user && m.user.id) || '';",
+  "// A member may hold several comma-separated roles",
+  "const isStaff = (m) => String(m.role || '').split(',').some((r) => ['owner', 'admin'].includes(r.trim().toLowerCase()));",
+  "const staff = new Map();",
+  "for (const m of (await membersOf(staffOrgId)).filter(isStaff)) {",
+  "  const email = String((m.user && m.user.email) || '').trim().toLowerCase();",
+  "  if (email && !staff.has(email)) staff.set(email, userIdOf(m));",
+  "}",
+  "if (staff.size === 0) throw new Error('[fractal-staff-alert] the platform workspace has no owner or admin with an email');",
+  "let memberIds = new Set();",
+  "const handle = String(workspace || '').trim().toLowerCase();",
+  "if (handle) {",
+  "  const orgRes = await fetch(gatekeeperApiUrl + '/api/organization/by-slug/' + encodeURIComponent(handle), {",
+  "    headers: { 'Content-Type': 'application/json' }",
+  "  });",
+  "  if (orgRes.ok) {",
+  "    const org = await orgRes.json();",
+  "    if (org && org.id) memberIds = new Set((await membersOf(org.id)).map(userIdOf).filter(Boolean));",
+  "  } else if (orgRes.status !== 404) {",
+  "    throw new Error('[fractal-staff-alert] workspace lookup failed: ' + orgRes.status);",
+  "  }",
+  "}",
+  "const recipients = [...staff].map(([email, userId]) => ({ email, member: Boolean(userId) && memberIds.has(userId) }));",
+  "console.log('[fractal-staff-alert] resolved ' + recipients.length + ' staff recipients, ' + recipients.filter((r) => r.member).length + ' in the workspace');",
+  "return { recipients };",
+].join("\n");
+
+/**
+ * Render a Fractal staff alert and send it to each staff recipient through
+ * Herald, which writes the plain-text part from the html (every link kept as
+ * `label (url)`) and refuses a suppressed address.
+ *
+ * Every email names the alert's workspace, project, namespace, and resource;
+ * only a member of the workspace also gets the dashboard link. An alert that
+ * names no workspace (its project could not be found) is still sent, naming
+ * its namespace only.
+ *
+ * The Herald idempotency keys throttle as well as deduplicate:
+ * - A held deletion has one key per recipient a hold day (counted from when
+ *   the hold started), so a retried run or an operator restart re-raising the
+ *   hold sends nothing new.
+ * - A failed backup takes one of BACKUP_FAILURE_ALERTS_A_DAY slot keys per
+ *   recipient a UTC day, the first one free. Herald's idempotent insert makes
+ *   taking a slot atomic, and the subject of the message a slot holds (which
+ *   names exactly one service and namespace) tells whether it is this
+ *   failure's, so a retry, or the same service failing again that day, takes
+ *   no second slot. With every slot held by other failures nothing is sent;
+ *   the last slot's email says so.
+ *
+ * A 429 or 5xx from Herald fails the step so the run is retried; an address
+ * Herald refuses (4xx) is not retried
+ */
+const SEND_STAFF_ALERT_SOURCE = [
+  "const { event, recipients, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey } = input;",
+  "if (!recipients || recipients.length === 0) throw new Error('[fractal-staff-alert] no staff recipients');",
+  "if (!fractalAppUrl || !emailRenderSecret || !heraldUrl || !heraldKey) {",
+  "  throw new Error('[fractal-staff-alert] email is not configured');",
+  "}",
+  `const SLOTS = ${BACKUP_FAILURE_ALERTS_A_DAY};`,
+  "const data = (event && event.data) || {};",
+  "// Dashboard links are lowercase (Omni URL grammar: /@<workspace>/<project>)",
+  "const segment = (value) => encodeURIComponent(String(value || '').trim().toLowerCase());",
+  "const projectUrl = data.workspace && data.project ? fractalAppUrl + '/@' + segment(data.workspace) + '/' + segment(data.project) : '';",
+  "const at = Date.parse(event.timestamp) || Date.now();",
+  "const utcDay = new Date(at).toISOString().slice(0, 10);",
+  "let templateId;",
+  "let templateData;",
+  "let link;",
+  "let heldKey;",
+  "if (event.type === 'fractal.project.deletion_held') {",
+  "  templateId = 'project-deletion-held';",
+  "  templateData = { projectName: data.displayName || data.project, workspace: data.workspace, message: data.message, heldSince: data.heldSince, namespace: data.namespace, resourceName: data.resourceId };",
+  "  link = projectUrl;",
+  "  const since = Date.parse(data.heldSince);",
+  "  const holdDay = Number.isFinite(since) ? 'day-' + Math.max(0, Math.floor((at - since) / 86400000)) : utcDay;",
+  "  heldKey = [event.type, data.resourceId || data.project, data.deletionRequest || 'none', holdDay].join(':');",
+  "} else if (event.type === 'fractal.backup.failed') {",
+  "  templateId = 'backup-failed';",
+  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, trigger: data.trigger, source: data.source, namespace: data.namespace, resourceName: data.resourceId };",
+  "  link = projectUrl && data.service ? projectUrl + '/services/' + segment(data.service) : projectUrl;",
+  "} else {",
+  "  return { sent: 0, reason: 'not a staff alert' };",
+  "}",
+  "const rendered = new Map();",
+  "const render = async (member, lastToday) => {",
+  "  const variant = (member ? 'member' : 'other') + (lastToday ? ':last' : '');",
+  "  if (!rendered.has(variant)) {",
+  "    const res = await fetch(fractalAppUrl + '/api/email/render', {",
+  "      method: 'POST',",
+  "      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + emailRenderSecret },",
+  "      body: JSON.stringify({ templateId, templateData: { ...templateData, fractalUrl: member ? link : '', lastToday } })",
+  "    });",
+  "    if (!res.ok) throw new Error('[fractal-staff-alert] render failed: ' + res.status);",
+  "    rendered.set(variant, await res.json());",
+  "  }",
+  "  return rendered.get(variant);",
+  "};",
+  "// Fractal's branded sender on the DKIM-verified send.omni.dev domain",
+  "const from = 'Fractal <fractal@send.omni.dev>';",
+  "const send = (to, email, idempotencyKey) => fetch(heraldUrl + '/messages', {",
+  "  method: 'POST',",
+  "  headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
+  "  body: JSON.stringify({ to, from, subject: email.subject, html: email.html, idempotencyKey })",
+  "});",
+  "let sent = 0;",
+  "let capped = 0;",
+  "let retryable = 0;",
+  "const refused = async (res) => {",
+  "  const refusal = await res.json().catch(() => ({}));",
+  "  console.error('[fractal-staff-alert] herald refused a send: ' + res.status + ' ' + (refusal.code || ''));",
+  "  if (res.status === 429 || res.status >= 500) retryable++;",
+  "};",
+  "for (const recipient of recipients) {",
+  "  const member = Boolean(link) && recipient.member === true;",
+  "  if (heldKey) {",
+  "    const res = await send(recipient.email, await render(member, false), heldKey + ':' + recipient.email);",
+  "    if (res.ok) sent++;",
+  "    else await refused(res);",
+  "    continue;",
+  "  }",
+  "  let placed = false;",
+  "  for (let slot = 1; slot <= SLOTS && !placed; slot++) {",
+  "    const email = await render(member, slot === SLOTS);",
+  "    const res = await send(recipient.email, email, ['fractal.backup.failed', utcDay, slot, recipient.email].join(':'));",
+  "    if (!res.ok) {",
+  "      await refused(res);",
+  "      placed = true;",
+  "      break;",
+  "    }",
+  "    const { id } = await res.json();",
+  "    const heldRes = await fetch(heraldUrl + '/messages/' + encodeURIComponent(id), { headers: { 'Authorization': 'Bearer ' + heraldKey } });",
+  "    if (!heldRes.ok) throw new Error('[fractal-staff-alert] could not read an alert slot: ' + heldRes.status);",
+  "    const holder = await heldRes.json();",
+  "    if (String(holder.subject || '').trim() === String(email.subject || '').trim()) {",
+  "      sent++;",
+  "      placed = true;",
+  "    }",
+  "  }",
+  "  if (!placed) capped++;",
+  "}",
+  "if (capped > 0) console.log('[fractal-staff-alert] ' + capped + ' recipients are past the daily backup failure alerts');",
+  "if (retryable > 0) throw new Error('[fractal-staff-alert] ' + retryable + ' sends failed, retrying');",
+  "return { sent, capped };",
+].join("\n");
 
 /**
  * System event-triggered workflow definitions seeded on startup.
@@ -386,11 +573,108 @@ export const eventWorkflows = [
         // resolve a recipient, and deploy.succeeded is routine success with no
         // template (it 400d Herald on every deploy), so both are filtered out
         // here to avoid spawning a workflow run per event (a firehose that
-        // crashed the worker)
-        celCondition:
-          'has(event.data.owner) && event.data.owner != "" && event.type != "fractal.deploy.succeeded"',
+        // crashed the worker). Staff alerts are excluded by type as well, so
+        // one never reaches a workspace even if it carried an owner
+        celCondition: [
+          'has(event.data.owner) && event.data.owner != ""',
+          'event.type != "fractal.deploy.succeeded"',
+          ...FRACTAL_STAFF_ALERT_TYPES.map((type) => `event.type != "${type}"`),
+        ].join(" && "),
       },
     ],
+  },
+  {
+    name: "fractal-staff-alert-send",
+    description:
+      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups or a backup fails. Never emails the workspace",
+    definition: {
+      version: "1.0",
+      executor: "temporal",
+      settings: {
+        timeout: "2m",
+        retryPolicy: {
+          maxAttempts: 3,
+          backoffCoefficient: 2,
+          initialInterval: "1s",
+          maxInterval: "30s",
+        },
+      },
+      edges: [],
+      steps: [
+        {
+          id: "trigger",
+          type: "trigger",
+          name: "Fractal Staff Alert",
+          position: { x: 0, y: 0 },
+          trigger: {
+            type: "event",
+            // The routes below narrow this to FRACTAL_STAFF_ALERT_TYPES
+            config: {
+              pattern: "fractal.*",
+              source: "omni.fractal",
+            },
+          },
+          next: "resolve-staff",
+        },
+        {
+          id: "resolve-staff",
+          type: "code",
+          name: "Resolve Omni Staff",
+          position: { x: 0, y: 100 },
+          code: {
+            // Trusted platform-org system workflow: in-process, like
+            // fractal-email-send
+            sandbox: "native",
+            inputs: {
+              // The platform workspace this workflow is seeded under
+              staffOrgId: PLATFORM_ORG_ID ?? "",
+              workspace: "{{ steps['trigger'].output.event.data.workspace }}",
+              gatekeeperApiUrl: "{{ env.AUTH_API_URL }}",
+              orgSyncServiceToken: "{{ env.ORG_SYNC_SERVICE_TOKEN }}",
+            },
+            source: RESOLVE_STAFF_SOURCE,
+          },
+          next: "send-alert",
+        },
+        {
+          id: "send-alert",
+          type: "code",
+          name: "Send Staff Alert",
+          position: { x: 0, y: 200 },
+          code: {
+            sandbox: "native",
+            inputs: {
+              event: "{{ steps['trigger'].output.event }}",
+              recipients: "{{ steps['resolve-staff'].output.recipients }}",
+              fractalAppUrl: "{{ env.FRACTAL_APP_URL }}",
+              emailRenderSecret: "{{ env.EMAIL_RENDER_SECRET }}",
+              heraldUrl: "{{ env.HERALD_API_URL }}",
+              heraldKey: "{{ env.HERALD_API_KEY }}",
+            },
+            source: SEND_STAFF_ALERT_SOURCE,
+          },
+          next: "end",
+        },
+        {
+          id: "end",
+          type: "stop",
+          name: "Workflow Complete",
+          position: { x: 0, y: 300 },
+          stop: {
+            status: "success",
+            reason: "Fractal staff alert processed",
+          },
+        },
+      ],
+    },
+    // Routed on type alone: an alert whose project could not be found still
+    // goes out, naming its namespace instead of linking a dashboard page
+    routes: FRACTAL_STAFF_ALERT_TYPES.map((typePattern) => ({
+      typePattern,
+      sourcePattern: "omni.fractal",
+      priority: 10,
+      celCondition: null,
+    })),
   },
   {
     name: "halo-order-confirmed",
