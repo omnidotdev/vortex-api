@@ -223,6 +223,52 @@ const SUPPRESSION_LOOKUP_ATTEMPT_MS = 5_000;
 export const SEND_FRACTAL_EMAIL_TIMEOUT_MS = 90_000;
 
 /**
+ * Resolve who a Fractal notification goes to: the owners and admins of the
+ * event's workspace, read from Gatekeeper with the org-sync service token
+ * (a member may hold several comma-separated roles). Addresses are trimmed,
+ * lowercased, and deduplicated. Also returns the workspace's name for the
+ * email's footer, which says why the reader gets it. A workspace or member
+ * list that cannot be read resolves to no recipients (logged)
+ */
+const RESOLVE_WORKSPACE_ADMINS_SOURCE = [
+  "const { owner, gatekeeperApiUrl, orgSyncServiceToken } = input;",
+  "const orgRes = await fetch(gatekeeperApiUrl + '/api/organization/by-slug/' + encodeURIComponent(String(owner)), {",
+  "  headers: { 'Content-Type': 'application/json' }",
+  "});",
+  "if (!orgRes.ok) {",
+  "  console.error('[fractal-email] org lookup failed for ' + owner + ': ' + orgRes.status);",
+  "  return { recipients: [] };",
+  "}",
+  "const org = await orgRes.json();",
+  "const membersRes = await fetch(gatekeeperApiUrl + '/api/organization/members?orgId=' + encodeURIComponent(org.id), {",
+  "  headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + orgSyncServiceToken }",
+  "});",
+  "if (!membersRes.ok) {",
+  "  console.error('[fractal-email] members lookup failed for org ' + org.id + ': ' + membersRes.status);",
+  "  return { recipients: [] };",
+  "}",
+  "const body = await membersRes.json();",
+  "const members = Array.isArray(body && body.data) ? body.data : [];",
+  "// Notifications go to the people who run the workspace; a member may hold several comma-separated roles",
+  "const isOwnerOrAdmin = (m) => String(m.role || '').split(',').some((r) => ['owner', 'admin'].includes(r.trim().toLowerCase()));",
+  "const recipients = [...new Set(members.filter(isOwnerOrAdmin).map((m) => String((m.user && m.user.email) || '').trim().toLowerCase()).filter(Boolean))];",
+  "console.log('[fractal-email] resolved ' + recipients.length + ' owner and admin recipients of ' + members.length + ' members for ' + owner);",
+  "return { recipients, workspaceName: String(org.name || owner) };",
+].join("\n");
+
+/**
+ * The Herald category of each notification people can turn off, so each
+ * owner or admin can unsubscribe from one kind without losing the rest.
+ * Custom domain warnings stay uncategorized: losing a domain is not
+ * something to opt out of
+ */
+export const FRACTAL_EMAIL_CATEGORIES = {
+  "build-failed": "fractal.build-failures",
+  "service-crashed": "fractal.service-alerts",
+  "resource-warning": "fractal.service-alerts",
+} as const;
+
+/**
  * Render a Fractal notification and send it to each workspace recipient
  * through Herald, after checking every recipient against the Vortex email
  * suppression list (POST EMAIL_SUPPRESSION_LOOKUP_PATH with the worker's
@@ -243,9 +289,14 @@ export const SEND_FRACTAL_EMAIL_TIMEOUT_MS = 90_000;
  * - A recipient with no address or one longer than MAX_EMAIL_LENGTH can be
  *   neither checked nor delivered: it is skipped and counted (`invalid`), and
  *   the count is logged
+ * - A notification in a FRACTAL_EMAIL_CATEGORIES category is sent with that
+ *   category: the template renders its unsubscribe link (told the category
+ *   through its data), Herald fills in each recipient's own link and adds
+ *   one-click unsubscribe headers, and a recipient who unsubscribed from the
+ *   category is answered `skipped`, counted as `unsubscribed`, not as a failure
  */
 const SEND_FRACTAL_EMAIL_SOURCE = [
-  "const { recipients, eventType, service, project, owner, phase, image, commit, memory_limit, memory_usage, domain, deadline, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey, heraldSender, senderAddress, vortexApiUrl, vortexApiKey } = input;",
+  "const { recipients, eventType, service, project, owner, workspaceName, phase, image, commit, memory_limit, memory_usage, domain, deadline, fractalAppUrl, emailRenderSecret, heraldUrl, heraldKey, heraldSender, senderAddress, vortexApiUrl, vortexApiKey } = input;",
   "if (!recipients || recipients.length === 0) return { sent: 0 };",
   "if (!heraldUrl || !heraldKey) {",
   "  console.error('[fractal-email] Herald not configured');",
@@ -259,6 +310,7 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "else if (eventType.includes('domain.verification_failing')) templateId = 'domain-verification-failing';",
   "else if (eventType.includes('domain.released')) templateId = 'domain-released';",
   "else return { sent: 0, reason: 'unknown event type' };",
+  `const category = (${JSON.stringify(FRACTAL_EMAIL_CATEGORIES)})[templateId];`,
   "",
   "// Fractal's service page lives at /@<workspace>/<project>/services/<service> (Omni URL grammar)",
   "const fractalUrl = fractalAppUrl + '/@' + encodeURIComponent(String(owner).toLowerCase()) + '/' + encodeURIComponent(project) + '/services/' + encodeURIComponent(service);",
@@ -267,6 +319,9 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "if (memory_usage) templateData.memoryUsage = memory_usage;",
   "if (domain) templateData.domain = domain;",
   "if (deadline) templateData.deadline = deadline;",
+  "// The footer says why the reader gets this (they run the workspace) and, in a category, links to unsubscribe from it",
+  "templateData.workspaceName = workspaceName || String(owner);",
+  "if (category) templateData.category = category;",
   "",
   "// Check every recipient against the Vortex suppression list before anything is sent",
   "const normalize = (email) => String(email || '').trim().toLowerCase();",
@@ -330,6 +385,7 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "const from = 'Fractal <fractal@send.omni.dev>';",
   "let sent = 0;",
   "let skipped = 0;",
+  "let unsubscribed = 0;",
   "let invalid = 0;",
   "for (const email of recipients) {",
   "  const address = normalize(email);",
@@ -348,7 +404,7 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "  });",
   "  if (!renderRes.ok) {",
   "    const body = await renderRes.text().catch(() => '');",
-  "    console.error('[fractal-email] render failed for ' + email + ': ' + renderRes.status + ' ' + body);",
+  "    console.error('[fractal-email] render failed: ' + renderRes.status + ' ' + body);",
   "    continue;",
   "  }",
   "  const { html, subject } = await renderRes.json();",
@@ -356,18 +412,25 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "  const sendRes = await fetch(heraldUrl + '/messages', {",
   "    method: 'POST',",
   "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
-  "    body: JSON.stringify({ to: email, from, subject, html, idempotencyKey: eventType + ':' + service + ':' + (commit || phase || 'na') + ':' + email })",
+  "    body: JSON.stringify({ to: email, from, subject, html, ...(category ? { category } : {}), idempotencyKey: eventType + ':' + service + ':' + (commit || phase || 'na') + ':' + email })",
   "  });",
   "  if (!sendRes.ok) {",
   "    const body = await sendRes.text().catch(() => '');",
-  "    console.error('[fractal-email] herald failed for ' + email + ': ' + sendRes.status + ' ' + body);",
+  "    console.error('[fractal-email] herald failed: ' + sendRes.status + ' ' + body);",
+  "    continue;",
+  "  }",
+  "  // A recipient who unsubscribed from this category: Herald sent nothing, by their choice",
+  "  const answer = await sendRes.json().catch(() => null);",
+  "  if (answer && answer.status === 'skipped') {",
+  "    unsubscribed++;",
   "    continue;",
   "  }",
   "  sent++;",
   "}",
   "if (invalid > 0) console.warn('[fractal-email] skipped ' + invalid + ' invalid recipient addresses');",
   "if (skipped > 0) console.log('[fractal-email] skipped ' + skipped + ' suppressed recipients');",
-  "return { sent, suppressed: skipped, invalid, suppressionCheck };",
+  "if (unsubscribed > 0) console.log('[fractal-email] skipped ' + unsubscribed + ' recipients who unsubscribed from ' + category);",
+  "return { sent, suppressed: skipped, unsubscribed, invalid, suppressionCheck };",
 ].join("\n");
 
 /**
@@ -635,7 +698,7 @@ export const eventWorkflows = [
   {
     name: "fractal-email-send",
     description:
-      "Send email notifications for Fractal service lifecycle events (build failed, service crashed, resource warnings, custom domain ownership warnings)",
+      "Email a Fractal workspace's owners and admins about service lifecycle events (build failed, service crashed, resource warnings, custom domain ownership warnings), each kind of alert in its own unsubscribe category",
     definition: {
       version: "1.0",
       executor: "temporal",
@@ -667,7 +730,7 @@ export const eventWorkflows = [
         {
           id: "resolve-members",
           type: "code",
-          name: "Resolve Workspace Members",
+          name: "Resolve Workspace Owners and Admins",
           position: { x: 0, y: 100 },
           code: {
             // Trusted platform-org system workflow: run in-process to avoid the
@@ -679,8 +742,7 @@ export const eventWorkflows = [
               gatekeeperApiUrl: "{{ env.AUTH_API_URL }}",
               orgSyncServiceToken: "{{ env.ORG_SYNC_SERVICE_TOKEN }}",
             },
-            source:
-              "const { owner, gatekeeperApiUrl, orgSyncServiceToken } = input;\nconst orgRes = await fetch(`${gatekeeperApiUrl}/api/organization/by-slug/${owner}`, {\n  headers: { 'Content-Type': 'application/json' }\n});\nif (!orgRes.ok) {\n  console.error(`[fractal-email] org lookup failed for ${owner}: ${orgRes.status}`);\n  return { recipients: [] };\n}\nconst org = await orgRes.json();\nconst membersRes = await fetch(`${gatekeeperApiUrl}/api/organization/members?orgId=${org.id}`, {\n  headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${orgSyncServiceToken}` }\n});\nif (!membersRes.ok) {\n  console.error(`[fractal-email] members lookup failed for org ${org.id}: ${membersRes.status}`);\n  return { recipients: [] };\n}\nconst { data: members } = await membersRes.json();\nconsole.log(`[fractal-email] resolved ${members.length} recipients for ${owner}`);\nreturn { recipients: members.map(m => m.user.email) };",
+            source: RESOLVE_WORKSPACE_ADMINS_SOURCE,
           },
           next: "send-emails",
         },
@@ -698,6 +760,8 @@ export const eventWorkflows = [
               service: "{{ steps['trigger'].output.event.data.service }}",
               project: "{{ steps['trigger'].output.event.data.project }}",
               owner: "{{ steps['trigger'].output.event.data.owner }}",
+              workspaceName:
+                "{{ steps['resolve-members'].output.workspaceName }}",
               phase: "{{ steps['trigger'].output.event.data.phase }}",
               image: "{{ steps['trigger'].output.event.data.image }}",
               commit: "{{ steps['trigger'].output.event.data.commit }}",
