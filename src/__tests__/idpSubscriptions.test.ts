@@ -237,6 +237,45 @@ describe("workspace-deletion subscriptions", () => {
     ]);
   });
 
+  test("a product that bills accounts also gets account deletions", () => {
+    const subs = workspaceDeletionSubscriptions(
+      [
+        receiver("signet", "https://api.signet.omni.dev", "s-secret"),
+        {
+          ...receiver("halo", "https://api.halo.omni.dev", "h-secret"),
+          accountPurpose: "cancel the account's subscriptions",
+        },
+      ],
+      () => {},
+    );
+
+    expect(subs.map((s) => [s.name, s.typePattern, s.targetUrl])).toEqual([
+      [
+        "signet-idp-organization-deleted",
+        "gatekeeper.organization.deleted",
+        "https://api.signet.omni.dev/webhooks/idp",
+      ],
+      [
+        "halo-idp-organization-deleted",
+        "gatekeeper.organization.deleted",
+        "https://api.halo.omni.dev/webhooks/idp",
+      ],
+      [
+        "halo-idp-user-deleted",
+        "gatekeeper.user.deleted",
+        "https://api.halo.omni.dev/webhooks/idp",
+      ],
+    ]);
+  });
+
+  test("Crystal and Halo get account deletions so their subscriptions are canceled", () => {
+    expect(
+      workspaceDeletionReceivers()
+        .filter((r) => "accountPurpose" in r)
+        .map((r) => r.product),
+    ).toEqual(["crystal", "halo"]);
+  });
+
   test("covers every product that deletes workspace data on this event", () => {
     expect(workspaceDeletionReceivers().map((r) => r.product)).toEqual([
       "herald",

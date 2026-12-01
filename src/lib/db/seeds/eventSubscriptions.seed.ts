@@ -615,9 +615,12 @@ export const beaconSubscriptions = ({
 
 /**
  * Products whose `/webhooks/idp` deletes what they keep for a deleted
- * workspace, each receiving only `gatekeeper.organization.deleted`. `secret`
- * must equal the product's own identity webhook secret (`receiverSecret`); a
- * product whose URL or secret is unset is left out
+ * workspace, each receiving `gatekeeper.organization.deleted`. A product that
+ * also bills individual accounts (`accountPurpose`) receives
+ * `gatekeeper.user.deleted` too, so a deleted account's subscriptions are
+ * canceled rather than left charging. `secret` must equal the product's own
+ * identity webhook secret (`receiverSecret`); a product whose URL or secret is
+ * unset is left out
  */
 export const workspaceDeletionReceivers = () => [
   {
@@ -656,6 +659,7 @@ export const workspaceDeletionReceivers = () => [
     receiverSecret: "AUTH_WEBHOOK_SECRET",
     purpose:
       "cancel the workspace's sponsorships and delete its creator page and data",
+    accountPurpose: "cancel every sponsorship the account pays for",
   },
   {
     product: "halo",
@@ -663,6 +667,8 @@ export const workspaceDeletionReceivers = () => [
     secret: HALO_IDP_WEBHOOK_SECRET,
     receiverSecret: "AUTH_WEBHOOK_SECRET",
     purpose: "cancel the workspace's store subscriptions and delete its stores",
+    accountPurpose:
+      "cancel every store subscription the account pays for and unlink it from store customers",
   },
 ];
 
@@ -678,10 +684,11 @@ export const workspaceDeletionSubscriptions = (
     secret?: string;
     receiverSecret: string;
     purpose: string;
+    accountPurpose?: string;
   }[] = workspaceDeletionReceivers(),
   warn: (message: string) => void = console.warn,
 ) =>
-  receivers.flatMap(({ product, apiUrl, secret, purpose }) => {
+  receivers.flatMap(({ product, apiUrl, secret, purpose, accountPurpose }) => {
     if (!apiUrl || !secret) {
       const name = product.toUpperCase();
       warn(
@@ -693,7 +700,12 @@ export const workspaceDeletionSubscriptions = (
       product,
       apiUrl: apiUrl.replace(/\/+$/, ""),
       secret,
-      events: [{ type: "gatekeeper.organization.deleted", purpose }],
+      events: [
+        { type: "gatekeeper.organization.deleted", purpose },
+        ...(accountPurpose
+          ? [{ type: "gatekeeper.user.deleted", purpose: accountPurpose }]
+          : []),
+      ],
     });
   });
 
