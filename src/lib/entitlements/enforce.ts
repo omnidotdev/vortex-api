@@ -11,7 +11,7 @@
 import { SafeError } from "postgraphile/grafast";
 
 import { hasBilling } from "lib/config/env.config";
-import { billing } from "lib/providers";
+import { ENTITLEMENTS_CACHE_TTL_MS, billing } from "lib/providers";
 import { FEATURE_KEYS } from "./constants";
 import {
   UNLIMITED,
@@ -69,7 +69,11 @@ const DEFAULT_LIMITS: DefaultLimits = {
   },
 };
 
-const resolver = createEntitlementsResolver({ billing, appId: APP_ID });
+const resolver = createEntitlementsResolver({
+  billing,
+  appId: APP_ID,
+  cacheTtlMs: ENTITLEMENTS_CACHE_TTL_MS,
+});
 
 /** Collaborators for entitlement reads, injectable in tests */
 interface EntitlementDeps {
@@ -301,18 +305,9 @@ export async function reserveExecutions(
 }
 
 /**
- * Invalidate cached entitlements for an organization.
- * Called from webhook handlers when entitlements change.
+ * Drop the cached entitlements of the workspaces an entitlement change names,
+ * so their next limit check refetches them from Aether.
+ * @returns The workspaces dropped, and how many live cached entries that
+ * removed.
  */
-export function invalidateCache(pattern: string): void {
-  // Extract entity info from pattern for provider cache invalidation
-  // Patterns: "organization:orgId:*" or "organization:orgId"
-  const parts = pattern.replace(/:\*$/, "").split(":");
-  if (parts.length >= 2) {
-    billing.invalidateCache?.(parts[0], parts[1]);
-    if (parts[0] === "organization") resolver.forget(parts[1]);
-  } else {
-    billing.clearCache?.();
-    resolver.forget();
-  }
-}
+export const invalidateEntitlements = resolver.invalidate;

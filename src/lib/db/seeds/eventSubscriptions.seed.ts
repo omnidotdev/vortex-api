@@ -2,6 +2,10 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import {
   AETHER_IDP_WEBHOOK_SECRET,
+  ARBOR_API_URL,
+  ARBOR_BILLING_WEBHOOK_SECRET,
+  BACKFEED_API_URL,
+  BACKFEED_BILLING_WEBHOOK_SECRET,
   BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
   BIFROST_API_URL,
@@ -34,11 +38,17 @@ import {
   MYFI_IDP_WEBHOOK_SECRET,
   MYFI_MANTLE_WEBHOOK_SECRET,
   OMNI_API_URL,
+  RUNA_API_URL,
+  RUNA_BILLING_WEBHOOK_SECRET,
   SIGNET_API_URL,
   SIGNET_IDP_WEBHOOK_SECRET,
+  SYNAPSE_API_URL,
+  SYNAPSE_BILLING_WEBHOOK_SECRET,
   TRELLIS_API_URL,
   TRELLIS_BILLING_WEBHOOK_SECRET,
   VERIFICATION_WEBHOOK_SECRET,
+  VORTEX_BILLING_WEBHOOK_SECRET,
+  VORTEX_PUBLIC_URL,
 } from "lib/config/env.config";
 import { eventSubscriptionTable } from "lib/db/schema";
 
@@ -271,7 +281,8 @@ export const consentSourcesSubscriptions = ({
 /**
  * JSONata transform: Aether entitlement CloudEvent envelope to the flat billing
  * webhook shape the entitlement receivers (Bifrost's /webhooks/billing,
- * Trellis's /webhooks/entitlements) dispatch on. Envelope mode so the
+ * Trellis's, Arbor's, Runa's, Backfeed's and Vortex's /webhooks/entitlements,
+ * Synapse's /webhooks/billing) dispatch on. Envelope mode so the
  * `eventType` (`entitlement.updated` / `entitlement.deleted`) derives from the
  * CloudEvent type; the event data carries no organization id, only the billing
  * account and the app, so the receiver filters on `productId`
@@ -382,6 +393,156 @@ export const trellisSubscriptions = ({
     transform: AETHER_ENTITLEMENT_TRANSFORM,
   },
 ];
+
+/** A receiver of Aether entitlement events whose row was registered by hand */
+export interface EntitlementReceiver {
+  /** Subscription name, the key its row is updated by */
+  name: string;
+  /** Product named in the row's description */
+  product: string;
+  /** Webhook path on the product's API */
+  path: string;
+  /** Public API URL; unset keeps the row's current target */
+  apiUrl?: string;
+  /** The receiver's BILLING_WEBHOOK_SECRET; unset keeps the row's secret */
+  secret?: string;
+}
+
+/**
+ * Entitlement receivers whose `<product>-entitlements` rows were registered by
+ * hand (scripts/seedSubscriptions.ts) in data mode, where the transform's
+ * `"eventType": type` reads a field the bare event data lacks, so every
+ * delivery reached each receiver's unhandled branch. The boot seed now keeps
+ * them in envelope mode. Rows are updated in place by name (ids, and so
+ * delivery history, stay attached), and each row keeps its own secret and
+ * target unless the environment provides one: the secrets were issued per
+ * receiver and are never rotated here
+ */
+export const entitlementReceivers = (): EntitlementReceiver[] => [
+  {
+    name: "arbor-entitlements",
+    product: "Arbor",
+    path: "/webhooks/entitlements",
+    apiUrl: ARBOR_API_URL,
+    secret: ARBOR_BILLING_WEBHOOK_SECRET,
+  },
+  {
+    name: "runa-entitlements",
+    product: "Runa",
+    path: "/webhooks/entitlements",
+    apiUrl: RUNA_API_URL,
+    secret: RUNA_BILLING_WEBHOOK_SECRET,
+  },
+  {
+    name: "backfeed-entitlements",
+    product: "Backfeed",
+    path: "/webhooks/entitlements",
+    apiUrl: BACKFEED_API_URL,
+    secret: BACKFEED_BILLING_WEBHOOK_SECRET,
+  },
+  {
+    name: "synapse-entitlements",
+    product: "Synapse",
+    path: "/webhooks/billing",
+    apiUrl: SYNAPSE_API_URL,
+    secret: SYNAPSE_BILLING_WEBHOOK_SECRET,
+  },
+  {
+    name: "vortex-entitlements",
+    product: "Vortex",
+    path: "/webhooks/entitlements",
+    apiUrl: VORTEX_PUBLIC_URL,
+    secret: VORTEX_BILLING_WEBHOOK_SECRET,
+  },
+];
+
+/**
+ * The fields the seed sets on an entitlement receiver's row: always the
+ * envelope format, the target and secret only when the environment provides
+ * them
+ */
+export const entitlementSubscription = ({
+  name,
+  product,
+  path,
+  apiUrl,
+  secret,
+}: EntitlementReceiver) => ({
+  name,
+  description: `Deliver aether.entitlement.* to ${product} to refresh its cached plan limits`,
+  sourcePattern: "omni.aether",
+  typePattern: "aether.entitlement.*",
+  signatureHeader: "x-billing-signature",
+  payloadMode: "envelope",
+  transform: AETHER_ENTITLEMENT_TRANSFORM,
+  ...(apiUrl ? { targetUrl: `${apiUrl.replace(/\/+$/, "")}${path}` } : {}),
+  ...(secret ? { hmacSecret: secret } : {}),
+});
+
+/**
+ * Keep the entitlement receivers' rows in envelope mode: update each existing
+ * row in place, create a missing one only when its target and secret are both
+ * configured, and skip it otherwise.
+ * @param db - Database client.
+ * @param organizationId - Platform organization that owns the rows.
+ * @param receivers - Receivers to manage.
+ * @returns How many rows were updated and created, and the names skipped.
+ */
+export async function seedEntitlementSubscriptions(
+  // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
+  db: any,
+  organizationId: string,
+  receivers: EntitlementReceiver[] = entitlementReceivers(),
+) {
+  let updated = 0;
+  let created = 0;
+  const skipped: string[] = [];
+
+  for (const receiver of receivers) {
+    const { name, targetUrl, hmacSecret, ...format } =
+      entitlementSubscription(receiver);
+
+    const existing = await db.query.eventSubscriptionTable.findFirst({
+      where: and(
+        eq(eventSubscriptionTable.name, name),
+        eq(eventSubscriptionTable.organizationId, organizationId),
+      ),
+      columns: { id: true },
+    });
+
+    if (existing) {
+      await db
+        .update(eventSubscriptionTable)
+        .set({
+          ...format,
+          ...(targetUrl ? { targetUrl } : {}),
+          ...(hmacSecret ? { hmacSecret } : {}),
+          enabled: true,
+        })
+        .where(eq(eventSubscriptionTable.id, existing.id));
+      updated++;
+    } else if (targetUrl && hmacSecret) {
+      await db.insert(eventSubscriptionTable).values({
+        name,
+        ...format,
+        targetUrl,
+        hmacSecret,
+        organizationId,
+        enabled: true,
+      });
+      created++;
+    } else {
+      skipped.push(name);
+    }
+  }
+
+  if (skipped.length > 0)
+    console.warn(
+      `${skipped.join(", ")} not registered and its API URL / billing webhook secret not set, plan delivery to it disabled`,
+    );
+
+  return { updated, created, skipped };
+}
 
 /**
  * JSONata transform: a Gatekeeper identity event envelope to the flat shape
@@ -1013,6 +1174,9 @@ async function seedEventSubscriptions(db: any, organizationId: string) {
 
     seeded++;
   }
+
+  const entitlements = await seedEntitlementSubscriptions(db, organizationId);
+  seeded += entitlements.updated + entitlements.created;
 
   const retired = await db
     .delete(eventSubscriptionTable)

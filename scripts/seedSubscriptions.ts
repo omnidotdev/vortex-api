@@ -25,11 +25,6 @@ const {
   // Consumer webhook secrets (each must match the target service's own webhook
   // secret). Sourced from env rather than hardcoded; a subscription whose secret
   // is unset is skipped, so a local run without prod secrets is a no-op
-  ARBOR_BILLING_WEBHOOK_SECRET,
-  RUNA_BILLING_WEBHOOK_SECRET,
-  BACKFEED_BILLING_WEBHOOK_SECRET,
-  SYNAPSE_BILLING_WEBHOOK_SECRET,
-  VORTEX_BILLING_WEBHOOK_SECRET,
   ARBOR_IDP_WEBHOOK_SECRET,
   RUNA_IDP_WEBHOOK_SECRET,
   SYNAPSE_IDP_WEBHOOK_SECRET,
@@ -41,21 +36,6 @@ if (!VORTEX_API_KEY) {
   console.error("VORTEX_API_KEY is required");
   process.exit(1);
 }
-
-/**
- * JSONata transform: Aether entitlement → consumer expected shape.
- */
-const entitlementTransform = `{
-  "eventType": type,
-  "entityType": "billingAccount",
-  "entityId": billingAccountId,
-  "productId": appId,
-  "featureKey": featureKey,
-  "value": value,
-  "version": version,
-  "timestamp": $now(),
-  "billingAccountId": billingAccountId
-}`;
 
 /**
  * JSONata transform: Gatekeeper IDP → consumer expected shape.
@@ -124,49 +104,11 @@ type SubscriptionSeed = {
 const rawSubscriptions: Array<
   Omit<SubscriptionSeed, "hmacSecret"> & { hmacSecret: string | undefined }
 > = [
-  // Entitlement subscriptions (Aether → consumers). trellis-entitlements is
-  // seeded at boot by vortex-api (trellisSubscriptions in
-  // src/lib/db/seeds/eventSubscriptions.seed.ts)
-  {
-    name: "arbor-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.arbor.omni.dev/webhooks/entitlements",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: ARBOR_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
-  {
-    name: "runa-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.runa.omni.dev/webhooks/entitlements",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: RUNA_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
-  {
-    name: "backfeed-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.backfeed.omni.dev/webhooks/entitlements",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: BACKFEED_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
-  {
-    name: "synapse-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.synapse.omni.dev/webhooks/billing",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: SYNAPSE_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
-  {
-    name: "vortex-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.vortex.omni.dev/webhooks/entitlements",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: VORTEX_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
+  // Entitlement subscriptions (Aether to consumers) are seeded at boot by
+  // vortex-api (trellisSubscriptions and seedEntitlementSubscriptions in
+  // src/lib/db/seeds/eventSubscriptions.seed.ts), in envelope mode; this
+  // script used to register them in data mode, which left them without the
+  // eventType their receivers dispatch on
 
   // IDP subscriptions (Gatekeeper → consumers)
   {

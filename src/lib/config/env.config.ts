@@ -101,6 +101,23 @@ const BIFROST_IDP_WEBHOOK_SECRET = process.env.BIFROST_IDP_WEBHOOK_SECRET;
 const TRELLIS_API_URL = process.env.TRELLIS_API_URL;
 const TRELLIS_BILLING_WEBHOOK_SECRET =
   process.env.TRELLIS_BILLING_WEBHOOK_SECRET;
+// Plan delivery to the hand-registered entitlement receivers (Arbor, Runa,
+// Backfeed, Synapse, and Vortex's own /webhooks/entitlements): their
+// `<product>-entitlements` rows are kept in step at boot. Each secret must equal
+// the receiver's BILLING_WEBHOOK_SECRET and each URL is its public API URL; both
+// are optional, an unset one keeps the row's current value, and a row that does
+// not exist yet is created only when both are set
+const ARBOR_API_URL = process.env.ARBOR_API_URL;
+const ARBOR_BILLING_WEBHOOK_SECRET = process.env.ARBOR_BILLING_WEBHOOK_SECRET;
+const RUNA_API_URL = process.env.RUNA_API_URL;
+const RUNA_BILLING_WEBHOOK_SECRET = process.env.RUNA_BILLING_WEBHOOK_SECRET;
+const BACKFEED_API_URL = process.env.BACKFEED_API_URL;
+const BACKFEED_BILLING_WEBHOOK_SECRET =
+  process.env.BACKFEED_BILLING_WEBHOOK_SECRET;
+const SYNAPSE_API_URL = process.env.SYNAPSE_API_URL;
+const SYNAPSE_BILLING_WEBHOOK_SECRET =
+  process.env.SYNAPSE_BILLING_WEBHOOK_SECRET;
+const VORTEX_BILLING_WEBHOOK_SECRET = process.env.VORTEX_BILLING_WEBHOOK_SECRET;
 // Keystone workspace teardown and notification cleanup: Vortex delivers
 // gatekeeper.organization.deleted, gatekeeper.member.removed, and
 // gatekeeper.user.deleted to Keystone's /webhooks/idp. The secret must equal
@@ -324,6 +341,9 @@ export function validateEnv(): void {
 // Export validated variables
 export {
   AETHER_IDP_WEBHOOK_SECRET,
+  // Hand-registered entitlement receivers
+  ARBOR_API_URL,
+  ARBOR_BILLING_WEBHOOK_SECRET,
   // Audit log webhook
   AUDIT_WEBHOOK_SECRET,
   AUTHZ_API_URL,
@@ -335,6 +355,8 @@ export {
   AUTH_DEBUG,
   // auth webhooks
   AUTH_WEBHOOK_SECRET,
+  BACKFEED_API_URL,
+  BACKFEED_BILLING_WEBHOOK_SECRET,
   // Beacon account-deletion delivery
   BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
@@ -413,12 +435,16 @@ export {
   // Plugin storage (S3-compatible)
   PLUGIN_STORAGE_BUCKET,
   PORT,
+  RUNA_API_URL,
+  RUNA_BILLING_WEBHOOK_SECRET,
   // Search bootstrap webhook
   SEARCH_BOOTSTRAP_WEBHOOK_SECRET,
   SIGNET_API_URL,
   SIGNET_IDP_WEBHOOK_SECRET,
   SLACK_OAUTH_CLIENT_ID,
   SLACK_OAUTH_CLIENT_SECRET,
+  SYNAPSE_API_URL,
+  SYNAPSE_BILLING_WEBHOOK_SECRET,
   // Temporal workflow engine
   TEMPORAL_ADDRESS,
   TEMPORAL_NAMESPACE,
@@ -428,6 +454,7 @@ export {
   TRELLIS_BILLING_WEBHOOK_SECRET,
   // Herald verification email delivery
   VERIFICATION_WEBHOOK_SECRET,
+  VORTEX_BILLING_WEBHOOK_SECRET,
   // Outbound SSRF guard: internal hosts only the platform org may reach
   VORTEX_INTERNAL_HOST_WHITELIST,
   // Public URL for OAuth callbacks
