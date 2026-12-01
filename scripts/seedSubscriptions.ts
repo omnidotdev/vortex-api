@@ -20,8 +20,6 @@ const {
   HERALD_IDP_WEBHOOK_SECRET,
   WARDEN_IDP_WEBHOOK_SECRET,
   VORTEX_IDP_WEBHOOK_SECRET,
-  // crystal verifies idp webhooks with its existing AUTH_WEBHOOK_SECRET
-  CRYSTAL_IDP_WEBHOOK_SECRET,
   // Consumer webhook secrets (each must match the target service's own webhook
   // secret). Sourced from env rather than hardcoded; a subscription whose secret
   // is unset is skipped, so a local run without prod secrets is a no-op
@@ -53,6 +51,8 @@ const orgUpdatedTransform = `{
   "name": name,
   "slug": slug,
   "logo": logo,
+  "banner": banner,
+  "organizationType": organizationType,
   "timestamp": $now()
 }`;
 
@@ -268,20 +268,8 @@ if (VORTEX_IDP_WEBHOOK_SECRET) {
   );
 }
 
-if (CRYSTAL_IDP_WEBHOOK_SECRET) {
-  subscriptions.push({
-    name: "crystal-idp-org-updated",
-    typePattern: "gatekeeper.organization.updated",
-    targetUrl: "https://api.crystal.omni.dev/webhooks/idp",
-    signatureHeader: "x-idp-signature",
-    hmacSecret: CRYSTAL_IDP_WEBHOOK_SECRET,
-    transform: orgUpdatedTransform,
-  });
-} else {
-  console.warn(
-    "CRYSTAL_IDP_WEBHOOK_SECRET not set, skipping crystal-idp-org-updated",
-  );
-}
+// crystal-idp-org-updated is seeded at boot (src/lib/db/seeds/eventSubscriptions.seed.ts,
+// crystalOrgUpdatedSubscription), so it is not registered here
 
 // Every organization.deleted subscription was defined with the identity
 // transform, so its consumer silently no-op'd (no top-level eventType). Give

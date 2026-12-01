@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import {
   IDP_EVENT_TRANSFORM,
+  ORG_IDENTITY_TRANSFORM,
   aetherSubscriptions,
   beaconSubscriptions,
+  crystalOrgUpdatedSubscription,
   eyrieSubscriptions,
   fractalSubscriptions,
   heraldMemberSubscriptions,
@@ -326,5 +328,28 @@ describe("Herald member subscriptions", () => {
         transform: IDP_EVENT_TRANSFORM,
       });
     }
+  });
+});
+
+describe("Crystal workspace identity subscription", () => {
+  const sub = crystalOrgUpdatedSubscription({
+    apiUrl: "https://api.crystal.omni.dev/",
+    secret: "s3cret",
+  });
+
+  test("keeps the hand-registered name, so the boot seed updates that row in place", () => {
+    expect(sub.name).toBe("crystal-idp-org-updated");
+    expect(sub.typePattern).toBe("gatekeeper.organization.updated");
+    expect(sub.targetUrl).toBe("https://api.crystal.omni.dev/webhooks/idp");
+    expect(sub.payloadMode).toBe("envelope");
+    expect(sub.transform).toBe(ORG_IDENTITY_TRANSFORM);
+  });
+
+  test("carries the banner and the rest of the workspace identity", () => {
+    for (const field of ["name", "slug", "logo", "banner", "organizationType"])
+      expect(ORG_IDENTITY_TRANSFORM).toContain(`"${field}": data.${field}`);
+    expect(ORG_IDENTITY_TRANSFORM).toContain(
+      '"eventType": "organization.updated"',
+    );
   });
 });
