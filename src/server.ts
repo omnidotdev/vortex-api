@@ -44,6 +44,7 @@ import { seedWorkflowTemplates } from "lib/db/seeds/workflowTemplates.seed";
 import EventsClient from "lib/events";
 import createGraphqlContext from "lib/graphql/createGraphqlContext";
 import { armorPlugin, authenticationPlugin } from "lib/graphql/plugins";
+import { createIntegrationIcons } from "lib/integrations/icons";
 import logger from "lib/logger";
 import {
   startEventLogRetention,
@@ -203,6 +204,8 @@ const app = new Elysia({
   })
   .use(api)
   .use(webhooks)
+  // Integration icons Vortex serves itself (no third-party icon host)
+  .use(createIntegrationIcons())
   .use(
     yoga({
       schema: schema as any,
