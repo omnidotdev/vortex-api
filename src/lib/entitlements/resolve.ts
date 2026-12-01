@@ -108,6 +108,14 @@ export const resolveLimit = (
   return defaults[featureKey]?.[tier] ?? defaults[featureKey]?.free ?? 0;
 };
 
+/**
+ * The billing provider cache target for a workspace. The read path caches
+ * under it and an entitlement event clears it, so both derive it here and
+ * cannot drift apart
+ */
+export const entitlementCacheTarget = (organizationId: string) =>
+  ({ entityType: "organization", entityId: organizationId }) as const;
+
 /** An entitlement change, reduced to the workspaces it can name */
 export interface EntitlementChangeTarget {
   /** Workspace the event names directly */
@@ -197,12 +205,10 @@ export const createEntitlementsResolver = ({
   ): Promise<EntitlementsResponse | null> => {
     let result: Awaited<ReturnType<BillingProvider["getEntitlementsResult"]>>;
 
+    const { entityType, entityId } = entitlementCacheTarget(organizationId);
+
     try {
-      result = await billing.getEntitlementsResult(
-        "organization",
-        organizationId,
-        appId,
-      );
+      result = await billing.getEntitlementsResult(entityType, entityId, appId);
     } catch (err) {
       result = {
         status: "unavailable",
@@ -245,10 +251,8 @@ export const createEntitlementsResolver = ({
     cachedAnswers.delete(organizationId);
     lastKnownGood.delete(organizationId);
 
-    const removed: unknown = billing.invalidateCache?.(
-      "organization",
-      organizationId,
-    );
+    const { entityType, entityId } = entitlementCacheTarget(organizationId);
+    const removed: unknown = billing.invalidateCache?.(entityType, entityId);
 
     // A provider that predates the count returns nothing, so the mirror
     // stands in
