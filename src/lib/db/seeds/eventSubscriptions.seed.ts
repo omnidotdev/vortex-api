@@ -594,6 +594,53 @@ export const IDP_EVENT_TRANSFORM = [
 ].join("\n");
 
 /**
+ * JSONata transform: `gatekeeper.organization.updated` to the flat shape a
+ * receiver that mirrors workspace identity dispatches on. Unlike
+ * {@link IDP_EVENT_TRANSFORM} it carries the identity itself (name, slug,
+ * logo, banner). A field the event does not carry is omitted, so the receiver
+ * leaves its copy untouched, while an explicit null (a removed logo or banner)
+ * comes through as null and clears it
+ */
+export const ORG_IDENTITY_TRANSFORM = [
+  "{",
+  '  "eventType": "organization.updated",',
+  '  "organizationId": data.organizationId,',
+  '  "name": data.name,',
+  '  "slug": data.slug,',
+  '  "logo": data.logo,',
+  '  "banner": data.banner,',
+  '  "organizationType": data.organizationType,',
+  '  "timestamp": time',
+  "}",
+].join("\n");
+
+/**
+ * Crystal mirrors each workspace's name, slug, avatar, and banner for its
+ * public creator pages, so it gets the identity fields, not just the
+ * envelope. This replaces the hand-registered `crystal-idp-org-updated` from
+ * scripts/seedSubscriptions.ts (same name, so the boot seed updates that row
+ * in place), whose transform predated banners and dropped them
+ */
+export const crystalOrgUpdatedSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "crystal-idp-org-updated",
+  description:
+    "Deliver gatekeeper.organization.updated to crystal to mirror the workspace's name, slug, avatar, and banner on creator pages",
+  sourcePattern: "omni.gatekeeper",
+  typePattern: "gatekeeper.organization.updated",
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/idp`,
+  hmacSecret: secret,
+  signatureHeader: "x-idp-signature",
+  payloadMode: "envelope",
+  transform: ORG_IDENTITY_TRANSFORM,
+});
+
+/**
  * Deliver Gatekeeper identity events to a product's `/webhooks/idp`, one
  * subscription per event type, signed `x-idp-signature` with the product's
  * secret
@@ -1149,6 +1196,18 @@ const buildSubscriptions = () => {
   }
 
   subscriptions.push(...workspaceDeletionSubscriptions());
+
+  if (CRYSTAL_API_URL && CRYSTAL_IDP_WEBHOOK_SECRET)
+    subscriptions.push(
+      crystalOrgUpdatedSubscription({
+        apiUrl: CRYSTAL_API_URL,
+        secret: CRYSTAL_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  else
+    console.warn(
+      "CRYSTAL_API_URL / CRYSTAL_IDP_WEBHOOK_SECRET not set, Crystal workspace identity (name, avatar, banner) delivery disabled",
+    );
 
   if (MYFI_API_URL && MYFI_MANTLE_WEBHOOK_SECRET) {
     subscriptions.push(
