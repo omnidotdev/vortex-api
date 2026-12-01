@@ -5,6 +5,7 @@ import { GraphQLError } from "graphql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import ms from "ms";
 
+import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import {
   AUTH_BASE_URL,
   SELF_HOST_ORG_ID,
@@ -58,11 +59,17 @@ class AuthenticationError extends Error {
   }
 }
 
+/**
+ * Userinfo claims cached per access token. A token the identity provider stops
+ * honoring (expired, or revoked at sign-out) stops resolving once its claims go
+ * stale after 30 seconds, and an entry is dropped a minute after its last fetch
+ */
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
-      staleTime: ms("2m"),
+      staleTime: ms("30s"),
+      gcTime: ms("1m"),
     },
   },
 });
@@ -217,19 +224,23 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
     }
 
     // Fetch user claims from userinfo endpoint - this validates the access token
-    // and provides the authoritative user identity claims
-    const claims = await queryClient.ensureQueryData({
+    // and provides the authoritative user identity claims. fetchQuery honors
+    // staleTime (ensureQueryData would serve the cached claims however stale,
+    // and a server never garbage collects them by default, so a revoked token
+    // kept resolving until a restart)
+    const claims = await fetchWithOutageGrace(queryClient, {
       queryKey: ["UserInfo", { accessToken }],
       queryFn: async () => {
         const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
+          signal: AbortSignal.timeout(10_000),
         });
 
         if (!response.ok) {
           throw new AuthenticationError(
-            "Invalid access token or request failed",
+            `Userinfo request failed (${response.status})`,
             "USERINFO_FAILED",
           );
         }
