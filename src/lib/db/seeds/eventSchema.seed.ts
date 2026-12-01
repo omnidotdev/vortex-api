@@ -665,6 +665,19 @@ const privateEvents: Omit<
       ],
     ),
   },
+  // Vortex email pipeline (raised by the fractal-email-send workflow's event step)
+  {
+    name: "vortex.email_suppression.key_rejected",
+    source: "vortex.workflow",
+    description:
+      "vortex-api refused the Fractal notifications' email suppression lookup key",
+    payloadSchema: schema(
+      {
+        status: num("Status the lookup was refused with (401 or 403)"),
+      },
+      ["status"],
+    ),
+  },
   // Warden (AuthZ PDP)
   {
     name: "warden.role.assigned",

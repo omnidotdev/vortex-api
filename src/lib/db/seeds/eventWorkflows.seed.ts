@@ -38,6 +38,44 @@ export const FRACTAL_STAFF_ALERT_TYPES = [
 export const BACKUP_FAILURE_ALERTS_A_DAY = 5;
 
 /**
+ * Emitted by fractal-email-send when vortex-api refuses its suppression lookup
+ * (401 or 403): the worker's VORTEX_API_KEY no longer matches vortex-api's
+ * EMAIL_SUPPRESSION_LOOKUP_KEY, so notifications go out checked against
+ * Herald's suppressions only. fractal-staff-alert-send emails staff about it at
+ * most once a UTC day. Its payload is the refused status alone: no address,
+ * no key
+ */
+export const EMAIL_SUPPRESSION_KEY_REJECTED =
+  "vortex.email_suppression.key_rejected";
+
+/**
+ * The source the worker stamps on every event a workflow's event step emits.
+ * The event step publishes straight to the event bus, so the alert still goes
+ * out while the lookup key is wrong
+ */
+export const WORKFLOW_EVENT_SOURCE = "vortex.workflow";
+
+/**
+ * The key mismatch alert, written here rather than rendered by fractal-app: it
+ * goes to staff only, carries no event data, and names the settings to check
+ */
+const KEY_REJECTED_EMAIL = {
+  subject: "Fractal notifications are skipping the Vortex suppression check",
+  html: [
+    "<p>Vortex refused the email suppression lookup that runs before every Fractal notification, so notifications are going out without checking the Vortex suppression list.</p>",
+    "<p>Recipients are still protected by Herald's own suppressions: Herald refuses every bounced, complained, or unsubscribed address on each send.</p>",
+    "<p>A refused lookup means the two sides of one key no longer match. Check that these read the same value:</p>",
+    "<ul>",
+    "<li><code>VORTEX_API_KEY</code> on the <code>vortex-worker</code> deployment</li>",
+    "<li><code>EMAIL_SUPPRESSION_LOOKUP_KEY</code> on the <code>vortex-api</code> deployment</li>",
+    "<li>both come from the <code>lookup-key</code> entry of the Secret <code>vortex-email-suppression</code> in the <code>fractal-vortex</code> namespace, so a pod started before the Secret last changed holds a stale copy until it restarts</li>",
+    "</ul>",
+    "<p>You get at most one of these a day while the lookup keeps being refused.</p>",
+    '<p>Questions: <a href="mailto:support@omni.dev">support@omni.dev</a></p>',
+  ].join(""),
+};
+
+/**
  * Resolve who a Fractal staff alert goes to: the owners and admins of the
  * platform workspace, read from Gatekeeper with the same org-sync lookup the
  * customer notifications use, each marked with whether they are a member of
@@ -94,7 +132,8 @@ const RESOLVE_STAFF_SOURCE = [
  * Every email names the alert's workspace, project, namespace, and resource;
  * only a member of the workspace also gets the dashboard link. An alert that
  * names no workspace (its project could not be found) is still sent, naming
- * its namespace only.
+ * its namespace only. The suppression key alert (EMAIL_SUPPRESSION_KEY_REJECTED)
+ * is a fixed email, KEY_REJECTED_EMAIL, with no fractal-app render.
  *
  * The Herald idempotency keys throttle as well as deduplicate:
  * - A held deletion has one key per recipient a hold day (counted from when
@@ -107,6 +146,8 @@ const RESOLVE_STAFF_SOURCE = [
  *   failure's, so a retry, or the same service failing again that day, takes
  *   no second slot. With every slot held by other failures nothing is sent;
  *   the last slot's email says so.
+ * - The suppression key alert has one key per recipient a UTC day, so staff
+ *   hear about a refused lookup once a day however many notifications hit it.
  *
  * A 429 or 5xx from Herald fails the step so the run is retried; an address
  * Herald refuses (4xx) is not retried
@@ -128,7 +169,12 @@ const SEND_STAFF_ALERT_SOURCE = [
   "let templateData;",
   "let link;",
   "let heldKey;",
-  "if (event.type === 'fractal.project.deletion_held') {",
+  "let fixedEmail;",
+  `if (event.type === '${EMAIL_SUPPRESSION_KEY_REJECTED}') {`,
+  "  // One key per recipient a UTC day, however many notifications hit the refused lookup",
+  `  fixedEmail = ${JSON.stringify(KEY_REJECTED_EMAIL)};`,
+  "  heldKey = [event.type, utcDay].join(':');",
+  "} else if (event.type === 'fractal.project.deletion_held') {",
   "  templateId = 'project-deletion-held';",
   "  templateData = { projectName: data.displayName || data.project, workspace: data.workspace, message: data.message, heldSince: data.heldSince, namespace: data.namespace, resourceName: data.resourceId };",
   "  link = projectUrl;",
@@ -144,6 +190,7 @@ const SEND_STAFF_ALERT_SOURCE = [
   "}",
   "const rendered = new Map();",
   "const render = async (member, lastToday) => {",
+  "  if (fixedEmail) return fixedEmail;",
   "  const variant = (member ? 'member' : 'other') + (lastToday ? ':last' : '');",
   "  if (!rendered.has(variant)) {",
   "    const res = await fetch(fractalAppUrl + '/api/email/render', {",
@@ -284,6 +331,10 @@ export const FRACTAL_EMAIL_CATEGORIES = {
  *   while Herald refuses its own suppressed addresses (bounces, complaints,
  *   unsubscribes) on every send, so holding every notification on vortex-api
  *   would protect no one
+ * - A lookup refused with 401 or 403 means the key itself is wrong, which no
+ *   rollout fixes: the step also returns that status as `suppressionRefused`,
+ *   and the workflow then raises EMAIL_SUPPRESSION_KEY_REJECTED for staff. A
+ *   404, 429, 5xx, network error, or unreadable answer raises nothing
  * - With no key configured the check is off by design (the worker warns at
  *   boot), recorded as `suppressionCheck: "disabled"`
  * - A recipient with no address or one longer than MAX_EMAIL_LENGTH can be
@@ -329,6 +380,7 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   `const isValid = (address) => address !== '' && address.length <= ${MAX_EMAIL_LENGTH};`,
   "const suppressed = new Set();",
   "let suppressionCheck = 'checked';",
+  "let suppressionRefused = 0;",
   "if (!vortexApiUrl || !vortexApiKey) {",
   "  suppressionCheck = 'disabled';",
   "  console.warn('[fractal-email] VORTEX_API_KEY not set, sending without the Vortex suppression check (Herald still refuses its suppressed addresses)');",
@@ -359,6 +411,8 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "        return { failure: 'an unreadable answer' };",
   "      }",
   "      failure = 'status ' + res.status;",
+  "      // A 401 or 403 is a key mismatch, not an outage",
+  "      if (res.status === 401 || res.status === 403) return { failure, refused: res.status };",
   "      if (res.status !== 404 && res.status !== 429 && res.status < 500) return { failure };",
   "    }",
   "    return { failure };",
@@ -367,8 +421,10 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "  let failure = '';",
   `  for (let i = 0; i < emails.length && !failure; i += ${MAX_EMAIL_SUPPRESSION_LOOKUP}) {`,
   `    const result = await lookup(emails.slice(i, i + ${MAX_EMAIL_SUPPRESSION_LOOKUP}));`,
-  "    if (result.failure) failure = result.failure;",
-  "    else for (const email of result.suppressed) suppressed.add(normalize(email));",
+  "    if (result.failure) {",
+  "      failure = result.failure;",
+  "      suppressionRefused = result.refused || 0;",
+  "    } else for (const email of result.suppressed) suppressed.add(normalize(email));",
   "  }",
   "  if (failure) {",
   "    // Herald still refuses the addresses it suppresses on every send, so an unreachable list does not hold the notification back",
@@ -430,7 +486,8 @@ const SEND_FRACTAL_EMAIL_SOURCE = [
   "if (invalid > 0) console.warn('[fractal-email] skipped ' + invalid + ' invalid recipient addresses');",
   "if (skipped > 0) console.log('[fractal-email] skipped ' + skipped + ' suppressed recipients');",
   "if (unsubscribed > 0) console.log('[fractal-email] skipped ' + unsubscribed + ' recipients who unsubscribed from ' + category);",
-  "return { sent, suppressed: skipped, unsubscribed, invalid, suppressionCheck };",
+  "// The workflow alerts staff on a refused lookup; the result carries only its status",
+  "return { sent, suppressed: skipped, unsubscribed, invalid, suppressionCheck, ...(suppressionRefused ? { suppressionRefused } : {}) };",
 ].join("\n");
 
 /**
@@ -787,13 +844,41 @@ export const eventWorkflows = [
             // Room for a full suppression lookup window plus the sends
             timeout: SEND_FRACTAL_EMAIL_TIMEOUT_MS,
           },
+          next: "check-key-rejected",
+        },
+        {
+          id: "check-key-rejected",
+          type: "condition",
+          name: "Suppression Lookup Refused?",
+          position: { x: 0, y: 300 },
+          condition: {
+            // Set only to a refused status (401 or 403), so truthy means a key mismatch
+            expression: "{{ steps['send-emails'].output.suppressionRefused }}",
+            trueBranch: "alert-key-rejected",
+            falseBranch: "end",
+          },
+        },
+        {
+          id: "alert-key-rejected",
+          type: "event",
+          name: "Alert Staff to the Key Mismatch",
+          position: { x: 200, y: 400 },
+          // Published straight to the event bus, so it needs no Vortex key;
+          // fractal-staff-alert-send turns it into one email a day
+          event: {
+            operation: "emit",
+            eventName: EMAIL_SUPPRESSION_KEY_REJECTED,
+            payload: {
+              status: "{{ steps['send-emails'].output.suppressionRefused }}",
+            },
+          },
           next: "end",
         },
         {
           id: "end",
           type: "stop",
           name: "Workflow Complete",
-          position: { x: 0, y: 300 },
+          position: { x: 0, y: 500 },
           stop: {
             status: "success",
             reason: "Fractal notification emails processed",
@@ -825,7 +910,7 @@ export const eventWorkflows = [
   {
     name: "fractal-staff-alert-send",
     description:
-      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups or a backup fails. Never emails the workspace",
+      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups, a backup fails, or Vortex refuses the Fractal notifications' suppression lookup key. Never emails the workspace",
     definition: {
       version: "1.0",
       executor: "temporal",
@@ -847,7 +932,8 @@ export const eventWorkflows = [
           position: { x: 0, y: 0 },
           trigger: {
             type: "event",
-            // The routes below narrow this to FRACTAL_STAFF_ALERT_TYPES
+            // The routes below narrow this to FRACTAL_STAFF_ALERT_TYPES and
+            // EMAIL_SUPPRESSION_KEY_REJECTED
             config: {
               pattern: "fractal.*",
               source: "omni.fractal",
@@ -908,12 +994,21 @@ export const eventWorkflows = [
     },
     // Routed on type alone: an alert whose project could not be found still
     // goes out, naming its namespace instead of linking a dashboard page
-    routes: FRACTAL_STAFF_ALERT_TYPES.map((typePattern) => ({
-      typePattern,
-      sourcePattern: "omni.fractal",
-      priority: 10,
-      celCondition: null,
-    })),
+    routes: [
+      ...FRACTAL_STAFF_ALERT_TYPES.map((typePattern) => ({
+        typePattern,
+        sourcePattern: "omni.fractal",
+        priority: 10,
+        celCondition: null,
+      })),
+      // Raised by fractal-email-send's event step under the platform workspace
+      {
+        typePattern: EMAIL_SUPPRESSION_KEY_REJECTED,
+        sourcePattern: WORKFLOW_EVENT_SOURCE,
+        priority: 10,
+        celCondition: null,
+      },
+    ],
   },
   {
     name: "halo-order-confirmed",

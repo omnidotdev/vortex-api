@@ -11,9 +11,12 @@
 
 import { describe, expect, it } from "bun:test";
 
+import { seedEventSchemas } from "lib/db/seeds/eventSchema.seed";
 import {
   BACKUP_FAILURE_ALERTS_A_DAY,
+  EMAIL_SUPPRESSION_KEY_REJECTED,
   FRACTAL_STAFF_ALERT_TYPES,
+  WORKFLOW_EVENT_SOURCE,
   eventWorkflows,
 } from "lib/db/seeds/eventWorkflows.seed";
 
@@ -211,13 +214,17 @@ const html = (sent: { html: string }) =>
   JSON.parse(sent.html) as { link: string; lastToday: boolean };
 
 describe("fractal-staff-alert-send seed", () => {
-  it("routes the staff alert types from Fractal on type alone", () => {
+  it("routes the staff alert types from Fractal, and the suppression key alert from the worker, on type alone", () => {
     expect(workflow).toBeDefined();
     expect(workflow?.routes.map((r) => r.typePattern).sort()).toEqual(
-      [...FRACTAL_STAFF_ALERT_TYPES].sort(),
+      [...FRACTAL_STAFF_ALERT_TYPES, EMAIL_SUPPRESSION_KEY_REJECTED].sort(),
     );
     for (const route of workflow?.routes ?? []) {
-      expect(route.sourcePattern).toBe("omni.fractal");
+      expect(route.sourcePattern).toBe(
+        route.typePattern === EMAIL_SUPPRESSION_KEY_REJECTED
+          ? WORKFLOW_EVENT_SOURCE
+          : "omni.fractal",
+      );
       // An alert whose project is unknown still goes out
       expect(route.celCondition).toBeNull();
     }
@@ -448,6 +455,95 @@ describe("failed backup alerts", () => {
       namespace: "fractal-prj-shop",
       resourceName: "db-backup",
     });
+  });
+});
+
+describe("suppression key alert", () => {
+  const keyRejected = (timestamp: string, status = 401) => ({
+    type: EMAIL_SUPPRESSION_KEY_REJECTED,
+    source: WORKFLOW_EVENT_SOURCE,
+    timestamp,
+    data: { status },
+  });
+
+  it("emails each staff recipient once a UTC day, however often the lookup is refused", async () => {
+    const world = new World();
+    for (const at of [
+      "2026-11-30T00:01:00Z",
+      "2026-11-30T09:00:00Z",
+      "2026-11-30T23:59:00Z",
+    ]) {
+      await world.alert(keyRejected(at));
+    }
+    await world.alert(keyRejected("2026-11-30T12:00:00Z", 403));
+    for (const email of ["owner@omni.test", "admin@omni.test"]) {
+      expect(to(world, email).map((d) => d.key)).toEqual([
+        `${EMAIL_SUPPRESSION_KEY_REJECTED}:2026-11-30:${email}`,
+      ]);
+    }
+
+    await world.alert(keyRejected("2026-12-01T00:00:00Z"));
+    expect(to(world, "owner@omni.test").map((d) => d.key)).toEqual([
+      `${EMAIL_SUPPRESSION_KEY_REJECTED}:2026-11-30:owner@omni.test`,
+      `${EMAIL_SUPPRESSION_KEY_REJECTED}:2026-12-01:owner@omni.test`,
+    ]);
+  });
+
+  it("says what is wrong, that Herald still protects recipients, and what to check, without rendering", async () => {
+    const world = new World();
+    await world.alert(keyRejected("2026-11-30T13:00:00Z"));
+
+    expect(world.renders).toHaveLength(0);
+    const [sent] = to(world, "owner@omni.test");
+    expect(sent.subject).toContain("suppression check");
+    for (const text of [
+      "VORTEX_API_KEY",
+      "EMAIL_SUPPRESSION_LOOKUP_KEY",
+      "vortex-email-suppression",
+      "Herald's own suppressions",
+      "mailto:support@omni.dev",
+    ]) {
+      expect(sent.html).toContain(text);
+    }
+    // The same fixed email for everyone: no recipient's address in it
+    for (const d of world.delivered) {
+      expect(d.html).toBe(sent.html);
+      expect(d.html).not.toContain("@omni.test");
+    }
+  });
+
+  it("retries the run when Herald is unavailable", async () => {
+    const world = new World();
+    world.sendStatus = 503;
+    await expect(
+      world.alert(keyRejected("2026-11-30T13:00:00Z")),
+    ).rejects.toThrow("2 sends failed, retrying");
+  });
+
+  it("is a registered event whose payload allows nothing but the status", async () => {
+    let rows: { name: string; source: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    const registered = rows.find(
+      (r) => r.name === EMAIL_SUPPRESSION_KEY_REJECTED,
+    );
+    expect(registered?.source).toBe(WORKFLOW_EVENT_SOURCE);
+    expect(registered?.payloadSchema).toMatchObject({
+      required: ["status"],
+      additionalProperties: false,
+    });
+    expect(Object.keys(registered?.payloadSchema.properties as Json)).toEqual([
+      "status",
+    ]);
   });
 });
 
