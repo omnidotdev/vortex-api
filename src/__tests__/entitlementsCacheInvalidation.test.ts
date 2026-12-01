@@ -63,9 +63,8 @@ mock.module("lib/config/env.config", () => ({
   BILLING_WEBHOOK_SECRET: SECRET,
 }));
 
-const { createEntitlementsResolver, tierOf } = await import(
-  "lib/entitlements/resolve"
-);
+const { createEntitlementsResolver, entitlementCacheTarget, tierOf } =
+  await import("lib/entitlements/resolve");
 const { createEntitlementsWebhook } = await import("lib/entitlements/webhooks");
 const { default: logger } = await import("lib/logger");
 
@@ -74,15 +73,15 @@ afterAll(() => {
   mock.restore();
 });
 
-const resolver = createEntitlementsResolver({
-  billing: createBillingProvider({
-    provider: "aether",
-    baseUrl: AETHER_URL,
-    serviceApiKey: "test-service-key",
-    appId: "vortex",
-  }),
+/** The real Aether billing provider, its HTTP faked above */
+const billing = createBillingProvider({
+  provider: "aether",
+  baseUrl: AETHER_URL,
+  serviceApiKey: "test-service-key",
   appId: "vortex",
 });
+
+const resolver = createEntitlementsResolver({ billing, appId: "vortex" });
 
 /** Billing accounts recorded per delivery, with the workspaces given */
 const synced: Array<[string, string[]]> = [];
@@ -248,6 +247,76 @@ describe("entitlement events invalidate cached plan limits", () => {
       cleared: 1,
     });
     expect(await outage.resolve(ORG_A)).toBeNull();
+  });
+});
+
+describe("the read path and the entitlement handler share one cache key", () => {
+  const ORG_C = "org-c";
+  const ACCOUNT_C = "billing-account-c";
+
+  billingAccounts[ORG_C] = ACCOUNT_C;
+
+  /**
+   * Read workspace C through the real read path, send `event` through the real
+   * handler, then read again
+   * @returns The arguments the read path and the handler keyed the provider
+   * cache on, and how many reads after the event reached Aether
+   */
+  const readThenSend = async (event: unknown) => {
+    // Start cold so the first read writes the provider cache entry
+    billing.clearCache?.();
+
+    const read = spyOn(billing, "getEntitlementsResult");
+    const invalidate = spyOn(billing, "invalidateCache");
+
+    try {
+      fetches[ORG_C] = 0;
+      await tierFor(ORG_C);
+      await tierFor(ORG_C);
+      // The second read was served from the cache entry the first one wrote
+      expect(fetches[ORG_C]).toBe(1);
+
+      const res = await send(event);
+      expect(res.status).toBe(200);
+
+      fetches[ORG_C] = 0;
+      await tierFor(ORG_C);
+
+      return {
+        readArgs: read.mock.calls,
+        clearArgs: invalidate.mock.calls,
+        refetched: fetches[ORG_C],
+      };
+    } finally {
+      read.mockRestore();
+      invalidate.mockRestore();
+    }
+  };
+
+  test.each([
+    ["names the workspace's billing account", { billingAccountId: ACCOUNT_C }],
+    [
+      "names the workspace",
+      { billingAccountId: "unseen", organizationId: ORG_C },
+    ],
+  ])("an event that %s clears the key the read wrote", async (_label, data) => {
+    const { readArgs, clearArgs, refetched } = await readThenSend(
+      envelope(data),
+    );
+
+    // Both sides key on the shared helper's target, so neither can change its
+    // key shape alone
+    const { entityType, entityId } = entitlementCacheTarget(ORG_C);
+
+    expect(readArgs).toEqual([
+      [entityType, entityId, "vortex"],
+      [entityType, entityId, "vortex"],
+      [entityType, entityId, "vortex"],
+    ]);
+    expect(clearArgs).toEqual([[entityType, entityId]]);
+
+    // The provider cache entry the read wrote is gone
+    expect(refetched).toBe(1);
   });
 });
 
