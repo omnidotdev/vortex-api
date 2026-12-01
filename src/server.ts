@@ -9,7 +9,6 @@ import { useDisableIntrospection } from "@graphql-yoga/plugin-disable-introspect
 import api from "api";
 import { sql } from "drizzle-orm";
 import { Elysia } from "elysia";
-import { rateLimit } from "elysia-rate-limit";
 import { isSafeError } from "grafast";
 import { useGrafast } from "grafast/envelop";
 import { GraphQLError } from "graphql";
@@ -17,7 +16,7 @@ import { maskError } from "graphql-yoga";
 import { makeSchema } from "postgraphile";
 import webhooks from "webhooks";
 
-import isServiceKeyRequest from "lib/auth/isServiceKeyRequest";
+import { createRateLimit } from "rateLimit";
 import {
   cacheClient,
   closeCache,
@@ -27,8 +26,6 @@ import {
 import appConfig, { getEventsConfig } from "lib/config/app.config";
 import {
   CORS_ALLOWED_ORIGINS,
-  EMAIL_SUPPRESSION_LOOKUP_KEY,
-  INTERNAL_API_SECRET,
   PLATFORM_ORG_ID,
   PORT,
   isDevEnv,
@@ -65,7 +62,6 @@ import {
   stopWardenReconciler,
   stopWardenSyncPoller,
 } from "lib/triggers";
-import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
 // Fail fast on missing/invalid environment before standing up the server
 validateEnv();
@@ -152,34 +148,8 @@ const app = new Elysia({
       ],
     }),
   )
-  // Rate limiting: 100 requests per minute per IP, except first-party services
-  // (see isServiceKeyRequest) and the worker's suppression lookups (see
-  // isSuppressionLookupRequest)
-  .use(
-    rateLimit({
-      max: 100,
-      duration: 60_000,
-      generator: (req) =>
-        req.headers.get("cf-connecting-ip") ??
-        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-        req.headers.get("x-real-ip") ??
-        "unknown",
-      skip: (req) => {
-        const url = new URL(req.url);
-        const authorization = req.headers.get("authorization");
-        return (
-          url.pathname === "/health" ||
-          url.pathname === "/ready" ||
-          isServiceKeyRequest(authorization, INTERNAL_API_SECRET) ||
-          isSuppressionLookupRequest(
-            url.pathname,
-            authorization,
-            EMAIL_SUPPRESSION_LOOKUP_KEY,
-          )
-        );
-      },
-    }),
-  )
+  // Rate limiting: 100 requests per minute per IP (see createRateLimit)
+  .use(createRateLimit())
   // Health check endpoints
   .get("/health", () => ({
     status: "ok",
