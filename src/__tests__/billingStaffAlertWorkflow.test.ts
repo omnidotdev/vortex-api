@@ -1,0 +1,417 @@
+/**
+ * billing-staff-alert-send: orphan subscription reconciler alerts for Omni
+ * staff.
+ *
+ * A product's daily reconciler raises `<product>.billing.orphan_subscriptions_found`
+ * when it finds a subscription that can still charge with no live account or
+ * workspace behind it. These run the seeded step sources the way the worker's
+ * in-process sandbox does, against a fake Gatekeeper and Herald, so the
+ * recipients, keys, and content asserted here are what production sends
+ */
+
+import { describe, expect, it } from "bun:test";
+
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
+
+import { seedEventSchemas } from "lib/db/seeds/eventSchema.seed";
+import {
+  BILLING_ALERT_MAX_ROWS,
+  BILLING_STAFF_ALERTS,
+  eventWorkflows,
+} from "lib/db/seeds/eventWorkflows.seed";
+
+type Step = {
+  id: string;
+  code?: { sandbox: string; inputs: Record<string, unknown>; source: string };
+};
+
+type Json = Record<string, unknown>;
+
+const workflow = eventWorkflows.find(
+  (w) => w.name === "billing-staff-alert-send",
+);
+
+const step = (id: string) =>
+  (workflow?.definition.steps as Step[] | undefined)?.find((s) => s.id === id);
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
+  ...args: string[]
+) => (...args: unknown[]) => Promise<unknown>;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const GATEKEEPER = "https://identity.test";
+const HERALD = "https://herald.test";
+
+/** A fake Gatekeeper and Herald the step sources call */
+class World {
+  members = [
+    { role: "owner", userId: "u-owner", email: "Owner@Omni.test" },
+    { role: "member,admin", userId: "u-admin", email: "admin@omni.test" },
+    { role: "member", userId: "u-member", email: "member@omni.test" },
+  ];
+  sendStatus?: number;
+  keys = new Set<string>();
+  delivered: { to: string; from: string; subject: string; html: string }[] = [];
+
+  fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+    const body = init?.body ? (JSON.parse(String(init.body)) as Json) : {};
+    if (url.startsWith(`${GATEKEEPER}/api/organization/members?orgId=`)) {
+      return json({
+        data: this.members.map((m) => ({
+          role: m.role,
+          userId: m.userId,
+          user: { id: m.userId, email: m.email },
+        })),
+      });
+    }
+    if (url === `${HERALD}/messages`) {
+      if (this.sendStatus) return json({ code: "refused" }, this.sendStatus);
+      const key = String(body.idempotencyKey);
+      if (!this.keys.has(key)) {
+        this.keys.add(key);
+        this.delivered.push({
+          to: String(body.to),
+          from: String(body.from),
+          subject: String(body.subject),
+          html: String(body.html),
+        });
+      }
+      return json({ id: key, status: "sent" });
+    }
+    return json({ error: `unexpected ${url}` }, 599);
+  };
+
+  run = async (id: string, input: Json) => {
+    const fn = new AsyncFunction(
+      "input",
+      "trigger",
+      "steps",
+      "fetch",
+      `"use strict";\n${step(id)?.code?.source ?? ""}`,
+    );
+    return (await fn(input, { data: {} }, {}, this.fetch)) as Json;
+  };
+
+  alert = async (event: Json) => {
+    const { recipients } = await this.run("resolve-staff", {
+      staffOrgId: "platform-org",
+      workspace: "",
+      gatekeeperApiUrl: GATEKEEPER,
+      orgSyncServiceToken: "org-sync-token",
+    });
+    return this.run("send-alert", {
+      event,
+      recipients,
+      heraldUrl: HERALD,
+      heraldKey: "herald-key",
+    });
+  };
+}
+
+const orphanEvent = (data: Json = {}) => ({
+  type: "aether.billing.orphan_subscriptions_found",
+  source: "omni.aether",
+  timestamp: "2026-11-30T12:00:00Z",
+  data: {
+    mode: "dry-run",
+    checkedAt: "2026-11-30T12:00:00Z",
+    checked: 9,
+    orphans: 1,
+    unmapped: 1,
+    canceled: 0,
+    errors: 0,
+    subscriptions: [
+      {
+        subscriptionId: "sub_orphan",
+        customerId: "cus_gone",
+        status: "active",
+        amount: 399,
+        currency: "usd",
+        interval: "week",
+        classification: "orphan",
+        reason: "workspace deleted",
+        action: "reported",
+      },
+      {
+        subscriptionId: "sub_<script>",
+        customerId: "cus_unknown",
+        status: "past_due",
+        amount: 2000,
+        currency: "usd",
+        interval: "month",
+        classification: "unmapped",
+        reason: "no billing account",
+        action: "reported",
+      },
+    ],
+    ...data,
+  },
+});
+
+describe("billing-staff-alert-send", () => {
+  it("routes every product's reconciler alert under its own source", () => {
+    expect(workflow?.routes).toEqual(
+      BILLING_STAFF_ALERTS.map(({ type, source }) => ({
+        typePattern: type,
+        sourcePattern: source,
+        priority: 10,
+        celCondition: null,
+      })),
+    );
+    expect(BILLING_STAFF_ALERTS.map((a) => a.source)).toEqual([
+      "omni.aether",
+      "omni.crystal",
+      "omni.halo",
+    ]);
+  });
+
+  it("emails the platform workspace's owners and admins only", async () => {
+    const world = new World();
+    const result = await world.alert(orphanEvent());
+    expect(result).toEqual({ sent: 2 });
+    expect(world.delivered.map((d) => d.to).sort()).toEqual([
+      "admin@omni.test",
+      "owner@omni.test",
+    ]);
+    const [email] = world.delivered;
+    expect(email.from).toBe("Omni Billing <billing@send.omni.dev>");
+    expect(email.subject).toBe(
+      "[aether] 2 subscription(s) still charging with no live owner (dry run)",
+    );
+    expect(email.html).toContain("sub_orphan");
+    expect(email.html).toContain("3.99 USD");
+    expect(email.html).toContain("dry-run mode, so nothing was canceled");
+  });
+
+  it("escapes event values in the email", async () => {
+    const world = new World();
+    await world.alert(orphanEvent());
+    expect(world.delivered[0].html).not.toContain("<script>");
+    expect(world.delivered[0].html).toContain("sub_&lt;script&gt;");
+  });
+
+  it("says when enforce mode canceled the orphans", async () => {
+    const world = new World();
+    await world.alert(orphanEvent({ mode: "enforce", canceled: 1 }));
+    expect(world.delivered[0].subject).not.toContain("dry run");
+    expect(world.delivered[0].html).toContain("enforce mode");
+  });
+
+  it("sends one email a recipient a day per mode, however often it runs", async () => {
+    const world = new World();
+    await world.alert(orphanEvent());
+    await world.alert(orphanEvent());
+    expect(world.delivered).toHaveLength(2);
+    await world.alert(orphanEvent({ mode: "enforce" }));
+    expect(world.delivered).toHaveLength(4);
+  });
+
+  it("lists at most the row cap and says the rest are in the logs", async () => {
+    const world = new World();
+    const many = Array.from({ length: BILLING_ALERT_MAX_ROWS + 5 }, (_, i) => ({
+      subscriptionId: `sub_${i}`,
+      classification: "orphan",
+      action: "reported",
+    }));
+    await world.alert(
+      orphanEvent({ orphans: many.length, unmapped: 0, subscriptions: many }),
+    );
+    const { html } = world.delivered[0];
+    expect(html).toContain(`sub_${BILLING_ALERT_MAX_ROWS - 1}<`);
+    expect(html).not.toContain(`sub_${BILLING_ALERT_MAX_ROWS}<`);
+    expect(html).toContain(`Only the first ${BILLING_ALERT_MAX_ROWS}`);
+  });
+
+  it("retries the run when Herald is unavailable", async () => {
+    const world = new World();
+    world.sendStatus = 503;
+    await expect(world.alert(orphanEvent())).rejects.toThrow(
+      "2 sends failed, retrying",
+    );
+  });
+
+  it("does not retry an address Herald refuses", async () => {
+    const world = new World();
+    world.sendStatus = 422;
+    expect(await world.alert(orphanEvent())).toEqual({ sent: 0 });
+  });
+
+  it("registers each alert type with a PII-free payload schema", async () => {
+    let rows: { name: string; source: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    for (const { type, source } of BILLING_STAFF_ALERTS) {
+      const registered = rows.find((r) => r.name === type);
+      expect(registered?.source).toBe(source);
+      expect(registered?.payloadSchema).toMatchObject({
+        additionalProperties: false,
+      });
+      if (!registered) throw new Error(`${type} is not registered`);
+      const properties = registered.payloadSchema.properties as Json;
+      const item = (properties.subscriptions as Json).items as Json;
+      expect(Object.keys(item.properties as Json)).not.toContain("email");
+    }
+  });
+});
+
+describe("billing alert copy", () => {
+  it("says lookups were skipped when nothing was flagged", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({ orphans: 0, unmapped: 0, errors: 3, subscriptions: [] }),
+    );
+    expect(world.delivered[0].subject).toBe(
+      "[aether] orphan subscription check skipped 3 subscription(s) on lookup errors (dry run)",
+    );
+    expect(world.delivered[0].html).toContain("some lookups failed");
+  });
+
+  it("leaves an unknown amount blank instead of showing zero", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({
+        subscriptions: [
+          {
+            subscriptionId: "sub_noamount",
+            amount: null,
+            currency: null,
+            classification: "orphan",
+            action: "reported",
+          },
+          null,
+        ],
+      }),
+    );
+    expect(world.delivered[0].html).toContain("sub_noamount");
+    expect(world.delivered[0].html).not.toContain("0.00");
+  });
+
+  it("does not divide zero-decimal currencies", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({
+        subscriptions: [
+          {
+            subscriptionId: "sub_yen",
+            amount: 500,
+            currency: "jpy",
+            classification: "orphan",
+            action: "reported",
+          },
+        ],
+      }),
+    );
+    expect(world.delivered[0].html).toContain("500 JPY");
+  });
+
+  it("warns staff when the enforce circuit breaker tripped", async () => {
+    const world = new World();
+    await world.alert(orphanEvent({ mode: "enforce", breakerTripped: true }));
+    expect(world.delivered[0].html).toContain("canceled nothing");
+  });
+});
+
+describe("billing alert schema", () => {
+  /** Payloads shaped like each producer's reconciler sends them */
+  const fixtures: Record<string, Json> = {
+    "aether.billing.orphan_subscriptions_found": {
+      mode: "dry-run",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 8,
+      orphans: 1,
+      unmapped: 0,
+      canceled: 0,
+      errors: 0,
+      subscriptions: [
+        {
+          subscriptionId: "sub_a",
+          customerId: "cus_a",
+          status: "active",
+          amount: 2000,
+          currency: "usd",
+          interval: null,
+          classification: "orphan",
+          reason: "billing account closed",
+          action: "reported",
+        },
+      ],
+    },
+    "crystal.billing.orphan_subscriptions_found": {
+      mode: "enforce",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 0,
+      orphans: 1,
+      unmapped: 0,
+      canceled: 1,
+      errors: 0,
+      breakerTripped: false,
+      subscriptions: [
+        {
+          subscriptionId: "sub_c",
+          customerId: null,
+          connectedAccountId: "acct_c",
+          status: "past_due",
+          amount: null,
+          currency: null,
+          interval: null,
+          classification: "orphan",
+          reason: "creator workspace deleted",
+          action: "canceled",
+        },
+      ],
+    },
+    "halo.billing.orphan_subscriptions_found": {
+      mode: "dry-run",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 0,
+      orphans: 0,
+      unmapped: 0,
+      canceled: 0,
+      errors: 1,
+      subscriptions: [],
+      failures: [{ connectedAccountId: "acct_h", reason: "permission denied" }],
+    },
+  };
+
+  it("accepts every producer's payload under the worker's validator", async () => {
+    let rows: { name: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats(ajv);
+    for (const [type, payload] of Object.entries(fixtures)) {
+      const registered = rows.find((r) => r.name === type);
+      if (!registered) throw new Error(`${type} is not registered`);
+      const validate = ajv.compile(registered.payloadSchema);
+      expect({
+        type,
+        valid: validate(payload),
+        errors: validate.errors,
+      }).toEqual({ type, valid: true, errors: null });
+    }
+  });
+});

@@ -24,6 +24,93 @@ const schema = (
   additionalProperties: false,
 });
 
+/**
+ * Payload of `<product>.billing.orphan_subscriptions_found`, raised by each
+ * product's daily orphan subscription reconciler. Processor ids, amounts, and
+ * statuses only: no customer email or name
+ */
+const orphanSubscriptionsFoundSchema = () => {
+  const nullable = (type: "string" | "number", description: string) => ({
+    type: [type, "null"],
+    description,
+  });
+  return schema(
+    {
+      mode: {
+        type: "string",
+        enum: ["dry-run", "enforce"],
+        description: "Reconciler mode (dry-run reports only, enforce cancels)",
+      },
+      checkedAt: iso("When the reconciler ran"),
+      checked: num("Chargeable subscriptions checked"),
+      orphans: num("Subscriptions whose account or workspace was deleted"),
+      unmapped: num("Subscriptions whose customer maps to nothing known"),
+      canceled: num("Orphans canceled by this run (enforce mode only)"),
+      errors: num("Subscriptions skipped because a lookup failed"),
+      breakerTripped: bool(
+        "Enforce mode found too many orphans at once and canceled nothing",
+      ),
+      subscriptions: {
+        type: "array",
+        maxItems: 50,
+        description: "The flagged subscriptions, at most 50",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            subscriptionId: str("Processor subscription ID"),
+            customerId: nullable("string", "Processor customer ID"),
+            connectedAccountId: nullable(
+              "string",
+              "Connected account the subscription lives on, if any",
+            ),
+            status: str("Processor subscription status"),
+            amount: nullable(
+              "number",
+              "Amount per period in the smallest currency unit",
+            ),
+            currency: nullable("string", "ISO 4217 currency code"),
+            interval: nullable(
+              "string",
+              "Billing interval (day, week, month, year)",
+            ),
+            classification: {
+              type: "string",
+              enum: ["orphan", "unmapped"],
+              description: "Why the subscription was flagged",
+            },
+            reason: str("Why it was flagged"),
+            action: {
+              type: "string",
+              enum: ["reported", "canceled", "cancel_failed"],
+              description: "What the reconciler did",
+            },
+          },
+          required: ["subscriptionId", "classification", "action"],
+        },
+      },
+      failures: {
+        type: "array",
+        maxItems: 50,
+        description: "Lookups that failed (for example a connected account)",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            connectedAccountId: nullable(
+              "string",
+              "Connected account the lookup ran on, if any",
+            ),
+            reason: str("Why the lookup failed"),
+          },
+          required: ["reason"],
+        },
+      },
+    },
+    ["mode", "checkedAt", "orphans", "unmapped", "canceled", "errors"],
+  );
+};
+
 /** Platform events visible to all orgs */
 const publicEvents: Omit<InsertEventSchema, "organizationId" | "visibility">[] =
   [
@@ -753,6 +840,27 @@ const privateEvents: Omit<
       },
       ["entitlementId", "feature", "newLimit"],
     ),
+  },
+  {
+    name: "aether.billing.orphan_subscriptions_found",
+    source: "omni.aether",
+    description:
+      "Orphan subscription reconciler found subscriptions still charging with no live account or workspace",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
+  },
+  {
+    name: "crystal.billing.orphan_subscriptions_found",
+    source: "omni.crystal",
+    description:
+      "Orphan subscription reconciler found sponsorships still charging with no live creator or sponsor",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
+  },
+  {
+    name: "halo.billing.orphan_subscriptions_found",
+    source: "omni.halo",
+    description:
+      "Orphan subscription reconciler found buyer subscriptions still charging with no live store or buyer",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
   },
   // Arbor (git host)
   {
