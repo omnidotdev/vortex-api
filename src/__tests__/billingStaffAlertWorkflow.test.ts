@@ -11,6 +11,9 @@
 
 import { describe, expect, it } from "bun:test";
 
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
+
 import { seedEventSchemas } from "lib/db/seeds/eventSchema.seed";
 import {
   BILLING_ALERT_MAX_ROWS,
@@ -262,6 +265,153 @@ describe("billing-staff-alert-send", () => {
       const properties = registered.payloadSchema.properties as Json;
       const item = (properties.subscriptions as Json).items as Json;
       expect(Object.keys(item.properties as Json)).not.toContain("email");
+    }
+  });
+});
+
+describe("billing alert copy", () => {
+  it("says lookups were skipped when nothing was flagged", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({ orphans: 0, unmapped: 0, errors: 3, subscriptions: [] }),
+    );
+    expect(world.delivered[0].subject).toBe(
+      "[aether] orphan subscription check skipped 3 subscription(s) on lookup errors (dry run)",
+    );
+    expect(world.delivered[0].html).toContain("some lookups failed");
+  });
+
+  it("leaves an unknown amount blank instead of showing zero", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({
+        subscriptions: [
+          {
+            subscriptionId: "sub_noamount",
+            amount: null,
+            currency: null,
+            classification: "orphan",
+            action: "reported",
+          },
+          null,
+        ],
+      }),
+    );
+    expect(world.delivered[0].html).toContain("sub_noamount");
+    expect(world.delivered[0].html).not.toContain("0.00");
+  });
+
+  it("does not divide zero-decimal currencies", async () => {
+    const world = new World();
+    await world.alert(
+      orphanEvent({
+        subscriptions: [
+          {
+            subscriptionId: "sub_yen",
+            amount: 500,
+            currency: "jpy",
+            classification: "orphan",
+            action: "reported",
+          },
+        ],
+      }),
+    );
+    expect(world.delivered[0].html).toContain("500 JPY");
+  });
+
+  it("warns staff when the enforce circuit breaker tripped", async () => {
+    const world = new World();
+    await world.alert(orphanEvent({ mode: "enforce", breakerTripped: true }));
+    expect(world.delivered[0].html).toContain("canceled nothing");
+  });
+});
+
+describe("billing alert schema", () => {
+  /** Payloads shaped like each producer's reconciler sends them */
+  const fixtures: Record<string, Json> = {
+    "aether.billing.orphan_subscriptions_found": {
+      mode: "dry-run",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 8,
+      orphans: 1,
+      unmapped: 0,
+      canceled: 0,
+      errors: 0,
+      subscriptions: [
+        {
+          subscriptionId: "sub_a",
+          customerId: "cus_a",
+          status: "active",
+          amount: 2000,
+          currency: "usd",
+          interval: null,
+          classification: "orphan",
+          reason: "billing account closed",
+          action: "reported",
+        },
+      ],
+    },
+    "crystal.billing.orphan_subscriptions_found": {
+      mode: "enforce",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 0,
+      orphans: 1,
+      unmapped: 0,
+      canceled: 1,
+      errors: 0,
+      breakerTripped: false,
+      subscriptions: [
+        {
+          subscriptionId: "sub_c",
+          customerId: null,
+          connectedAccountId: "acct_c",
+          status: "past_due",
+          amount: null,
+          currency: null,
+          interval: null,
+          classification: "orphan",
+          reason: "creator workspace deleted",
+          action: "canceled",
+        },
+      ],
+    },
+    "halo.billing.orphan_subscriptions_found": {
+      mode: "dry-run",
+      checkedAt: "2026-11-30T12:00:00.000Z",
+      checked: 0,
+      orphans: 0,
+      unmapped: 0,
+      canceled: 0,
+      errors: 1,
+      subscriptions: [],
+      failures: [{ connectedAccountId: "acct_h", reason: "permission denied" }],
+    },
+  };
+
+  it("accepts every producer's payload under the worker's validator", async () => {
+    let rows: { name: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats(ajv);
+    for (const [type, payload] of Object.entries(fixtures)) {
+      const registered = rows.find((r) => r.name === type);
+      if (!registered) throw new Error(`${type} is not registered`);
+      const validate = ajv.compile(registered.payloadSchema);
+      expect({
+        type,
+        valid: validate(payload),
+        errors: validate.errors,
+      }).toEqual({ type, valid: true, errors: null });
     }
   });
 });
