@@ -47,6 +47,7 @@
     "includes": [
       "**",
       "!!src/generated",
+      "!!src/assets",
       "!!src/lib/db/drizzle",
       "!!src/data/integrations/catalog.json",
       "!!src/scripts",

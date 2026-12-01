@@ -1,3 +1,5 @@
+import { integrationIconPath } from "lib/integrations/icons";
+
 import type { AuthFields } from "../schema/integrationDefinition.table";
 
 /**
@@ -10,7 +12,7 @@ export const featuredIntegrationDefinitions = [
     name: "GitHub",
     description:
       "Connect to GitHub for repository management, issues, pull requests, and more.",
-    iconUrl: "https://cdn.simpleicons.org/github",
+    iconUrl: integrationIconPath("github"),
     category: "developer",
     authType: "oauth2",
     authFields: {
@@ -45,7 +47,7 @@ export const featuredIntegrationDefinitions = [
     name: "Discord",
     description:
       "Connect to Discord for sending messages, managing channels, and bot interactions.",
-    iconUrl: "https://cdn.simpleicons.org/discord",
+    iconUrl: integrationIconPath("discord"),
     category: "communication",
     authType: "oauth2",
     authFields: {
@@ -82,7 +84,7 @@ export const featuredIntegrationDefinitions = [
     name: "Slack",
     description:
       "Connect to Slack for messaging, channel management, and workflow automation.",
-    iconUrl: "https://svgl.app/library/slack.svg",
+    iconUrl: integrationIconPath("slack"),
     category: "communication",
     authType: "oauth2",
     authFields: {
@@ -118,7 +120,7 @@ export const featuredIntegrationDefinitions = [
     name: "Synapse",
     description:
       "Omni's AI gateway, the default provider for agent and model steps. One key for every supported model, with usage metered on your Omni account.",
-    iconUrl: "https://synapse.omni.dev/synapse-logo.svg",
+    iconUrl: integrationIconPath("synapse"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -152,7 +154,7 @@ export const featuredIntegrationDefinitions = [
     name: "OpenAI",
     description:
       "Connect to OpenAI for GPT models, DALL-E, embeddings, and more.",
-    iconUrl: "https://svgl.app/library/openai.svg",
+    iconUrl: integrationIconPath("openai"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -177,7 +179,7 @@ export const featuredIntegrationDefinitions = [
     id: "anthropic",
     name: "Anthropic",
     description: "Connect to Anthropic for Claude models and AI capabilities.",
-    iconUrl: "https://cdn.simpleicons.org/anthropic",
+    iconUrl: integrationIconPath("anthropic"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -204,7 +206,7 @@ export const featuredIntegrationDefinitions = [
     name: "Stripe",
     description:
       "Connect to Stripe for payments, subscriptions, and billing management.",
-    iconUrl: "https://cdn.simpleicons.org/stripe",
+    iconUrl: integrationIconPath("stripe"),
     category: "payments",
     authType: "api_key",
     authFields: {
@@ -231,7 +233,7 @@ export const featuredIntegrationDefinitions = [
     name: "Google Sheets",
     description:
       "Connect to Google Sheets for spreadsheet automation and data management.",
-    iconUrl: "https://cdn.simpleicons.org/googlesheets",
+    iconUrl: integrationIconPath("google"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -270,7 +272,7 @@ export const featuredIntegrationDefinitions = [
     name: "Resend",
     description:
       "Connect to Resend for sending transactional and marketing emails.",
-    iconUrl: "https://cdn.simpleicons.org/resend",
+    iconUrl: integrationIconPath("resend"),
     category: "email",
     authType: "api_key",
     authFields: {
@@ -304,7 +306,7 @@ export const featuredIntegrationDefinitions = [
     name: "SendGrid",
     description:
       "Connect to SendGrid for email delivery, templates, and analytics.",
-    iconUrl: "https://api.iconify.design/logos/sendgrid-icon.svg",
+    iconUrl: integrationIconPath("sendgrid"),
     category: "email",
     authType: "api_key",
     authFields: {
@@ -338,7 +340,7 @@ export const featuredIntegrationDefinitions = [
     id: "twilio",
     name: "Twilio",
     description: "Connect to Twilio for SMS, voice calls, and messaging.",
-    iconUrl: "https://svgl.app/library/twilio.svg",
+    iconUrl: integrationIconPath("twilio"),
     category: "sms",
     authType: "custom",
     authFields: {
@@ -380,7 +382,7 @@ export const featuredIntegrationDefinitions = [
     name: "Notion",
     description:
       "Connect to Notion for workspace automation, database management, and content sync.",
-    iconUrl: "https://cdn.simpleicons.org/notion",
+    iconUrl: integrationIconPath("notion"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -415,7 +417,7 @@ export const featuredIntegrationDefinitions = [
     name: "Airtable",
     description:
       "Connect to Airtable for database operations, automations, and data sync.",
-    iconUrl: "https://cdn.simpleicons.org/airtable",
+    iconUrl: integrationIconPath("airtable"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -450,7 +452,7 @@ export const featuredIntegrationDefinitions = [
     name: "Linear",
     description:
       "Connect to Linear for issue tracking, project management, and team workflows.",
-    iconUrl: "https://cdn.simpleicons.org/linear",
+    iconUrl: integrationIconPath("linear"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -483,7 +485,7 @@ export const featuredIntegrationDefinitions = [
     name: "Jira",
     description:
       "Connect to Jira for issue tracking, sprint management, and project automation.",
-    iconUrl: "https://cdn.simpleicons.org/jira",
+    iconUrl: integrationIconPath("jira"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -532,7 +534,7 @@ export const featuredIntegrationDefinitions = [
     name: "Asana",
     description:
       "Connect to Asana for task management, project tracking, and team collaboration.",
-    iconUrl: "https://cdn.simpleicons.org/asana",
+    iconUrl: integrationIconPath("asana"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -565,7 +567,7 @@ export const featuredIntegrationDefinitions = [
     name: "Trello",
     description:
       "Connect to Trello for board management, card automation, and team workflows.",
-    iconUrl: "https://cdn.simpleicons.org/trello",
+    iconUrl: integrationIconPath("trello"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -607,7 +609,7 @@ export const featuredIntegrationDefinitions = [
     name: "HubSpot",
     description:
       "Connect to HubSpot for CRM, marketing automation, and sales pipelines.",
-    iconUrl: "https://cdn.simpleicons.org/hubspot",
+    iconUrl: integrationIconPath("hubspot"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -641,7 +643,7 @@ export const featuredIntegrationDefinitions = [
     name: "Salesforce",
     description:
       "Connect to Salesforce for CRM automation, lead management, and sales workflows.",
-    iconUrl: "https://svgl.app/library/salesforce.svg",
+    iconUrl: integrationIconPath("salesforce"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -684,7 +686,7 @@ export const featuredIntegrationDefinitions = [
     name: "Mailchimp",
     description:
       "Connect to Mailchimp for email marketing, audience management, and campaigns.",
-    iconUrl: "https://cdn.simpleicons.org/mailchimp",
+    iconUrl: integrationIconPath("mailchimp"),
     category: "email",
     authType: "api_key",
     authFields: {
@@ -717,7 +719,7 @@ export const featuredIntegrationDefinitions = [
     name: "Telegram",
     description:
       "Connect to Telegram for bot messaging, channel management, and notifications.",
-    iconUrl: "https://cdn.simpleicons.org/telegram",
+    iconUrl: integrationIconPath("telegram"),
     category: "communication",
     authType: "api_key",
     authFields: {
@@ -750,7 +752,7 @@ export const featuredIntegrationDefinitions = [
     name: "Microsoft Teams",
     description:
       "Connect to Microsoft Teams for messaging, meetings, and team collaboration.",
-    iconUrl: "https://svgl.app/library/microsoft-teams.svg",
+    iconUrl: integrationIconPath("microsoft-teams"),
     category: "communication",
     authType: "oauth2",
     authFields: {
@@ -800,7 +802,7 @@ export const featuredIntegrationDefinitions = [
     name: "Zoom",
     description:
       "Connect to Zoom for meeting management, webinars, and video conferencing.",
-    iconUrl: "https://cdn.simpleicons.org/zoom",
+    iconUrl: integrationIconPath("zoom"),
     category: "communication",
     authType: "oauth2",
     authFields: {
@@ -849,7 +851,7 @@ export const featuredIntegrationDefinitions = [
     name: "Dropbox",
     description:
       "Connect to Dropbox for file storage, sync, and collaboration.",
-    iconUrl: "https://cdn.simpleicons.org/dropbox",
+    iconUrl: integrationIconPath("dropbox"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -882,7 +884,7 @@ export const featuredIntegrationDefinitions = [
     name: "Google Drive",
     description:
       "Connect to Google Drive for file management, sharing, and storage automation.",
-    iconUrl: "https://cdn.simpleicons.org/googledrive",
+    iconUrl: integrationIconPath("google-drive"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -917,7 +919,7 @@ export const featuredIntegrationDefinitions = [
     name: "Google Calendar",
     description:
       "Connect to Google Calendar for event management and scheduling automation.",
-    iconUrl: "https://cdn.simpleicons.org/googlecalendar",
+    iconUrl: integrationIconPath("google-calendar"),
     category: "productivity",
     authType: "oauth2",
     authFields: {
@@ -953,7 +955,7 @@ export const featuredIntegrationDefinitions = [
     name: "Shopify",
     description:
       "Connect to Shopify for e-commerce automation, orders, and inventory management.",
-    iconUrl: "https://cdn.simpleicons.org/shopify",
+    iconUrl: integrationIconPath("shopify"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -995,7 +997,7 @@ export const featuredIntegrationDefinitions = [
     name: "WordPress",
     description:
       "Connect to WordPress for content management, posts, and site automation.",
-    iconUrl: "https://cdn.simpleicons.org/wordpress",
+    iconUrl: integrationIconPath("wordpress"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -1045,7 +1047,7 @@ export const featuredIntegrationDefinitions = [
     id: "firebase",
     name: "Firebase",
     description: "Connect to Firebase for database, auth, and cloud functions.",
-    iconUrl: "https://cdn.simpleicons.org/firebase",
+    iconUrl: integrationIconPath("firebase"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1079,7 +1081,7 @@ export const featuredIntegrationDefinitions = [
     name: "Supabase",
     description:
       "Connect to Supabase for database, auth, and real-time subscriptions.",
-    iconUrl: "https://cdn.simpleicons.org/supabase",
+    iconUrl: integrationIconPath("supabase"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1120,7 +1122,7 @@ export const featuredIntegrationDefinitions = [
     name: "AWS S3",
     description:
       "Connect to AWS S3 for file storage, uploads, and bucket management.",
-    iconUrl: "https://api.iconify.design/logos:aws-s3.svg",
+    iconUrl: integrationIconPath("aws-s3"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1171,7 +1173,7 @@ export const featuredIntegrationDefinitions = [
     name: "MongoDB",
     description:
       "Connect to MongoDB for database operations and document management.",
-    iconUrl: "https://cdn.simpleicons.org/mongodb",
+    iconUrl: integrationIconPath("mongodb"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1205,7 +1207,7 @@ export const featuredIntegrationDefinitions = [
     id: "postgresql",
     name: "PostgreSQL",
     description: "Connect to PostgreSQL for database queries and management.",
-    iconUrl: "https://cdn.simpleicons.org/postgresql",
+    iconUrl: integrationIconPath("postgresql"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1239,7 +1241,7 @@ export const featuredIntegrationDefinitions = [
     name: "Mistral AI",
     description:
       "Connect to Mistral AI for language models and AI capabilities.",
-    iconUrl: "https://cdn.simpleicons.org/mistralai",
+    iconUrl: integrationIconPath("mistral"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -1271,7 +1273,7 @@ export const featuredIntegrationDefinitions = [
     id: "groq",
     name: "Groq",
     description: "Connect to Groq for ultra-fast LLM inference.",
-    iconUrl: "https://svgl.app/library/groq.svg",
+    iconUrl: integrationIconPath("groq"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -1303,7 +1305,7 @@ export const featuredIntegrationDefinitions = [
     id: "perplexity",
     name: "Perplexity",
     description: "Connect to Perplexity for AI-powered search and research.",
-    iconUrl: "https://cdn.simpleicons.org/perplexity",
+    iconUrl: integrationIconPath("perplexity"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -1335,7 +1337,7 @@ export const featuredIntegrationDefinitions = [
     id: "replicate",
     name: "Replicate",
     description: "Connect to Replicate for running ML models in the cloud.",
-    iconUrl: "https://cdn.simpleicons.org/replicate",
+    iconUrl: integrationIconPath("replicate"),
     category: "ai",
     authType: "api_key",
     authFields: {
@@ -1368,7 +1370,7 @@ export const featuredIntegrationDefinitions = [
     name: "Sentry",
     description:
       "Connect to Sentry for error tracking and performance monitoring.",
-    iconUrl: "https://cdn.simpleicons.org/sentry",
+    iconUrl: integrationIconPath("sentry"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1409,7 +1411,7 @@ export const featuredIntegrationDefinitions = [
     name: "Datadog",
     description:
       "Connect to Datadog for monitoring, logging, and observability.",
-    iconUrl: "https://cdn.simpleicons.org/datadog",
+    iconUrl: integrationIconPath("datadog"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1458,7 +1460,7 @@ export const featuredIntegrationDefinitions = [
     name: "PagerDuty",
     description:
       "Connect to PagerDuty for incident management and on-call scheduling.",
-    iconUrl: "https://cdn.simpleicons.org/pagerduty",
+    iconUrl: integrationIconPath("pagerduty"),
     category: "developer",
     authType: "api_key",
     authFields: {
@@ -1491,7 +1493,7 @@ export const featuredIntegrationDefinitions = [
     name: "ClickUp",
     description:
       "Connect to ClickUp for task management and project collaboration.",
-    iconUrl: "https://cdn.simpleicons.org/clickup",
+    iconUrl: integrationIconPath("clickup"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -1524,7 +1526,7 @@ export const featuredIntegrationDefinitions = [
     name: "Monday.com",
     description:
       "Connect to Monday.com for work management and team collaboration.",
-    iconUrl: "https://api.iconify.design/logos:monday-icon.svg",
+    iconUrl: integrationIconPath("monday"),
     category: "productivity",
     authType: "api_key",
     authFields: {
@@ -1557,7 +1559,7 @@ export const featuredIntegrationDefinitions = [
     name: "Zendesk",
     description:
       "Connect to Zendesk for customer support and ticketing automation.",
-    iconUrl: "https://cdn.simpleicons.org/zendesk",
+    iconUrl: integrationIconPath("zendesk"),
     category: "communication",
     authType: "api_key",
     authFields: {
@@ -1606,7 +1608,7 @@ export const featuredIntegrationDefinitions = [
     id: "intercom",
     name: "Intercom",
     description: "Connect to Intercom for customer messaging and support.",
-    iconUrl: "https://cdn.simpleicons.org/intercom",
+    iconUrl: integrationIconPath("intercom"),
     category: "communication",
     authType: "api_key",
     authFields: {
