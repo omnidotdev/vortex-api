@@ -1,0 +1,290 @@
+/**
+ * Entitlement events must drop exactly the cache entries the billing provider
+ * keeps for the affected workspace. The real Aether provider is used (only
+ * Aether's HTTP API is faked) so the test exercises the provider's own cache
+ * keys, which is where a mismatch would hide
+ */
+
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { createHmac } from "node:crypto";
+
+import { createBillingProvider } from "@omnidotdev/providers/billing";
+
+const SECRET = "test-billing-webhook-secret";
+const AETHER_URL = "http://aether.test";
+
+const ORG_A = "org-a";
+const ORG_B = "org-b";
+const ACCOUNT_A = "billing-account-a";
+const ACCOUNT_B = "billing-account-b";
+
+const billingAccounts: Record<string, string> = {
+  [ORG_A]: ACCOUNT_A,
+  [ORG_B]: ACCOUNT_B,
+};
+
+/** Tier Aether currently reports per workspace */
+const tiers: Record<string, string> = {};
+
+/** Aether entitlement fetches per workspace */
+const fetches: Record<string, number> = {};
+
+const realFetch = globalThis.fetch;
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin !== AETHER_URL) return realFetch(input, init);
+
+  // /entitlements/:appId/:entityType/:entityId
+  const [, , appId, entityType, entityId = ""] = url.pathname.split("/");
+  fetches[entityId] = (fetches[entityId] ?? 0) + 1;
+
+  return Response.json({
+    billingAccountId: billingAccounts[entityId],
+    entityType,
+    entityId,
+    appId,
+    entitlementVersion: 1,
+    entitlements: [{ featureKey: "tier", value: tiers[entityId] }],
+  });
+}) as typeof fetch;
+
+const realEnvConfig = await import("lib/config/env.config");
+mock.module("lib/config/env.config", () => ({
+  ...realEnvConfig,
+  BILLING_WEBHOOK_SECRET: SECRET,
+}));
+
+const { createEntitlementsResolver, tierOf } = await import(
+  "lib/entitlements/resolve"
+);
+const { createEntitlementsWebhook } = await import("lib/entitlements/webhooks");
+
+afterAll(() => {
+  globalThis.fetch = realFetch;
+  mock.restore();
+});
+
+const resolver = createEntitlementsResolver({
+  billing: createBillingProvider({
+    provider: "aether",
+    baseUrl: AETHER_URL,
+    serviceApiKey: "test-service-key",
+    appId: "vortex",
+  }),
+  appId: "vortex",
+});
+
+/** Billing accounts recorded per delivery, with the workspaces given */
+const synced: Array<[string, string[]]> = [];
+
+/** Audit events published per delivery */
+const published: unknown[] = [];
+
+const webhook = createEntitlementsWebhook({
+  invalidate: resolver.invalidate,
+  syncBillingAccount: async (billingAccountId, organizationIds) => {
+    synced.push([billingAccountId, organizationIds]);
+  },
+  publish: async (event) => {
+    published.push(event);
+  },
+});
+
+const tierFor = async (organizationId: string) =>
+  tierOf(await resolver.resolve(organizationId), "vortex");
+
+const send = (body: unknown, signature?: string | null) => {
+  const raw = typeof body === "string" ? body : JSON.stringify(body);
+
+  return webhook.handle(
+    new Request("http://localhost/entitlements", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(signature === null
+          ? {}
+          : {
+              "x-billing-signature":
+                signature ??
+                createHmac("sha256", SECRET).update(raw).digest("hex"),
+            }),
+      },
+      body: raw,
+    }),
+  );
+};
+
+/** A Vortex envelope delivery of an Aether entitlement event */
+const envelope = (data: Record<string, unknown>, type = "updated") => ({
+  specversion: "1.0",
+  id: crypto.randomUUID(),
+  type: `aether.entitlement.${type}`,
+  source: "omni.aether",
+  time: new Date().toISOString(),
+  // The platform org that emitted the event, never the customer workspace
+  organizationid: ORG_B,
+  data: { appId: "vortex", featureKey: "tier", version: 2, ...data },
+});
+
+/** The flat shape the envelope-mode subscription transform delivers */
+const transformed = (billingAccountId: string, type = "updated") => ({
+  eventType: `entitlement.${type}`,
+  entityType: "billingAccount",
+  entityId: billingAccountId,
+  productId: "vortex",
+  featureKey: "tier",
+  value: "team",
+  version: 2,
+  timestamp: new Date().toISOString(),
+  billingAccountId,
+});
+
+beforeEach(async () => {
+  tiers[ORG_A] = "pro";
+  tiers[ORG_B] = "pro";
+
+  // Warm both workspaces' caches
+  await tierFor(ORG_A);
+  await tierFor(ORG_B);
+
+  fetches[ORG_A] = 0;
+  fetches[ORG_B] = 0;
+  synced.length = 0;
+  published.length = 0;
+});
+
+const expectRefetched = async (expected: Record<string, number>) => {
+  await tierFor(ORG_A);
+  await tierFor(ORG_B);
+  expect(fetches).toMatchObject(expected);
+};
+
+const expectNothingRefetched = async () => {
+  await expectRefetched({ [ORG_A]: 0, [ORG_B]: 0 });
+  expect(synced).toEqual([]);
+};
+
+describe("entitlement events invalidate cached plan limits", () => {
+  test("serves repeat reads from the cache", async () => {
+    await expectNothingRefetched();
+  });
+
+  test("an envelope for a workspace's billing account refetches only that workspace", async () => {
+    tiers[ORG_A] = "team";
+    tiers[ORG_B] = "team";
+
+    const res = await send(envelope({ billingAccountId: ACCOUNT_A }));
+    expect(res.status).toBe(200);
+
+    expect(await tierFor(ORG_A)).toBe("team");
+    expect(fetches[ORG_A]).toBe(1);
+
+    // Unrelated workspace keeps its cached (old) plan
+    expect(await tierFor(ORG_B)).toBe("pro");
+    expect(fetches[ORG_B]).toBe(0);
+
+    // The billing account lands on the dropped workspace only
+    expect(synced).toEqual([[ACCOUNT_A, [ORG_A]]]);
+    expect(published).toHaveLength(1);
+  });
+
+  test("the envelope-mode transform shape refetches only that workspace", async () => {
+    const res = await send(transformed(ACCOUNT_B, "deleted"));
+    expect(res.status).toBe(200);
+
+    await expectRefetched({ [ORG_A]: 0, [ORG_B]: 1 });
+    expect(synced).toEqual([[ACCOUNT_B, [ORG_B]]]);
+  });
+
+  test("the data-mode transform shape (no eventType) still refetches", async () => {
+    const { eventType: _untyped, ...flat } = transformed(ACCOUNT_A);
+    const res = await send(flat);
+    expect(res.status).toBe(200);
+
+    await expectRefetched({ [ORG_A]: 1, [ORG_B]: 0 });
+  });
+
+  test("an event naming the workspace invalidates it directly", async () => {
+    await send(envelope({ billingAccountId: "unseen", organizationId: ORG_B }));
+
+    await expectRefetched({ [ORG_A]: 0, [ORG_B]: 1 });
+    expect(synced).toEqual([["unseen", [ORG_B]]]);
+  });
+
+  test("a plan change also forgets the plan kept for an Aether outage", async () => {
+    let up = true;
+    const plan = {
+      billingAccountId: ACCOUNT_A,
+      entitlements: [{ featureKey: "tier", value: "team" }],
+    } as never;
+    const outage = createEntitlementsResolver({
+      billing: {
+        getEntitlementsResult: async () =>
+          up
+            ? { status: "success", data: plan }
+            : { status: "unavailable", error: "down" },
+        invalidateCache: () => {},
+      },
+      appId: "vortex",
+    });
+
+    await outage.resolve(ORG_A);
+    up = false;
+    expect(await outage.resolve(ORG_A)).toBe(plan);
+
+    // Aether is now down: the pre-change plan must not be served
+    expect(outage.invalidate({ billingAccountId: ACCOUNT_A })).toEqual([ORG_A]);
+    expect(await outage.resolve(ORG_A)).toBeNull();
+  });
+});
+
+describe("ignored entitlement events keep every cache", () => {
+  test("rejects an unsigned event", async () => {
+    const res = await send(envelope({ billingAccountId: ACCOUNT_A }), null);
+    expect(res.status).toBe(401);
+    await expectNothingRefetched();
+  });
+
+  test("rejects a forged signature", async () => {
+    const res = await send(
+      envelope({ billingAccountId: ACCOUNT_A }),
+      "0".repeat(64),
+    );
+    expect(res.status).toBe(401);
+    await expectNothingRefetched();
+  });
+
+  test("rejects a body that is not JSON", async () => {
+    const res = await send("{not json");
+    expect(res.status).toBe(400);
+    await expectNothingRefetched();
+  });
+
+  test.each([
+    ["an array", [ACCOUNT_A]],
+    ["a JSON string", JSON.stringify(ACCOUNT_A)],
+    ["an empty object", {}],
+    ["no ids", envelope({ billingAccountId: undefined })],
+    ["blank ids", envelope({ billingAccountId: "", organizationId: "" })],
+    ["a non-string id", envelope({ billingAccountId: { id: ACCOUNT_A } })],
+  ])("ignores %s", async (_label, body) => {
+    const res = await send(body);
+    expect(res.status).toBe(200);
+    await expectNothingRefetched();
+    expect(published).toEqual([]);
+  });
+
+  test("ignores another product's entitlements", async () => {
+    await send(envelope({ billingAccountId: ACCOUNT_A, appId: "runa" }));
+    await expectNothingRefetched();
+  });
+
+  test("ignores events that are not entitlement changes", async () => {
+    await send({
+      ...envelope({ billingAccountId: ACCOUNT_A }),
+      type: "aether.subscription.changed",
+    });
+    await expectNothingRefetched();
+  });
+});

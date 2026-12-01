@@ -301,18 +301,8 @@ export async function reserveExecutions(
 }
 
 /**
- * Invalidate cached entitlements for an organization.
- * Called from webhook handlers when entitlements change.
+ * Drop the cached entitlements of the workspaces an entitlement change names,
+ * so their next limit check refetches them from Aether.
+ * @returns The workspaces whose entitlements were dropped.
  */
-export function invalidateCache(pattern: string): void {
-  // Extract entity info from pattern for provider cache invalidation
-  // Patterns: "organization:orgId:*" or "organization:orgId"
-  const parts = pattern.replace(/:\*$/, "").split(":");
-  if (parts.length >= 2) {
-    billing.invalidateCache?.(parts[0], parts[1]);
-    if (parts[0] === "organization") resolver.forget(parts[1]);
-  } else {
-    billing.clearCache?.();
-    resolver.forget();
-  }
-}
+export const invalidateEntitlements = resolver.invalidate;
