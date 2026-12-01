@@ -32,6 +32,7 @@ import {
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
+  MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,
@@ -277,6 +278,35 @@ export const consentSourcesSubscriptions = ({
     },
   ];
 };
+
+/**
+ * Deliver Herald unsubscribes to Mantle, the source of truth for people: an
+ * opt-out from a Mantle-backed audience (`audienceSource: "mantle"`) withdraws
+ * that person's email consent, so every Mantle-backed audience leaves them out.
+ * mantle-api ignores opt-outs from Herald's own audiences.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HERALD_EVENTS_WEBHOOK_SECRET, which
+ * must equal mantle-api's HERALD_EVENTS_WEBHOOK_SECRET. payloadMode "envelope"
+ * so mantle-api reads the CloudEvents type and data directly
+ */
+export const mantleHeraldOptOutSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-herald-unsubscribe",
+  description:
+    "Deliver herald.contact.unsubscribed to mantle-api to withdraw a Mantle person's email consent",
+  sourcePattern: "omni.herald",
+  typePattern: "herald.contact.unsubscribed",
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
 
 /**
  * JSONata transform: Aether entitlement CloudEvent envelope to the flat billing
@@ -1007,6 +1037,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "OMNI_API_URL / CONSENT_SOURCES_WEBHOOK_SECRET not set, marketing consent source (sign-up opt-in, email unsubscribe) delivery disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_HERALD_EVENTS_WEBHOOK_SECRET) {
+    subscriptions.push(
+      mantleHeraldOptOutSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe disabled",
     );
   }
 

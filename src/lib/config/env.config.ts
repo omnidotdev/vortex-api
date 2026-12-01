@@ -157,6 +157,12 @@ const HALO_IDP_WEBHOOK_SECRET = process.env.HALO_IDP_WEBHOOK_SECRET;
 const SIGNET_API_URL = process.env.SIGNET_API_URL;
 const SIGNET_IDP_WEBHOOK_SECRET = process.env.SIGNET_IDP_WEBHOOK_SECRET;
 const MYFI_API_URL = process.env.MYFI_API_URL;
+// Mantle people consent: Vortex delivers herald.contact.unsubscribed to
+// mantle-api's /webhooks/herald-events, which withdraws the email consent of a
+// person who left a Mantle-backed audience. The secret must equal mantle-api's
+// HERALD_EVENTS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
+const MANTLE_HERALD_EVENTS_WEBHOOK_SECRET =
+  process.env.MANTLE_HERALD_EVENTS_WEBHOOK_SECRET;
 const MYFI_IDP_WEBHOOK_SECRET = process.env.MYFI_IDP_WEBHOOK_SECRET;
 const MANTLE_API_URL = process.env.MANTLE_API_URL;
 const MANTLE_IDP_WEBHOOK_SECRET = process.env.MANTLE_IDP_WEBHOOK_SECRET;
@@ -419,6 +425,8 @@ export {
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
+  // Mantle consent withdrawal on Herald unsubscribes
+  MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
   // Herald marketing_email opt-out delivery
   MARKETING_CONSENT_WEBHOOK_SECRET,
