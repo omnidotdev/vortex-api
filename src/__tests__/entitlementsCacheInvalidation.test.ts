@@ -5,7 +5,15 @@
  * keys, which is where a mismatch would hide
  */
 
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 import { createHmac } from "node:crypto";
 
 import { createBillingProvider } from "@omnidotdev/providers/billing";
@@ -59,6 +67,7 @@ const { createEntitlementsResolver, tierOf } = await import(
   "lib/entitlements/resolve"
 );
 const { createEntitlementsWebhook } = await import("lib/entitlements/webhooks");
+const { default: logger } = await import("lib/logger");
 
 afterAll(() => {
   globalThis.fetch = realFetch;
@@ -234,8 +243,49 @@ describe("entitlement events invalidate cached plan limits", () => {
     expect(await outage.resolve(ORG_A)).toBe(plan);
 
     // Aether is now down: the pre-change plan must not be served
-    expect(outage.invalidate({ billingAccountId: ACCOUNT_A })).toEqual([ORG_A]);
+    expect(outage.invalidate({ billingAccountId: ACCOUNT_A })).toEqual({
+      workspaces: [ORG_A],
+      cleared: 1,
+    });
     expect(await outage.resolve(ORG_A)).toBeNull();
+  });
+});
+
+describe("the cleared-entries log line", () => {
+  /** Capture what the handler logs while sending */
+  const logged = async (sending: () => Promise<unknown>) => {
+    const info = spyOn(logger, "info").mockImplementation(() => logger);
+    try {
+      await sending();
+      return info.mock.calls
+        .map(([message]) => String(message))
+        .filter((line) => line.startsWith("Entitlement "));
+    } finally {
+      info.mockRestore();
+    }
+  };
+
+  test("counts the live cached entries a change removed", async () => {
+    expect(
+      await logged(() => send(envelope({ billingAccountId: ACCOUNT_A }))),
+    ).toEqual([
+      "Entitlement entitlement.updated cleared 1 cached limit entries for 1 workspace(s)",
+    ]);
+
+    // The entry is gone, so a repeat clears nothing
+    expect(
+      await logged(() => send(envelope({ billingAccountId: ACCOUNT_A }))),
+    ).toEqual([
+      "Entitlement entitlement.updated cleared 0 cached limit entries for 1 workspace(s)",
+    ]);
+  });
+
+  test("an account never read here clears nothing", async () => {
+    expect(
+      await logged(() => send(envelope({ billingAccountId: "never-read" }))),
+    ).toEqual([
+      "Entitlement entitlement.updated cleared 0 cached limit entries for 0 workspace(s)",
+    ]);
   });
 });
 

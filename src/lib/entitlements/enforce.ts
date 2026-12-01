@@ -11,7 +11,7 @@
 import { SafeError } from "postgraphile/grafast";
 
 import { hasBilling } from "lib/config/env.config";
-import { billing } from "lib/providers";
+import { ENTITLEMENTS_CACHE_TTL_MS, billing } from "lib/providers";
 import { FEATURE_KEYS } from "./constants";
 import {
   UNLIMITED,
@@ -69,7 +69,11 @@ const DEFAULT_LIMITS: DefaultLimits = {
   },
 };
 
-const resolver = createEntitlementsResolver({ billing, appId: APP_ID });
+const resolver = createEntitlementsResolver({
+  billing,
+  appId: APP_ID,
+  cacheTtlMs: ENTITLEMENTS_CACHE_TTL_MS,
+});
 
 /** Collaborators for entitlement reads, injectable in tests */
 interface EntitlementDeps {
@@ -303,6 +307,7 @@ export async function reserveExecutions(
 /**
  * Drop the cached entitlements of the workspaces an entitlement change names,
  * so their next limit check refetches them from Aether.
- * @returns The workspaces whose entitlements were dropped.
+ * @returns The workspaces dropped, and how many live cached entries that
+ * removed.
  */
 export const invalidateEntitlements = resolver.invalidate;

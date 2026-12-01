@@ -32,6 +32,9 @@ export type DefaultLimits = Record<string, Partial<Record<Tier, number>>>;
 /** Upper bound on remembered workspaces so the map cannot grow without bound */
 const MAX_REMEMBERED = 10_000;
 
+/** The billing provider's own default entitlements cache TTL */
+const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
+
 /**
  * Parse a raw entitlement value into a numeric limit.
  *
@@ -122,11 +125,43 @@ export interface EntitlementChangeTarget {
 export const createEntitlementsResolver = ({
   billing,
   appId,
+  cacheTtlMs = DEFAULT_CACHE_TTL_MS,
 }: {
   billing: Pick<BillingProvider, "getEntitlementsResult" | "invalidateCache">;
   appId: string;
+  /** How long the billing provider caches an answer */
+  cacheTtlMs?: number;
 }) => {
   const lastKnownGood = new Map<string, EntitlementsResponse>();
+
+  /**
+   * Answers the billing provider currently caches, mirrored per workspace, so
+   * a clear can count the live entries it removed when the installed provider
+   * returns no count. A fresh fetch returns a new object while a cache hit
+   * returns the cached one, so a new object marks a new cache entry
+   */
+  const cachedAnswers = new Map<
+    string,
+    { answer: EntitlementsResponse; expiresAt: number }
+  >();
+
+  const mirrorCachedAnswer = (
+    organizationId: string,
+    answer: EntitlementsResponse,
+  ) => {
+    if (cachedAnswers.get(organizationId)?.answer === answer) return;
+
+    cachedAnswers.delete(organizationId);
+    cachedAnswers.set(organizationId, {
+      answer,
+      expiresAt: Date.now() + cacheTtlMs,
+    });
+
+    if (cachedAnswers.size > MAX_REMEMBERED) {
+      const oldest = cachedAnswers.keys().next().value;
+      if (oldest !== undefined) cachedAnswers.delete(oldest);
+    }
+  };
 
   /**
    * Workspaces seen per Aether billing account. An entitlement event names
@@ -176,6 +211,7 @@ export const createEntitlementsResolver = ({
     }
 
     if (result.status === "success") {
+      mirrorCachedAnswer(organizationId, result.data);
       recordBillingAccount(organizationId, result.data.billingAccountId);
 
       // Re-insert so the map stays ordered by recency for eviction
@@ -203,17 +239,36 @@ export const createEntitlementsResolver = ({
     else lastKnownGood.clear();
   };
 
+  /** Drop a workspace's cached entitlements, returning the live entries removed */
+  const clearCachedEntitlements = (organizationId: string): number => {
+    const mirrored = cachedAnswers.get(organizationId);
+    cachedAnswers.delete(organizationId);
+    lastKnownGood.delete(organizationId);
+
+    const removed: unknown = billing.invalidateCache?.(
+      "organization",
+      organizationId,
+    );
+
+    // A provider that predates the count returns nothing, so the mirror
+    // stands in
+    if (typeof removed === "number") return removed;
+
+    return mirrored && Date.now() <= mirrored.expiresAt ? 1 : 0;
+  };
+
   /**
    * Drop the cached and remembered entitlements of the workspaces an
    * entitlement change names: the workspace itself, and every workspace read
    * under its billing account, so the next limit check refetches them from
    * Aether. An account never read here has nothing cached to drop.
-   * @returns The workspaces whose entitlements were dropped.
+   * @returns The workspaces dropped, and how many live cached entries that
+   * removed.
    */
   const invalidate = ({
     organizationId,
     billingAccountId,
-  }: EntitlementChangeTarget): string[] => {
+  }: EntitlementChangeTarget): { workspaces: string[]; cleared: number } => {
     const dropped = new Set<string>();
 
     if (organizationId) dropped.add(organizationId);
@@ -223,12 +278,11 @@ export const createEntitlementsResolver = ({
       ) ?? [])
         dropped.add(workspace);
 
-    for (const workspace of dropped) {
-      billing.invalidateCache?.("organization", workspace);
-      lastKnownGood.delete(workspace);
-    }
+    let cleared = 0;
+    for (const workspace of dropped)
+      cleared += clearCachedEntitlements(workspace);
 
-    return [...dropped];
+    return { workspaces: [...dropped], cleared };
   };
 
   return { resolve, forget, invalidate };

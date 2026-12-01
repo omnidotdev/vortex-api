@@ -155,7 +155,10 @@ const verifySignature = (
 
 /** Collaborators of the entitlements webhook, injectable in tests */
 interface EntitlementsWebhookDeps {
-  invalidate?: (change: EntitlementChangeTarget) => string[];
+  invalidate?: (change: EntitlementChangeTarget) => {
+    workspaces: string[];
+    cleared: number;
+  };
   syncBillingAccount?: (
     billingAccountId: string,
     organizationIds: string[],
@@ -241,15 +244,14 @@ export const createEntitlementsWebhook = ({
         } else if (!change.productId || change.productId === APP_ID) {
           // Another product's entitlements leave Vortex limits untouched, so
           // only a Vortex (or unnamed) product drops the cache
-          const dropped = invalidate(change);
+          const { workspaces, cleared } = invalidate(change);
 
-          logger.info("Entitlement change dropped cached workspace limits", {
-            eventType: change.eventType,
-            workspaces: dropped.length,
-          });
+          logger.info(
+            `Entitlement ${change.eventType} cleared ${cleared} cached limit entries for ${workspaces.length} workspace(s)`,
+          );
 
           if (change.billingAccountId)
-            await syncAccount(change.billingAccountId, dropped);
+            await syncAccount(change.billingAccountId, workspaces);
         }
 
         set.status = 200;
