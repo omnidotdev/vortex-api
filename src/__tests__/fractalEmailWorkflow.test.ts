@@ -19,6 +19,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import {
+  EMAIL_SUPPRESSION_KEY_REJECTED,
   FRACTAL_EMAIL_CATEGORIES,
   SEND_FRACTAL_EMAIL_TIMEOUT_MS,
   SUPPRESSION_LOOKUP_WINDOW_MS,
@@ -539,6 +540,167 @@ describe("fractal-email-send suppression check", () => {
 
     expect(result).toEqual({ sent: 0, reason: "unknown event type" });
     expect(mailroom.lookups).toHaveLength(0);
+  });
+});
+
+type FlowStep = {
+  id: string;
+  type: string;
+  next?: string;
+  condition?: { expression: string; trueBranch: string; falseBranch: string };
+  event?: { operation: string; eventName: string; payload: Json };
+};
+
+const flowStep = (id: string) =>
+  (def?.definition.steps as FlowStep[] | undefined)?.find((s) => s.id === id);
+
+/**
+ * Resolve a whole `{{ steps['id'].output.field }}` template the way the
+ * worker does: to the raw value, or "" when the field is absent
+ */
+const resolveTemplate = (template: unknown, outputs: Record<string, Json>) => {
+  const match = String(template).match(
+    /^\{\{\s*steps\['([^']+)'\]\.output\.(\w+)\s*\}\}$/,
+  );
+  if (!match) throw new Error(`not a step output template: ${template}`);
+  return outputs[match[1]]?.[match[2]] ?? "";
+};
+
+/**
+ * Run the send step, then the condition and event steps after it, and return
+ * the event the workflow would publish (null when it raises none)
+ */
+const runToAlert = async (mailroom: Mailroom, input: Json = {}) => {
+  const result = await mailroom.send(input);
+  const outputs = { "send-emails": result };
+  const check = flowStep("check-key-rejected");
+  const next = resolveTemplate(check?.condition?.expression, outputs)
+    ? check?.condition?.trueBranch
+    : check?.condition?.falseBranch;
+  if (next !== "alert-key-rejected") return { result, event: null };
+  const emit = flowStep("alert-key-rejected")?.event;
+  const payload = Object.fromEntries(
+    Object.entries(emit?.payload ?? {}).map(([key, value]) => [
+      key,
+      resolveTemplate(value, outputs),
+    ]),
+  );
+  return { result, event: { type: emit?.eventName, data: payload } };
+};
+
+describe("fractal-email-send suppression key alert", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
+  it("runs after the sends, and only branches to the alert", () => {
+    expect(flowStep("send-emails")?.next).toBe("check-key-rejected");
+    expect(flowStep("check-key-rejected")?.condition).toMatchObject({
+      trueBranch: "alert-key-rejected",
+      falseBranch: "end",
+    });
+    expect(flowStep("alert-key-rejected")).toMatchObject({
+      type: "event",
+      next: "end",
+      event: { operation: "emit", eventName: EMAIL_SUPPRESSION_KEY_REJECTED },
+    });
+  });
+
+  it("raises the alert when the lookup key is refused (401 or 403)", async () => {
+    for (const status of [401, 403]) {
+      const mailroom = new Mailroom();
+      mailroom.lookupStatuses = [status];
+      spyOn(console, "warn").mockImplementation(() => {});
+
+      const { result, event } = await runToAlert(mailroom);
+
+      // Still sent, relying on Herald, and not retried
+      expect(result.sent).toBe(2);
+      expect(result.suppressionCheck).toBe("unavailable");
+      expect(mailroom.lookups).toHaveLength(1);
+      expect(result.suppressionRefused).toBe(status);
+      expect(event).toEqual({
+        type: EMAIL_SUPPRESSION_KEY_REJECTED,
+        data: { status },
+      });
+      mock.restore();
+    }
+  });
+
+  it("raises it when a later batch is refused", async () => {
+    const mailroom = new Mailroom();
+    mailroom.lookupStatuses = [0, 403];
+    spyOn(console, "warn").mockImplementation(() => {});
+    spyOn(console, "log").mockImplementation(() => {});
+    const recipients = Array.from(
+      { length: MAX_EMAIL_SUPPRESSION_LOOKUP + 1 },
+      (_, i) => `user${i}@acme.test`,
+    );
+
+    const { event } = await runToAlert(mailroom, { recipients });
+
+    expect(event?.data).toEqual({ status: 403 });
+  });
+
+  it("carries no address and no key in the event", async () => {
+    const mailroom = new Mailroom();
+    mailroom.lookupStatuses = [401];
+    spyOn(console, "warn").mockImplementation(() => {});
+
+    const { event } = await runToAlert(mailroom);
+
+    expect(Object.keys(event?.data ?? {})).toEqual(["status"]);
+    const raw = JSON.stringify(event);
+    expect(raw).not.toContain("@");
+    expect(raw).not.toContain(LOOKUP_KEY);
+    expect(raw).not.toContain("herald-key");
+    expect(raw).not.toContain("render-secret");
+    // The emitted payload reads only the step's refused status, never the env
+    expect(
+      JSON.stringify(flowStep("alert-key-rejected")?.event?.payload),
+    ).not.toContain("env.");
+  });
+
+  it("raises nothing for an outage, a rollout, another refusal, or an unreadable answer", async () => {
+    for (const downStatus of [404, 429, 500, 503, "network"] as const) {
+      const mailroom = new Mailroom();
+      mailroom.downUntil = Number.POSITIVE_INFINITY;
+      mailroom.downStatus = downStatus;
+      spyOn(console, "warn").mockImplementation(() => {});
+
+      const { result, event } = await runToAlert(mailroom);
+
+      expect(result.suppressionCheck).toBe("unavailable");
+      expect(result).not.toHaveProperty("suppressionRefused");
+      expect(event).toBeNull();
+      mock.restore();
+    }
+    for (const setup of [
+      (m: Mailroom) => {
+        m.lookupStatuses = [400];
+      },
+      (m: Mailroom) => {
+        m.lookupBody = {};
+      },
+    ]) {
+      const mailroom = new Mailroom();
+      setup(mailroom);
+      spyOn(console, "warn").mockImplementation(() => {});
+
+      const { event } = await runToAlert(mailroom);
+
+      expect(event).toBeNull();
+      mock.restore();
+    }
+  });
+
+  it("raises nothing when the lookup answers or is not configured", async () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    spyOn(console, "log").mockImplementation(() => {});
+    for (const input of [{}, { vortexApiKey: "" }]) {
+      const { event } = await runToAlert(new Mailroom(), input);
+      expect(event).toBeNull();
+    }
   });
 });
 
