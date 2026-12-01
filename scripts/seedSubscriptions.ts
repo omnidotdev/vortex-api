@@ -25,7 +25,6 @@ const {
   // Consumer webhook secrets (each must match the target service's own webhook
   // secret). Sourced from env rather than hardcoded; a subscription whose secret
   // is unset is skipped, so a local run without prod secrets is a no-op
-  TRELLIS_BILLING_WEBHOOK_SECRET,
   ARBOR_BILLING_WEBHOOK_SECRET,
   RUNA_BILLING_WEBHOOK_SECRET,
   BACKFEED_BILLING_WEBHOOK_SECRET,
@@ -125,15 +124,9 @@ type SubscriptionSeed = {
 const rawSubscriptions: Array<
   Omit<SubscriptionSeed, "hmacSecret"> & { hmacSecret: string | undefined }
 > = [
-  // Entitlement subscriptions (Aether → consumers)
-  {
-    name: "trellis-entitlements",
-    typePattern: "aether.entitlement.*",
-    targetUrl: "https://api.trellis.omni.dev/webhooks/entitlements",
-    signatureHeader: "x-billing-signature",
-    hmacSecret: TRELLIS_BILLING_WEBHOOK_SECRET,
-    transform: entitlementTransform,
-  },
+  // Entitlement subscriptions (Aether → consumers). trellis-entitlements is
+  // seeded at boot by vortex-api (trellisSubscriptions in
+  // src/lib/db/seeds/eventSubscriptions.seed.ts)
   {
     name: "arbor-entitlements",
     typePattern: "aether.entitlement.*",

@@ -94,6 +94,13 @@ const BIFROST_API_URL = process.env.BIFROST_API_URL;
 const BIFROST_BILLING_WEBHOOK_SECRET =
   process.env.BIFROST_BILLING_WEBHOOK_SECRET;
 const BIFROST_IDP_WEBHOOK_SECRET = process.env.BIFROST_IDP_WEBHOOK_SECRET;
+// Trellis vault plan delivery: Vortex delivers aether.entitlement.* to
+// Trellis's /webhooks/entitlements (plan-limit cache). HMAC-signed over the
+// public API URL; the secret must equal trellis-api's BILLING_WEBHOOK_SECRET,
+// and the subscription is seeded only when both are set
+const TRELLIS_API_URL = process.env.TRELLIS_API_URL;
+const TRELLIS_BILLING_WEBHOOK_SECRET =
+  process.env.TRELLIS_BILLING_WEBHOOK_SECRET;
 // Keystone workspace teardown and notification cleanup: Vortex delivers
 // gatekeeper.organization.deleted, gatekeeper.member.removed, and
 // gatekeeper.user.deleted to Keystone's /webhooks/idp. The secret must equal
@@ -416,6 +423,9 @@ export {
   TEMPORAL_ADDRESS,
   TEMPORAL_NAMESPACE,
   TEMPORAL_TASK_QUEUE,
+  // Trellis vault plan delivery
+  TRELLIS_API_URL,
+  TRELLIS_BILLING_WEBHOOK_SECRET,
   // Herald verification email delivery
   VERIFICATION_WEBHOOK_SECRET,
   // Outbound SSRF guard: internal hosts only the platform org may reach
