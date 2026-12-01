@@ -76,6 +76,100 @@ const KEY_REJECTED_EMAIL = {
 };
 
 /**
+ * Billing reconciler alerts for Omni staff: a product's daily orphan
+ * subscription reconciler found a subscription that can still charge but whose
+ * customer no longer maps to a live account or workspace (or maps to nothing).
+ * Each product raises it under its own source; billing-staff-alert-send emails
+ * the platform workspace's owners and admins, never a customer
+ */
+export const BILLING_STAFF_ALERTS = [
+  { type: "aether.billing.orphan_subscriptions_found", source: "omni.aether" },
+  {
+    type: "crystal.billing.orphan_subscriptions_found",
+    source: "omni.crystal",
+  },
+  { type: "halo.billing.orphan_subscriptions_found", source: "omni.halo" },
+] as const;
+
+/** Most subscriptions listed in one billing alert email */
+export const BILLING_ALERT_MAX_ROWS = 50;
+
+/**
+ * Render a billing reconciler alert and send it to each staff recipient
+ * through Herald. The event carries processor ids, amounts, and statuses only
+ * (no customer emails or names), so the email does too. One idempotency key
+ * per recipient, product, mode, and UTC day: a reconciler that runs on several
+ * replicas, or restarts and runs again that day, sends one email a day. A 429
+ * or 5xx from Herald fails the step so the run is retried; an address Herald
+ * refuses (4xx) is not retried
+ */
+const SEND_BILLING_ALERT_SOURCE = [
+  "const { event, recipients, heraldUrl, heraldKey } = input;",
+  "if (!recipients || recipients.length === 0) throw new Error('[billing-staff-alert] no staff recipients');",
+  "if (!heraldUrl || !heraldKey) throw new Error('[billing-staff-alert] email is not configured');",
+  `const MAX_ROWS = ${BILLING_ALERT_MAX_ROWS};`,
+  "const data = (event && event.data) || {};",
+  "const product = String(event.type || '').split('.')[0] || 'unknown';",
+  "const esc = (value) => String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');",
+  "const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);",
+  "const mode = data.mode === 'enforce' ? 'enforce' : 'dry-run';",
+  "const at = Date.parse(data.checkedAt || event.timestamp) || Date.now();",
+  "const utcDay = new Date(at).toISOString().slice(0, 10);",
+  "const orphans = count(data.orphans);",
+  "const unmapped = count(data.unmapped);",
+  "const canceled = count(data.canceled);",
+  "const errors = count(data.errors);",
+  "const money = (amount, currency) => {",
+  "  const n = Number(amount);",
+  "  if (!Number.isFinite(n)) return '';",
+  "  return (n / 100).toFixed(2) + ' ' + String(currency || '').toUpperCase();",
+  "};",
+  "const rows = (Array.isArray(data.subscriptions) ? data.subscriptions : []).slice(0, MAX_ROWS);",
+  "const subject = '[' + product + '] ' + (orphans + unmapped) + ' subscription(s) still charging with no live owner' + (mode === 'enforce' ? '' : ' (dry run)');",
+  "const cell = (value) => '<td style=\"padding:4px 8px;border-bottom:1px solid #ddd\">' + esc(value) + '</td>';",
+  "const head = ['Subscription', 'Customer', 'Connected account', 'Status', 'Amount', 'Interval', 'Classification', 'Reason', 'Action'];",
+  "const table = rows.length === 0 ? '' : [",
+  "  '<table style=\"border-collapse:collapse;font-size:13px\"><thead><tr>',",
+  "  head.map((h) => '<th style=\"text-align:left;padding:4px 8px;border-bottom:2px solid #999\">' + h + '</th>').join(''),",
+  "  '</tr></thead><tbody>',",
+  "  rows.map((r) => '<tr>' + [r.subscriptionId, r.customerId, r.connectedAccountId || '', r.status, money(r.amount, r.currency), r.interval, r.classification, r.reason, r.action].map(cell).join('') + '</tr>').join(''),",
+  "  '</tbody></table>',",
+  "].join('');",
+  "const more = count(data.orphans) + count(data.unmapped) > rows.length ? '<p>Only the first ' + rows.length + ' are listed; the reconciler logs the rest.</p>' : '';",
+  "const action = mode === 'enforce'",
+  "  ? '<p>The reconciler is in enforce mode: it canceled every orphaned subscription it could (no proration, no final invoice). Unmapped subscriptions are never canceled automatically.</p>'",
+  "  : '<p>The reconciler is in dry-run mode, so nothing was canceled. Review each subscription in the processor dashboard; set <code>ORPHAN_SUBSCRIPTION_RECONCILE=enforce</code> on the service to let the reconciler cancel orphans itself.</p>';",
+  "const html = [",
+  "  '<p>The ' + esc(product) + ' orphan subscription reconciler found subscriptions that can still charge a customer who no longer has a live account or workspace.</p>',",
+  "  '<p>Checked: ' + count(data.checked) + ' &middot; orphaned: ' + orphans + ' &middot; unmapped: ' + unmapped + ' &middot; canceled: ' + canceled + ' &middot; lookup errors: ' + errors + '</p>',",
+  "  action,",
+  "  errors > 0 ? '<p>Some lookups failed, so the reconciler skipped those subscriptions rather than act on them. Check the service logs.</p>' : '',",
+  "  table,",
+  "  more,",
+  "  '<p>Orphaned: the customer maps to an account or workspace that was deleted. Unmapped: the customer maps to nothing the product knows, so it needs a human look.</p>',",
+  "].join('');",
+  "const from = 'Omni Billing <billing@send.omni.dev>';",
+  "let sent = 0;",
+  "let retryable = 0;",
+  "for (const recipient of recipients) {",
+  "  const res = await fetch(heraldUrl + '/messages', {",
+  "    method: 'POST',",
+  "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
+  "    body: JSON.stringify({ to: recipient.email, from, subject, html, idempotencyKey: [event.type, mode, utcDay, recipient.email].join(':') })",
+  "  });",
+  "  if (res.ok) {",
+  "    sent++;",
+  "    continue;",
+  "  }",
+  "  const refusal = await res.json().catch(() => ({}));",
+  "  console.error('[billing-staff-alert] herald refused a send: ' + res.status + ' ' + (refusal.code || ''));",
+  "  if (res.status === 429 || res.status >= 500) retryable++;",
+  "}",
+  "if (retryable > 0) throw new Error('[billing-staff-alert] ' + retryable + ' sends failed, retrying');",
+  "return { sent };",
+].join("\n");
+
+/**
  * Resolve who a Fractal staff alert goes to: the owners and admins of the
  * platform workspace, read from Gatekeeper with the same org-sync lookup the
  * customer notifications use, each marked with whether they are a member of
@@ -1009,6 +1103,95 @@ export const eventWorkflows = [
         celCondition: null,
       },
     ],
+  },
+  {
+    name: "billing-staff-alert-send",
+    description:
+      "Email Omni staff (the platform workspace's owners and admins) when a product's orphan subscription reconciler finds subscriptions still charging with no live account or workspace. Never emails a customer",
+    definition: {
+      version: "1.0",
+      executor: "temporal",
+      settings: {
+        timeout: "2m",
+        retryPolicy: {
+          maxAttempts: 3,
+          backoffCoefficient: 2,
+          initialInterval: "1s",
+          maxInterval: "30s",
+        },
+      },
+      edges: [],
+      steps: [
+        {
+          id: "trigger",
+          type: "trigger",
+          name: "Billing Staff Alert",
+          position: { x: 0, y: 0 },
+          trigger: {
+            type: "event",
+            // The routes below narrow this to BILLING_STAFF_ALERTS
+            config: {
+              pattern: "*.billing.orphan_subscriptions_found",
+              source: "omni.*",
+            },
+          },
+          next: "resolve-staff",
+        },
+        {
+          id: "resolve-staff",
+          type: "code",
+          name: "Resolve Omni Staff",
+          position: { x: 0, y: 100 },
+          code: {
+            // Trusted platform-org system workflow: in-process, like
+            // fractal-staff-alert-send, whose staff lookup it shares. A billing
+            // alert names no workspace, so no recipient is marked a member
+            sandbox: "native",
+            inputs: {
+              staffOrgId: PLATFORM_ORG_ID ?? "",
+              workspace: "",
+              gatekeeperApiUrl: "{{ env.AUTH_API_URL }}",
+              orgSyncServiceToken: "{{ env.ORG_SYNC_SERVICE_TOKEN }}",
+            },
+            source: RESOLVE_STAFF_SOURCE,
+          },
+          next: "send-alert",
+        },
+        {
+          id: "send-alert",
+          type: "code",
+          name: "Send Billing Alert",
+          position: { x: 0, y: 200 },
+          code: {
+            sandbox: "native",
+            inputs: {
+              event: "{{ steps['trigger'].output.event }}",
+              recipients: "{{ steps['resolve-staff'].output.recipients }}",
+              heraldUrl: "{{ env.HERALD_API_URL }}",
+              heraldKey: "{{ env.HERALD_API_KEY }}",
+            },
+            source: SEND_BILLING_ALERT_SOURCE,
+          },
+          next: "end",
+        },
+        {
+          id: "end",
+          type: "stop",
+          name: "Workflow Complete",
+          position: { x: 0, y: 300 },
+          stop: {
+            status: "success",
+            reason: "Billing staff alert processed",
+          },
+        },
+      ],
+    },
+    routes: BILLING_STAFF_ALERTS.map(({ type, source }) => ({
+      typePattern: type,
+      sourcePattern: source,
+      priority: 10,
+      celCondition: null,
+    })),
   },
   {
     name: "halo-order-confirmed",

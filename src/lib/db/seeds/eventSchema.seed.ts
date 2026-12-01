@@ -24,6 +24,47 @@ const schema = (
   additionalProperties: false,
 });
 
+/**
+ * Payload of `<product>.billing.orphan_subscriptions_found`, raised by each
+ * product's daily orphan subscription reconciler. Processor ids, amounts, and
+ * statuses only: no customer email or name
+ */
+const orphanSubscriptionsFoundSchema = () =>
+  schema(
+    {
+      mode: str("Reconciler mode (dry-run reports only, enforce cancels)"),
+      checkedAt: iso("When the reconciler ran"),
+      checked: num("Chargeable subscriptions checked"),
+      orphans: num("Subscriptions whose account or workspace was deleted"),
+      unmapped: num("Subscriptions whose customer maps to nothing known"),
+      canceled: num("Orphans canceled by this run (enforce mode only)"),
+      errors: num("Subscriptions skipped because a lookup failed"),
+      subscriptions: {
+        type: "array",
+        description: "The flagged subscriptions, at most 50",
+        items: {
+          type: "object",
+          properties: {
+            subscriptionId: str("Processor subscription ID"),
+            customerId: str("Processor customer ID"),
+            connectedAccountId: str(
+              "Connected account the subscription lives on, if any",
+            ),
+            status: str("Processor subscription status"),
+            amount: num("Amount per period in the smallest currency unit"),
+            currency: str("ISO 4217 currency code"),
+            interval: str("Billing interval (day, week, month, year)"),
+            classification: str("orphan or unmapped"),
+            reason: str("Why it was flagged"),
+            action: str("reported, canceled, or cancel_failed"),
+          },
+          required: ["subscriptionId", "classification", "action"],
+        },
+      },
+    },
+    ["mode", "checkedAt", "orphans", "unmapped", "canceled", "errors"],
+  );
+
 /** Platform events visible to all orgs */
 const publicEvents: Omit<InsertEventSchema, "organizationId" | "visibility">[] =
   [
@@ -753,6 +794,27 @@ const privateEvents: Omit<
       },
       ["entitlementId", "feature", "newLimit"],
     ),
+  },
+  {
+    name: "aether.billing.orphan_subscriptions_found",
+    source: "omni.aether",
+    description:
+      "Orphan subscription reconciler found subscriptions still charging with no live account or workspace",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
+  },
+  {
+    name: "crystal.billing.orphan_subscriptions_found",
+    source: "omni.crystal",
+    description:
+      "Orphan subscription reconciler found sponsorships still charging with no live creator or sponsor",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
+  },
+  {
+    name: "halo.billing.orphan_subscriptions_found",
+    source: "omni.halo",
+    description:
+      "Orphan subscription reconciler found buyer subscriptions still charging with no live store or buyer",
+    payloadSchema: orphanSubscriptionsFoundSchema(),
   },
   // Arbor (git host)
   {
