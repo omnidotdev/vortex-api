@@ -88,7 +88,7 @@ describe("armor cost and depth limits", () => {
 
   it("still rejects a query whose real cost is over the limit", async () => {
     const errors = await errorsFor(
-      "{ node { children(first: 500) { a b c } } }",
+      "{ node { children(first: 100) { a b c children(first: 100) { a } } } }",
     );
 
     expect(errors.some((m) => m.includes("Query Cost limit"))).toBe(true);
