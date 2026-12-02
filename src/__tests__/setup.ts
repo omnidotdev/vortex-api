@@ -18,6 +18,9 @@ process.env.CORS_ALLOWED_ORIGINS ??= "http://localhost";
 process.env.HATCHET_CLIENT_TOKEN ??= "test-token";
 process.env.INTERNAL_API_SECRET ??= "test-secret";
 process.env.LOG_LEVEL ??= "silent";
+// A fixed cost limit, independent of the deployment's, so the armor cost limit
+// tests are deterministic
+process.env.GRAPHQL_MAX_COMPLEXITY_COST = "1000";
 
 // Force the optional integrations off so the unit suite is deterministic
 // regardless of the ambient environment (CI sets some of these). Billing,
