@@ -15,8 +15,8 @@ const HOST = process.env.HOST ?? "0.0.0.0";
 const DATABASE_URL = process.env.DATABASE_URL;
 const AUTH_BASE_URL = process.env.AUTH_BASE_URL;
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
-const GRAPHQL_MAX_COMPLEXITY_COST =
-  process.env.GRAPHQL_MAX_COMPLEXITY_COST ?? "5000";
+// Unset uses the armor plugin default sized to the app's largest query
+const GRAPHQL_MAX_COMPLEXITY_COST = process.env.GRAPHQL_MAX_COMPLEXITY_COST;
 const CORS_ALLOWED_ORIGINS = process.env.CORS_ALLOWED_ORIGINS;
 const AUTH_DEBUG = process.env.AUTH_DEBUG;
 const CACHE_URL = process.env.CACHE_URL;
