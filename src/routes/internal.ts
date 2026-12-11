@@ -351,6 +351,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
           organizationId: eventSubscriptionTable.organizationId,
           typePattern: eventSubscriptionTable.typePattern,
           sourcePattern: eventSubscriptionTable.sourcePattern,
+          condition: eventSubscriptionTable.condition,
           enabled: eventSubscriptionTable.enabled,
         })
         .from(eventSubscriptionTable)

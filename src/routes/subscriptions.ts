@@ -12,6 +12,7 @@ import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import { guardedFetch } from "lib/ssrf";
+import { isValidCondition } from "lib/subscriptions/condition";
 import validateTargetUrl from "lib/validation/validateTargetUrl";
 import authorize from "lib/warden/authorize";
 
@@ -24,6 +25,32 @@ const generateHmacSecret = (): string => {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 };
+
+/** Longest accepted CEL condition, a guard against pathological expressions */
+const MAX_CONDITION_LENGTH = 2000;
+
+/**
+ * Host of a target URL for logs. A target URL can itself be a credential (a
+ * chat incoming webhook embeds its token in the path), so only the host is
+ * ever logged
+ */
+const targetHost = (targetUrl: string): string => {
+  try {
+    return new URL(targetUrl).host;
+  } catch {
+    return "invalid";
+  }
+};
+
+/**
+ * Whether the caller's subscription count is held to the Vortex plan limit.
+ * The internal service key is exempt: first-party products manage
+ * subscriptions for their own workspaces (e.g. Channel automations) and
+ * enforce their own plan caps, so the platform org's Vortex plan must not cap
+ * them
+ */
+const isPlanLimited = (authInfo: { isServiceKey?: boolean }): boolean =>
+  authInfo.isServiceKey !== true;
 
 /**
  * Webhook subscription management routes.
@@ -60,18 +87,24 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
       }
 
       // Enforce subscription plan limit
-      const [subLimit, existingSubs] = await Promise.all([
-        getPlanLimit(organizationId, FEATURE_KEYS.MAX_SUBSCRIPTIONS),
-        db
-          .select({ count: count() })
-          .from(eventSubscriptionTable)
-          .where(eq(eventSubscriptionTable.organizationId, organizationId)),
-      ]);
+      if (isPlanLimited(authInfo)) {
+        const [subLimit, existingSubs] = await Promise.all([
+          getPlanLimit(organizationId, FEATURE_KEYS.MAX_SUBSCRIPTIONS),
+          db
+            .select({ count: count() })
+            .from(eventSubscriptionTable)
+            .where(eq(eventSubscriptionTable.organizationId, organizationId)),
+        ]);
 
-      if (subLimit !== -1 && (existingSubs[0]?.count ?? 0) >= subLimit) {
-        return status(403, {
-          error: `Plan limit reached: subscriptions (${existingSubs[0]?.count ?? 0}/${subLimit}). Upgrade your plan to continue.`,
-        });
+        if (subLimit !== -1 && (existingSubs[0]?.count ?? 0) >= subLimit) {
+          return status(403, {
+            error: `Plan limit reached: subscriptions (${existingSubs[0]?.count ?? 0}/${subLimit}). Upgrade your plan to continue.`,
+          });
+        }
+      }
+
+      if (body.condition && !isValidCondition(body.condition)) {
+        return status(400, { error: "Invalid condition" });
       }
 
       try {
@@ -92,6 +125,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           description: body.description,
           sourcePattern: body.sourcePattern,
           typePattern: body.typePattern,
+          condition: body.condition,
           targetUrl: body.targetUrl,
           hmacSecret,
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
@@ -108,7 +142,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         organizationId,
         userId: authInfo.userId,
         typePattern: body.typePattern,
-        targetUrl: body.targetUrl,
+        targetHost: targetHost(body.targetUrl),
       });
 
       // Record usage to Aether (fire-and-forget)
@@ -130,6 +164,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         name: t.String(),
         typePattern: t.String(),
         targetUrl: t.String(),
+        condition: t.Optional(t.String({ maxLength: MAX_CONDITION_LENGTH })),
         description: t.Optional(t.String()),
         sourcePattern: t.Optional(t.String()),
         hmacSecret: t.Optional(t.String()),
@@ -174,6 +209,10 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         }
       }
 
+      if (body.condition && !isValidCondition(body.condition)) {
+        return status(400, { error: "Invalid condition" });
+      }
+
       try {
         await validateTargetUrl(body.targetUrl);
       } catch (err) {
@@ -193,7 +232,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         )
         .limit(1);
 
-      if (!existing) {
+      if (!existing && isPlanLimited(authInfo)) {
         // Enforce subscription plan limit on create path
         const [subLimit, existingSubs] = await Promise.all([
           getPlanLimit(organizationId, FEATURE_KEYS.MAX_SUBSCRIPTIONS),
@@ -214,6 +253,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         const updates: Record<string, unknown> = {
           typePattern: body.typePattern,
           sourcePattern: body.sourcePattern,
+          condition: body.condition ?? null,
           targetUrl: body.targetUrl,
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
           transform: body.transform,
@@ -265,6 +305,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           description: body.description,
           sourcePattern: body.sourcePattern,
           typePattern: body.typePattern,
+          condition: body.condition,
           targetUrl: body.targetUrl,
           hmacSecret,
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
@@ -301,6 +342,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
       body: t.Object({
         typePattern: t.String(),
         targetUrl: t.String(),
+        condition: t.Optional(t.String({ maxLength: MAX_CONDITION_LENGTH })),
         description: t.Optional(t.String()),
         sourcePattern: t.Optional(t.String()),
         hmacSecret: t.Optional(t.String()),
@@ -358,6 +400,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
             description: eventSubscriptionTable.description,
             sourcePattern: eventSubscriptionTable.sourcePattern,
             typePattern: eventSubscriptionTable.typePattern,
+            condition: eventSubscriptionTable.condition,
             targetUrl: eventSubscriptionTable.targetUrl,
             signatureHeader: eventSubscriptionTable.signatureHeader,
             transform: eventSubscriptionTable.transform,
@@ -427,6 +470,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           description: eventSubscriptionTable.description,
           sourcePattern: eventSubscriptionTable.sourcePattern,
           typePattern: eventSubscriptionTable.typePattern,
+          condition: eventSubscriptionTable.condition,
           targetUrl: eventSubscriptionTable.targetUrl,
           signatureHeader: eventSubscriptionTable.signatureHeader,
           transform: eventSubscriptionTable.transform,
@@ -500,6 +544,10 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         return status(404, { error: "Subscription not found" });
       }
 
+      if (body.condition && !isValidCondition(body.condition)) {
+        return status(400, { error: "Invalid condition" });
+      }
+
       if (body.targetUrl !== undefined) {
         try {
           await validateTargetUrl(body.targetUrl);
@@ -518,6 +566,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         updates.sourcePattern = body.sourcePattern;
       if (body.typePattern !== undefined)
         updates.typePattern = body.typePattern;
+      if (body.condition !== undefined) updates.condition = body.condition;
       if (body.targetUrl !== undefined) updates.targetUrl = body.targetUrl;
       if (body.signatureHeader !== undefined)
         updates.signatureHeader = body.signatureHeader;
@@ -542,6 +591,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           description: eventSubscriptionTable.description,
           sourcePattern: eventSubscriptionTable.sourcePattern,
           typePattern: eventSubscriptionTable.typePattern,
+          condition: eventSubscriptionTable.condition,
           targetUrl: eventSubscriptionTable.targetUrl,
           signatureHeader: eventSubscriptionTable.signatureHeader,
           transform: eventSubscriptionTable.transform,
@@ -572,6 +622,10 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         description: t.Optional(t.String()),
         sourcePattern: t.Optional(t.String()),
         typePattern: t.Optional(t.String()),
+        // null clears the condition
+        condition: t.Optional(
+          t.Union([t.String({ maxLength: MAX_CONDITION_LENGTH }), t.Null()]),
+        ),
         targetUrl: t.Optional(t.String()),
         signatureHeader: t.Optional(t.String()),
         transform: t.Optional(t.String()),

@@ -89,14 +89,14 @@ type Query implements Node {
   """Get a single `ApprovalRequest`."""
   approvalRequest(rowId: UUID!): ApprovalRequest
 
-  """Get a single `EventSubscription`."""
-  eventSubscription(rowId: UUID!): EventSubscription
-
   """Get a single `Workflow`."""
   workflow(rowId: UUID!): Workflow
 
   """Get a single `WorkflowTemplate`."""
   workflowTemplate(rowId: UUID!): WorkflowTemplate
+
+  """Get a single `EventSubscription`."""
+  eventSubscription(rowId: UUID!): EventSubscription
 
   """Get a single `IntegrationDefinition`."""
   integrationDefinition(rowId: String!): IntegrationDefinition
@@ -279,14 +279,6 @@ type Query implements Node {
     id: ID!
   ): ApprovalRequest
 
-  """Reads a single `EventSubscription` using its globally unique `ID`."""
-  eventSubscriptionById(
-    """
-    The globally unique `ID` to be used in selecting a single `EventSubscription`.
-    """
-    id: ID!
-  ): EventSubscription
-
   """Reads a single `Workflow` using its globally unique `ID`."""
   workflowById(
     """The globally unique `ID` to be used in selecting a single `Workflow`."""
@@ -300,6 +292,14 @@ type Query implements Node {
     """
     id: ID!
   ): WorkflowTemplate
+
+  """Reads a single `EventSubscription` using its globally unique `ID`."""
+  eventSubscriptionById(
+    """
+    The globally unique `ID` to be used in selecting a single `EventSubscription`.
+    """
+    id: ID!
+  ): EventSubscription
 
   """Reads a single `IntegrationDefinition` using its globally unique `ID`."""
   integrationDefinitionById(
@@ -1095,40 +1095,6 @@ type Query implements Node {
     orderBy: [ApprovalRequestOrderBy!] = [PRIMARY_KEY_ASC]
   ): ApprovalRequestConnection
 
-  """Reads and enables pagination through a set of `EventSubscription`."""
-  eventSubscriptions(
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: EventSubscriptionCondition
-
-    """
-    A filter to be used in determining which values should be returned by the collection.
-    """
-    filter: EventSubscriptionFilter
-
-    """The method to use when ordering `EventSubscription`."""
-    orderBy: [EventSubscriptionOrderBy!] = [PRIMARY_KEY_ASC]
-  ): EventSubscriptionConnection
-
   """Reads and enables pagination through a set of `Workflow`."""
   workflows(
     """Only read the first `n` values of the set."""
@@ -1196,6 +1162,40 @@ type Query implements Node {
     """The method to use when ordering `WorkflowTemplate`."""
     orderBy: [WorkflowTemplateOrderBy!] = [PRIMARY_KEY_ASC]
   ): WorkflowTemplateConnection
+
+  """Reads and enables pagination through a set of `EventSubscription`."""
+  eventSubscriptions(
+    """Only read the first `n` values of the set."""
+    first: Int
+
+    """Only read the last `n` values of the set."""
+    last: Int
+
+    """
+    Skip the first `n` values from our `after` cursor, an alternative to cursor
+    based pagination. May not be used with `last`.
+    """
+    offset: Int
+
+    """Read all values in the set before (above) this cursor."""
+    before: Cursor
+
+    """Read all values in the set after (below) this cursor."""
+    after: Cursor
+
+    """
+    A condition to be used in determining which values should be returned by the collection.
+    """
+    condition: EventSubscriptionCondition
+
+    """
+    A filter to be used in determining which values should be returned by the collection.
+    """
+    filter: EventSubscriptionFilter
+
+    """The method to use when ordering `EventSubscription`."""
+    orderBy: [EventSubscriptionOrderBy!] = [PRIMARY_KEY_ASC]
+  ): EventSubscriptionConnection
 
   """Reads and enables pagination through a set of `IntegrationDefinition`."""
   integrationDefinitions(
@@ -7341,6 +7341,7 @@ type EventSubscription implements Node {
   enabled: Boolean!
   createdAt: Datetime
   updatedAt: Datetime
+  condition: String
 
   """Reads and enables pagination through a set of `SubscriptionDelivery`."""
   subscriptionDeliveriesBySubscriptionId(
@@ -8078,6 +8079,9 @@ input EventSubscriptionFilter {
 
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
+
+  """Filter by the object’s `condition` field."""
+  condition: StringFilter
 
   """
   Filter by the object’s `subscriptionDeliveriesBySubscriptionId` relation.
@@ -12059,529 +12063,6 @@ enum PluginOrderBy {
   PLUGIN_USAGES_VARIANCE_POPULATION_DURATION_MS_DESC
 }
 
-"""A connection to a list of `EventSubscription` values."""
-type EventSubscriptionConnection {
-  """A list of `EventSubscription` objects."""
-  nodes: [EventSubscription!]!
-
-  """
-  A list of edges which contains the `EventSubscription` and cursor to aid in pagination.
-  """
-  edges: [EventSubscriptionEdge!]!
-
-  """Information to aid in pagination."""
-  pageInfo: PageInfo!
-
-  """
-  The count of *all* `EventSubscription` you could get from the connection.
-  """
-  totalCount: Int!
-
-  """
-  Aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  aggregates: EventSubscriptionAggregates
-
-  """
-  Grouped aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  groupedAggregates(
-    """
-    The method to use when grouping `EventSubscription` for these aggregates.
-    """
-    groupBy: [EventSubscriptionGroupBy!]!
-
-    """Conditions on the grouped aggregates."""
-    having: EventSubscriptionHavingInput
-  ): [EventSubscriptionAggregates!]
-}
-
-"""A `EventSubscription` edge in the connection."""
-type EventSubscriptionEdge {
-  """A cursor for use in pagination."""
-  cursor: Cursor
-
-  """The `EventSubscription` at the end of the edge."""
-  node: EventSubscription!
-}
-
-type EventSubscriptionAggregates {
-  keys: [String]
-
-  """
-  Sum aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  sum: EventSubscriptionSumAggregates
-
-  """
-  Distinct count aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  distinctCount: EventSubscriptionDistinctCountAggregates
-
-  """
-  Minimum aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  min: EventSubscriptionMinAggregates
-
-  """
-  Maximum aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  max: EventSubscriptionMaxAggregates
-
-  """
-  Mean average aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  average: EventSubscriptionAverageAggregates
-
-  """
-  Sample standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  stddevSample: EventSubscriptionStddevSampleAggregates
-
-  """
-  Population standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  stddevPopulation: EventSubscriptionStddevPopulationAggregates
-
-  """
-  Sample variance aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  varianceSample: EventSubscriptionVarianceSampleAggregates
-
-  """
-  Population variance aggregates across the matching connection (ignoring before/after/first/last/offset)
-  """
-  variancePopulation: EventSubscriptionVariancePopulationAggregates
-}
-
-type EventSubscriptionSumAggregates {
-  """Sum of maxRetries across the matching connection"""
-  maxRetries: BigInt!
-
-  """Sum of initialBackoffMs across the matching connection"""
-  initialBackoffMs: BigInt!
-
-  """Sum of backoffMultiplier across the matching connection"""
-  backoffMultiplier: BigInt!
-}
-
-type EventSubscriptionDistinctCountAggregates {
-  """Distinct count of rowId across the matching connection"""
-  rowId: BigInt
-
-  """Distinct count of organizationId across the matching connection"""
-  organizationId: BigInt
-
-  """Distinct count of name across the matching connection"""
-  name: BigInt
-
-  """Distinct count of description across the matching connection"""
-  description: BigInt
-
-  """Distinct count of sourcePattern across the matching connection"""
-  sourcePattern: BigInt
-
-  """Distinct count of typePattern across the matching connection"""
-  typePattern: BigInt
-
-  """Distinct count of targetUrl across the matching connection"""
-  targetUrl: BigInt
-
-  """Distinct count of hmacSecret across the matching connection"""
-  hmacSecret: BigInt
-
-  """Distinct count of signatureHeader across the matching connection"""
-  signatureHeader: BigInt
-
-  """Distinct count of transform across the matching connection"""
-  transform: BigInt
-
-  """Distinct count of payloadMode across the matching connection"""
-  payloadMode: BigInt
-
-  """Distinct count of maxRetries across the matching connection"""
-  maxRetries: BigInt
-
-  """Distinct count of initialBackoffMs across the matching connection"""
-  initialBackoffMs: BigInt
-
-  """Distinct count of backoffMultiplier across the matching connection"""
-  backoffMultiplier: BigInt
-
-  """Distinct count of enabled across the matching connection"""
-  enabled: BigInt
-
-  """Distinct count of createdAt across the matching connection"""
-  createdAt: BigInt
-
-  """Distinct count of updatedAt across the matching connection"""
-  updatedAt: BigInt
-}
-
-type EventSubscriptionMinAggregates {
-  """Minimum of maxRetries across the matching connection"""
-  maxRetries: Int
-
-  """Minimum of initialBackoffMs across the matching connection"""
-  initialBackoffMs: Int
-
-  """Minimum of backoffMultiplier across the matching connection"""
-  backoffMultiplier: Int
-}
-
-type EventSubscriptionMaxAggregates {
-  """Maximum of maxRetries across the matching connection"""
-  maxRetries: Int
-
-  """Maximum of initialBackoffMs across the matching connection"""
-  initialBackoffMs: Int
-
-  """Maximum of backoffMultiplier across the matching connection"""
-  backoffMultiplier: Int
-}
-
-type EventSubscriptionAverageAggregates {
-  """Mean average of maxRetries across the matching connection"""
-  maxRetries: BigFloat
-
-  """Mean average of initialBackoffMs across the matching connection"""
-  initialBackoffMs: BigFloat
-
-  """Mean average of backoffMultiplier across the matching connection"""
-  backoffMultiplier: BigFloat
-}
-
-type EventSubscriptionStddevSampleAggregates {
-  """Sample standard deviation of maxRetries across the matching connection"""
-  maxRetries: BigFloat
-
-  """
-  Sample standard deviation of initialBackoffMs across the matching connection
-  """
-  initialBackoffMs: BigFloat
-
-  """
-  Sample standard deviation of backoffMultiplier across the matching connection
-  """
-  backoffMultiplier: BigFloat
-}
-
-type EventSubscriptionStddevPopulationAggregates {
-  """
-  Population standard deviation of maxRetries across the matching connection
-  """
-  maxRetries: BigFloat
-
-  """
-  Population standard deviation of initialBackoffMs across the matching connection
-  """
-  initialBackoffMs: BigFloat
-
-  """
-  Population standard deviation of backoffMultiplier across the matching connection
-  """
-  backoffMultiplier: BigFloat
-}
-
-type EventSubscriptionVarianceSampleAggregates {
-  """Sample variance of maxRetries across the matching connection"""
-  maxRetries: BigFloat
-
-  """Sample variance of initialBackoffMs across the matching connection"""
-  initialBackoffMs: BigFloat
-
-  """Sample variance of backoffMultiplier across the matching connection"""
-  backoffMultiplier: BigFloat
-}
-
-type EventSubscriptionVariancePopulationAggregates {
-  """Population variance of maxRetries across the matching connection"""
-  maxRetries: BigFloat
-
-  """Population variance of initialBackoffMs across the matching connection"""
-  initialBackoffMs: BigFloat
-
-  """
-  Population variance of backoffMultiplier across the matching connection
-  """
-  backoffMultiplier: BigFloat
-}
-
-"""Grouping methods for `EventSubscription` for usage during aggregation."""
-enum EventSubscriptionGroupBy {
-  ORGANIZATION_ID
-  NAME
-  DESCRIPTION
-  SOURCE_PATTERN
-  TYPE_PATTERN
-  TARGET_URL
-  HMAC_SECRET
-  SIGNATURE_HEADER
-  TRANSFORM
-  PAYLOAD_MODE
-  MAX_RETRIES
-  INITIAL_BACKOFF_MS
-  BACKOFF_MULTIPLIER
-  ENABLED
-  CREATED_AT
-  CREATED_AT_TRUNCATED_TO_HOUR
-  CREATED_AT_TRUNCATED_TO_DAY
-  UPDATED_AT
-  UPDATED_AT_TRUNCATED_TO_HOUR
-  UPDATED_AT_TRUNCATED_TO_DAY
-}
-
-"""Conditions for `EventSubscription` aggregates."""
-input EventSubscriptionHavingInput {
-  AND: [EventSubscriptionHavingInput!]
-  OR: [EventSubscriptionHavingInput!]
-  sum: EventSubscriptionHavingSumInput
-  distinctCount: EventSubscriptionHavingDistinctCountInput
-  min: EventSubscriptionHavingMinInput
-  max: EventSubscriptionHavingMaxInput
-  average: EventSubscriptionHavingAverageInput
-  stddevSample: EventSubscriptionHavingStddevSampleInput
-  stddevPopulation: EventSubscriptionHavingStddevPopulationInput
-  varianceSample: EventSubscriptionHavingVarianceSampleInput
-  variancePopulation: EventSubscriptionHavingVariancePopulationInput
-}
-
-input EventSubscriptionHavingSumInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingDistinctCountInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingMinInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingMaxInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingAverageInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingStddevSampleInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingStddevPopulationInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingVarianceSampleInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-input EventSubscriptionHavingVariancePopulationInput {
-  maxRetries: HavingIntFilter
-  initialBackoffMs: HavingIntFilter
-  backoffMultiplier: HavingIntFilter
-  createdAt: HavingDatetimeFilter
-  updatedAt: HavingDatetimeFilter
-}
-
-"""
-A condition to be used against `EventSubscription` object types. All fields are
-tested for equality and combined with a logical ‘and.’
-"""
-input EventSubscriptionCondition {
-  """Checks for equality with the object’s `rowId` field."""
-  rowId: UUID
-
-  """Checks for equality with the object’s `organizationId` field."""
-  organizationId: String
-
-  """Checks for equality with the object’s `name` field."""
-  name: String
-
-  """Checks for equality with the object’s `description` field."""
-  description: String
-
-  """Checks for equality with the object’s `sourcePattern` field."""
-  sourcePattern: String
-
-  """Checks for equality with the object’s `typePattern` field."""
-  typePattern: String
-
-  """Checks for equality with the object’s `targetUrl` field."""
-  targetUrl: String
-
-  """Checks for equality with the object’s `hmacSecret` field."""
-  hmacSecret: String
-
-  """Checks for equality with the object’s `signatureHeader` field."""
-  signatureHeader: String
-
-  """Checks for equality with the object’s `transform` field."""
-  transform: String
-
-  """Checks for equality with the object’s `payloadMode` field."""
-  payloadMode: String
-
-  """Checks for equality with the object’s `maxRetries` field."""
-  maxRetries: Int
-
-  """Checks for equality with the object’s `initialBackoffMs` field."""
-  initialBackoffMs: Int
-
-  """Checks for equality with the object’s `backoffMultiplier` field."""
-  backoffMultiplier: Int
-
-  """Checks for equality with the object’s `enabled` field."""
-  enabled: Boolean
-
-  """Checks for equality with the object’s `createdAt` field."""
-  createdAt: Datetime
-
-  """Checks for equality with the object’s `updatedAt` field."""
-  updatedAt: Datetime
-}
-
-"""Methods to use when ordering `EventSubscription`."""
-enum EventSubscriptionOrderBy {
-  NATURAL
-  PRIMARY_KEY_ASC
-  PRIMARY_KEY_DESC
-  ROW_ID_ASC
-  ROW_ID_DESC
-  ORGANIZATION_ID_ASC
-  ORGANIZATION_ID_DESC
-  NAME_ASC
-  NAME_DESC
-  DESCRIPTION_ASC
-  DESCRIPTION_DESC
-  SOURCE_PATTERN_ASC
-  SOURCE_PATTERN_DESC
-  TYPE_PATTERN_ASC
-  TYPE_PATTERN_DESC
-  TARGET_URL_ASC
-  TARGET_URL_DESC
-  HMAC_SECRET_ASC
-  HMAC_SECRET_DESC
-  SIGNATURE_HEADER_ASC
-  SIGNATURE_HEADER_DESC
-  TRANSFORM_ASC
-  TRANSFORM_DESC
-  PAYLOAD_MODE_ASC
-  PAYLOAD_MODE_DESC
-  MAX_RETRIES_ASC
-  MAX_RETRIES_DESC
-  INITIAL_BACKOFF_MS_ASC
-  INITIAL_BACKOFF_MS_DESC
-  BACKOFF_MULTIPLIER_ASC
-  BACKOFF_MULTIPLIER_DESC
-  ENABLED_ASC
-  ENABLED_DESC
-  CREATED_AT_ASC
-  CREATED_AT_DESC
-  UPDATED_AT_ASC
-  UPDATED_AT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ROW_ID_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ROW_ID_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ID_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ID_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_TYPE_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_TYPE_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ORGANIZATION_ID_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ORGANIZATION_ID_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_PAYLOAD_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_PAYLOAD_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_NEXT_RETRY_AT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_NEXT_RETRY_AT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_COMPLETED_AT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_COMPLETED_AT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_HTTP_STATUS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_ATTEMPTS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_ATTEMPTS_DESC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_HTTP_STATUS_ASC
-  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_HTTP_STATUS_DESC
-}
-
 """A connection to a list of `Workflow` values."""
 type WorkflowConnection {
   """A list of `Workflow` objects."""
@@ -13396,6 +12877,538 @@ enum WorkflowTemplateOrderBy {
   UPDATED_AT_DESC
 }
 
+"""A connection to a list of `EventSubscription` values."""
+type EventSubscriptionConnection {
+  """A list of `EventSubscription` objects."""
+  nodes: [EventSubscription!]!
+
+  """
+  A list of edges which contains the `EventSubscription` and cursor to aid in pagination.
+  """
+  edges: [EventSubscriptionEdge!]!
+
+  """Information to aid in pagination."""
+  pageInfo: PageInfo!
+
+  """
+  The count of *all* `EventSubscription` you could get from the connection.
+  """
+  totalCount: Int!
+
+  """
+  Aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  aggregates: EventSubscriptionAggregates
+
+  """
+  Grouped aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  groupedAggregates(
+    """
+    The method to use when grouping `EventSubscription` for these aggregates.
+    """
+    groupBy: [EventSubscriptionGroupBy!]!
+
+    """Conditions on the grouped aggregates."""
+    having: EventSubscriptionHavingInput
+  ): [EventSubscriptionAggregates!]
+}
+
+"""A `EventSubscription` edge in the connection."""
+type EventSubscriptionEdge {
+  """A cursor for use in pagination."""
+  cursor: Cursor
+
+  """The `EventSubscription` at the end of the edge."""
+  node: EventSubscription!
+}
+
+type EventSubscriptionAggregates {
+  keys: [String]
+
+  """
+  Sum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  sum: EventSubscriptionSumAggregates
+
+  """
+  Distinct count aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  distinctCount: EventSubscriptionDistinctCountAggregates
+
+  """
+  Minimum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  min: EventSubscriptionMinAggregates
+
+  """
+  Maximum aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  max: EventSubscriptionMaxAggregates
+
+  """
+  Mean average aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  average: EventSubscriptionAverageAggregates
+
+  """
+  Sample standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  stddevSample: EventSubscriptionStddevSampleAggregates
+
+  """
+  Population standard deviation aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  stddevPopulation: EventSubscriptionStddevPopulationAggregates
+
+  """
+  Sample variance aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  varianceSample: EventSubscriptionVarianceSampleAggregates
+
+  """
+  Population variance aggregates across the matching connection (ignoring before/after/first/last/offset)
+  """
+  variancePopulation: EventSubscriptionVariancePopulationAggregates
+}
+
+type EventSubscriptionSumAggregates {
+  """Sum of maxRetries across the matching connection"""
+  maxRetries: BigInt!
+
+  """Sum of initialBackoffMs across the matching connection"""
+  initialBackoffMs: BigInt!
+
+  """Sum of backoffMultiplier across the matching connection"""
+  backoffMultiplier: BigInt!
+}
+
+type EventSubscriptionDistinctCountAggregates {
+  """Distinct count of rowId across the matching connection"""
+  rowId: BigInt
+
+  """Distinct count of organizationId across the matching connection"""
+  organizationId: BigInt
+
+  """Distinct count of name across the matching connection"""
+  name: BigInt
+
+  """Distinct count of description across the matching connection"""
+  description: BigInt
+
+  """Distinct count of sourcePattern across the matching connection"""
+  sourcePattern: BigInt
+
+  """Distinct count of typePattern across the matching connection"""
+  typePattern: BigInt
+
+  """Distinct count of targetUrl across the matching connection"""
+  targetUrl: BigInt
+
+  """Distinct count of hmacSecret across the matching connection"""
+  hmacSecret: BigInt
+
+  """Distinct count of signatureHeader across the matching connection"""
+  signatureHeader: BigInt
+
+  """Distinct count of transform across the matching connection"""
+  transform: BigInt
+
+  """Distinct count of payloadMode across the matching connection"""
+  payloadMode: BigInt
+
+  """Distinct count of maxRetries across the matching connection"""
+  maxRetries: BigInt
+
+  """Distinct count of initialBackoffMs across the matching connection"""
+  initialBackoffMs: BigInt
+
+  """Distinct count of backoffMultiplier across the matching connection"""
+  backoffMultiplier: BigInt
+
+  """Distinct count of enabled across the matching connection"""
+  enabled: BigInt
+
+  """Distinct count of createdAt across the matching connection"""
+  createdAt: BigInt
+
+  """Distinct count of updatedAt across the matching connection"""
+  updatedAt: BigInt
+
+  """Distinct count of condition across the matching connection"""
+  condition: BigInt
+}
+
+type EventSubscriptionMinAggregates {
+  """Minimum of maxRetries across the matching connection"""
+  maxRetries: Int
+
+  """Minimum of initialBackoffMs across the matching connection"""
+  initialBackoffMs: Int
+
+  """Minimum of backoffMultiplier across the matching connection"""
+  backoffMultiplier: Int
+}
+
+type EventSubscriptionMaxAggregates {
+  """Maximum of maxRetries across the matching connection"""
+  maxRetries: Int
+
+  """Maximum of initialBackoffMs across the matching connection"""
+  initialBackoffMs: Int
+
+  """Maximum of backoffMultiplier across the matching connection"""
+  backoffMultiplier: Int
+}
+
+type EventSubscriptionAverageAggregates {
+  """Mean average of maxRetries across the matching connection"""
+  maxRetries: BigFloat
+
+  """Mean average of initialBackoffMs across the matching connection"""
+  initialBackoffMs: BigFloat
+
+  """Mean average of backoffMultiplier across the matching connection"""
+  backoffMultiplier: BigFloat
+}
+
+type EventSubscriptionStddevSampleAggregates {
+  """Sample standard deviation of maxRetries across the matching connection"""
+  maxRetries: BigFloat
+
+  """
+  Sample standard deviation of initialBackoffMs across the matching connection
+  """
+  initialBackoffMs: BigFloat
+
+  """
+  Sample standard deviation of backoffMultiplier across the matching connection
+  """
+  backoffMultiplier: BigFloat
+}
+
+type EventSubscriptionStddevPopulationAggregates {
+  """
+  Population standard deviation of maxRetries across the matching connection
+  """
+  maxRetries: BigFloat
+
+  """
+  Population standard deviation of initialBackoffMs across the matching connection
+  """
+  initialBackoffMs: BigFloat
+
+  """
+  Population standard deviation of backoffMultiplier across the matching connection
+  """
+  backoffMultiplier: BigFloat
+}
+
+type EventSubscriptionVarianceSampleAggregates {
+  """Sample variance of maxRetries across the matching connection"""
+  maxRetries: BigFloat
+
+  """Sample variance of initialBackoffMs across the matching connection"""
+  initialBackoffMs: BigFloat
+
+  """Sample variance of backoffMultiplier across the matching connection"""
+  backoffMultiplier: BigFloat
+}
+
+type EventSubscriptionVariancePopulationAggregates {
+  """Population variance of maxRetries across the matching connection"""
+  maxRetries: BigFloat
+
+  """Population variance of initialBackoffMs across the matching connection"""
+  initialBackoffMs: BigFloat
+
+  """
+  Population variance of backoffMultiplier across the matching connection
+  """
+  backoffMultiplier: BigFloat
+}
+
+"""Grouping methods for `EventSubscription` for usage during aggregation."""
+enum EventSubscriptionGroupBy {
+  ORGANIZATION_ID
+  NAME
+  DESCRIPTION
+  SOURCE_PATTERN
+  TYPE_PATTERN
+  TARGET_URL
+  HMAC_SECRET
+  SIGNATURE_HEADER
+  TRANSFORM
+  PAYLOAD_MODE
+  MAX_RETRIES
+  INITIAL_BACKOFF_MS
+  BACKOFF_MULTIPLIER
+  ENABLED
+  CREATED_AT
+  CREATED_AT_TRUNCATED_TO_HOUR
+  CREATED_AT_TRUNCATED_TO_DAY
+  UPDATED_AT
+  UPDATED_AT_TRUNCATED_TO_HOUR
+  UPDATED_AT_TRUNCATED_TO_DAY
+  CONDITION
+}
+
+"""Conditions for `EventSubscription` aggregates."""
+input EventSubscriptionHavingInput {
+  AND: [EventSubscriptionHavingInput!]
+  OR: [EventSubscriptionHavingInput!]
+  sum: EventSubscriptionHavingSumInput
+  distinctCount: EventSubscriptionHavingDistinctCountInput
+  min: EventSubscriptionHavingMinInput
+  max: EventSubscriptionHavingMaxInput
+  average: EventSubscriptionHavingAverageInput
+  stddevSample: EventSubscriptionHavingStddevSampleInput
+  stddevPopulation: EventSubscriptionHavingStddevPopulationInput
+  varianceSample: EventSubscriptionHavingVarianceSampleInput
+  variancePopulation: EventSubscriptionHavingVariancePopulationInput
+}
+
+input EventSubscriptionHavingSumInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingDistinctCountInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingMinInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingMaxInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingAverageInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingStddevSampleInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingStddevPopulationInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingVarianceSampleInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+input EventSubscriptionHavingVariancePopulationInput {
+  maxRetries: HavingIntFilter
+  initialBackoffMs: HavingIntFilter
+  backoffMultiplier: HavingIntFilter
+  createdAt: HavingDatetimeFilter
+  updatedAt: HavingDatetimeFilter
+}
+
+"""
+A condition to be used against `EventSubscription` object types. All fields are
+tested for equality and combined with a logical ‘and.’
+"""
+input EventSubscriptionCondition {
+  """Checks for equality with the object’s `rowId` field."""
+  rowId: UUID
+
+  """Checks for equality with the object’s `organizationId` field."""
+  organizationId: String
+
+  """Checks for equality with the object’s `name` field."""
+  name: String
+
+  """Checks for equality with the object’s `description` field."""
+  description: String
+
+  """Checks for equality with the object’s `sourcePattern` field."""
+  sourcePattern: String
+
+  """Checks for equality with the object’s `typePattern` field."""
+  typePattern: String
+
+  """Checks for equality with the object’s `targetUrl` field."""
+  targetUrl: String
+
+  """Checks for equality with the object’s `hmacSecret` field."""
+  hmacSecret: String
+
+  """Checks for equality with the object’s `signatureHeader` field."""
+  signatureHeader: String
+
+  """Checks for equality with the object’s `transform` field."""
+  transform: String
+
+  """Checks for equality with the object’s `payloadMode` field."""
+  payloadMode: String
+
+  """Checks for equality with the object’s `maxRetries` field."""
+  maxRetries: Int
+
+  """Checks for equality with the object’s `initialBackoffMs` field."""
+  initialBackoffMs: Int
+
+  """Checks for equality with the object’s `backoffMultiplier` field."""
+  backoffMultiplier: Int
+
+  """Checks for equality with the object’s `enabled` field."""
+  enabled: Boolean
+
+  """Checks for equality with the object’s `createdAt` field."""
+  createdAt: Datetime
+
+  """Checks for equality with the object’s `updatedAt` field."""
+  updatedAt: Datetime
+
+  """Checks for equality with the object’s `condition` field."""
+  condition: String
+}
+
+"""Methods to use when ordering `EventSubscription`."""
+enum EventSubscriptionOrderBy {
+  NATURAL
+  PRIMARY_KEY_ASC
+  PRIMARY_KEY_DESC
+  ROW_ID_ASC
+  ROW_ID_DESC
+  ORGANIZATION_ID_ASC
+  ORGANIZATION_ID_DESC
+  NAME_ASC
+  NAME_DESC
+  DESCRIPTION_ASC
+  DESCRIPTION_DESC
+  SOURCE_PATTERN_ASC
+  SOURCE_PATTERN_DESC
+  TYPE_PATTERN_ASC
+  TYPE_PATTERN_DESC
+  TARGET_URL_ASC
+  TARGET_URL_DESC
+  HMAC_SECRET_ASC
+  HMAC_SECRET_DESC
+  SIGNATURE_HEADER_ASC
+  SIGNATURE_HEADER_DESC
+  TRANSFORM_ASC
+  TRANSFORM_DESC
+  PAYLOAD_MODE_ASC
+  PAYLOAD_MODE_DESC
+  MAX_RETRIES_ASC
+  MAX_RETRIES_DESC
+  INITIAL_BACKOFF_MS_ASC
+  INITIAL_BACKOFF_MS_DESC
+  BACKOFF_MULTIPLIER_ASC
+  BACKOFF_MULTIPLIER_DESC
+  ENABLED_ASC
+  ENABLED_DESC
+  CREATED_AT_ASC
+  CREATED_AT_DESC
+  UPDATED_AT_ASC
+  UPDATED_AT_DESC
+  CONDITION_ASC
+  CONDITION_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ROW_ID_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ROW_ID_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_SUBSCRIPTION_ID_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ID_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ID_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_TYPE_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_TYPE_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ORGANIZATION_ID_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ORGANIZATION_ID_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_PAYLOAD_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_PAYLOAD_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_NEXT_RETRY_AT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_NEXT_RETRY_AT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_COMPLETED_AT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_COMPLETED_AT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_CREATED_AT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_EVENT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_ERROR_CLASS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_DISTINCT_COUNT_LAST_ATTEMPT_AT_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MIN_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_MAX_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_AVERAGE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_SAMPLE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_STDDEV_POPULATION_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_SAMPLE_HTTP_STATUS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_ATTEMPTS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_ATTEMPTS_DESC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_HTTP_STATUS_ASC
+  SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_VARIANCE_POPULATION_HTTP_STATUS_DESC
+}
+
 """A connection to a list of `IntegrationDefinition` values."""
 type IntegrationDefinitionConnection {
   """A list of `IntegrationDefinition` objects."""
@@ -13918,14 +13931,6 @@ type Mutation {
     input: CreatePluginInput!
   ): CreatePluginPayload
 
-  """Creates a single `EventSubscription`."""
-  createEventSubscription(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: CreateEventSubscriptionInput!
-  ): CreateEventSubscriptionPayload
-
   """Creates a single `Workflow`."""
   createWorkflow(
     """
@@ -13933,6 +13938,14 @@ type Mutation {
     """
     input: CreateWorkflowInput!
   ): CreateWorkflowPayload
+
+  """Creates a single `EventSubscription`."""
+  createEventSubscription(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: CreateEventSubscriptionInput!
+  ): CreateEventSubscriptionPayload
 
   """Updates a single `EventRoutingRule` using a unique key and a patch."""
   updateEventRoutingRule(
@@ -13974,14 +13987,6 @@ type Mutation {
     input: UpdatePluginInput!
   ): UpdatePluginPayload
 
-  """Updates a single `EventSubscription` using a unique key and a patch."""
-  updateEventSubscription(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: UpdateEventSubscriptionInput!
-  ): UpdateEventSubscriptionPayload
-
   """Updates a single `Workflow` using a unique key and a patch."""
   updateWorkflow(
     """
@@ -13989,6 +13994,14 @@ type Mutation {
     """
     input: UpdateWorkflowInput!
   ): UpdateWorkflowPayload
+
+  """Updates a single `EventSubscription` using a unique key and a patch."""
+  updateEventSubscription(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: UpdateEventSubscriptionInput!
+  ): UpdateEventSubscriptionPayload
 
   """Deletes a single `EventRoutingRule` using a unique key."""
   deleteEventRoutingRule(
@@ -14030,14 +14043,6 @@ type Mutation {
     input: DeletePluginInput!
   ): DeletePluginPayload
 
-  """Deletes a single `EventSubscription` using a unique key."""
-  deleteEventSubscription(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: DeleteEventSubscriptionInput!
-  ): DeleteEventSubscriptionPayload
-
   """Deletes a single `Workflow` using a unique key."""
   deleteWorkflow(
     """
@@ -14045,6 +14050,14 @@ type Mutation {
     """
     input: DeleteWorkflowInput!
   ): DeleteWorkflowPayload
+
+  """Deletes a single `EventSubscription` using a unique key."""
+  deleteEventSubscription(
+    """
+    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
+    """
+    input: DeleteEventSubscriptionInput!
+  ): DeleteEventSubscriptionPayload
 
   """
   Publish an event to trigger matching workflows.
@@ -14324,6 +14337,60 @@ input PluginInput {
   updatedAt: Datetime
 }
 
+"""The output of our create `Workflow` mutation."""
+type CreateWorkflowPayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+
+  """The `Workflow` that was created by this mutation."""
+  workflow: Workflow
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+
+  """An edge for our `Workflow`. May be used by Relay 1."""
+  workflowEdge(
+    """The method to use when ordering `Workflow`."""
+    orderBy: [WorkflowOrderBy!]! = [PRIMARY_KEY_ASC]
+  ): WorkflowEdge
+}
+
+"""All input for the create `Workflow` mutation."""
+input CreateWorkflowInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+
+  """The `Workflow` to be created by this mutation."""
+  workflow: WorkflowInput!
+}
+
+"""An input for mutations affecting `Workflow`"""
+input WorkflowInput {
+  rowId: UUID
+  organizationId: String!
+  name: String!
+  description: String
+  definition: JSON!
+  isActive: Boolean
+  executor: String
+  version: Int
+  cronExpression: String
+  webhookSecret: String
+  lastRunAt: Datetime
+  lastRunStatus: String
+  createdBy: UUID
+  createdAt: Datetime
+  updatedAt: Datetime
+}
+
 """The output of our create `EventSubscription` mutation."""
 type CreateEventSubscriptionPayload {
   """
@@ -14378,60 +14445,7 @@ input EventSubscriptionInput {
   enabled: Boolean
   createdAt: Datetime
   updatedAt: Datetime
-}
-
-"""The output of our create `Workflow` mutation."""
-type CreateWorkflowPayload {
-  """
-  The exact same `clientMutationId` that was provided in the mutation input,
-  unchanged and unused. May be used by a client to track mutations.
-  """
-  clientMutationId: String
-
-  """The `Workflow` that was created by this mutation."""
-  workflow: Workflow
-
-  """
-  Our root query field type. Allows us to run any query from our mutation payload.
-  """
-  query: Query
-
-  """An edge for our `Workflow`. May be used by Relay 1."""
-  workflowEdge(
-    """The method to use when ordering `Workflow`."""
-    orderBy: [WorkflowOrderBy!]! = [PRIMARY_KEY_ASC]
-  ): WorkflowEdge
-}
-
-"""All input for the create `Workflow` mutation."""
-input CreateWorkflowInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-
-  """The `Workflow` to be created by this mutation."""
-  workflow: WorkflowInput!
-}
-
-"""An input for mutations affecting `Workflow`"""
-input WorkflowInput {
-  rowId: UUID
-  organizationId: String!
-  name: String!
-  description: String
-  definition: JSON!
-  isActive: Boolean
-  executor: String
-  version: Int
-  cronExpression: String
-  webhookSecret: String
-  lastRunAt: Datetime
-  lastRunStatus: String
-  createdBy: UUID
-  createdAt: Datetime
-  updatedAt: Datetime
+  condition: String
 }
 
 """The output of our update `EventRoutingRule` mutation."""
@@ -14718,6 +14732,64 @@ input PluginPatch {
   updatedAt: Datetime
 }
 
+"""The output of our update `Workflow` mutation."""
+type UpdateWorkflowPayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+
+  """The `Workflow` that was updated by this mutation."""
+  workflow: Workflow
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+
+  """An edge for our `Workflow`. May be used by Relay 1."""
+  workflowEdge(
+    """The method to use when ordering `Workflow`."""
+    orderBy: [WorkflowOrderBy!]! = [PRIMARY_KEY_ASC]
+  ): WorkflowEdge
+}
+
+"""All input for the `updateWorkflow` mutation."""
+input UpdateWorkflowInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  rowId: UUID!
+
+  """
+  An object where the defined keys will be set on the `Workflow` being updated.
+  """
+  patch: WorkflowPatch!
+}
+
+"""
+Represents an update to a `Workflow`. Fields that are set will be updated.
+"""
+input WorkflowPatch {
+  rowId: UUID
+  name: String
+  description: String
+  definition: JSON
+  isActive: Boolean
+  executor: String
+  version: Int
+  cronExpression: String
+  webhookSecret: String
+  lastRunAt: Datetime
+  lastRunStatus: String
+  createdBy: UUID
+  createdAt: Datetime
+  updatedAt: Datetime
+}
+
 """The output of our update `EventSubscription` mutation."""
 type UpdateEventSubscriptionPayload {
   """
@@ -14776,64 +14848,7 @@ input EventSubscriptionPatch {
   enabled: Boolean
   createdAt: Datetime
   updatedAt: Datetime
-}
-
-"""The output of our update `Workflow` mutation."""
-type UpdateWorkflowPayload {
-  """
-  The exact same `clientMutationId` that was provided in the mutation input,
-  unchanged and unused. May be used by a client to track mutations.
-  """
-  clientMutationId: String
-
-  """The `Workflow` that was updated by this mutation."""
-  workflow: Workflow
-
-  """
-  Our root query field type. Allows us to run any query from our mutation payload.
-  """
-  query: Query
-
-  """An edge for our `Workflow`. May be used by Relay 1."""
-  workflowEdge(
-    """The method to use when ordering `Workflow`."""
-    orderBy: [WorkflowOrderBy!]! = [PRIMARY_KEY_ASC]
-  ): WorkflowEdge
-}
-
-"""All input for the `updateWorkflow` mutation."""
-input UpdateWorkflowInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-  rowId: UUID!
-
-  """
-  An object where the defined keys will be set on the `Workflow` being updated.
-  """
-  patch: WorkflowPatch!
-}
-
-"""
-Represents an update to a `Workflow`. Fields that are set will be updated.
-"""
-input WorkflowPatch {
-  rowId: UUID
-  name: String
-  description: String
-  definition: JSON
-  isActive: Boolean
-  executor: String
-  version: Int
-  cronExpression: String
-  webhookSecret: String
-  lastRunAt: Datetime
-  lastRunStatus: String
-  createdBy: UUID
-  createdAt: Datetime
-  updatedAt: Datetime
+  condition: String
 }
 
 """The output of our delete `EventRoutingRule` mutation."""
@@ -15006,40 +15021,6 @@ input DeletePluginInput {
   rowId: UUID!
 }
 
-"""The output of our delete `EventSubscription` mutation."""
-type DeleteEventSubscriptionPayload {
-  """
-  The exact same `clientMutationId` that was provided in the mutation input,
-  unchanged and unused. May be used by a client to track mutations.
-  """
-  clientMutationId: String
-
-  """The `EventSubscription` that was deleted by this mutation."""
-  eventSubscription: EventSubscription
-  deletedEventSubscriptionId: ID
-
-  """
-  Our root query field type. Allows us to run any query from our mutation payload.
-  """
-  query: Query
-
-  """An edge for our `EventSubscription`. May be used by Relay 1."""
-  eventSubscriptionEdge(
-    """The method to use when ordering `EventSubscription`."""
-    orderBy: [EventSubscriptionOrderBy!]! = [PRIMARY_KEY_ASC]
-  ): EventSubscriptionEdge
-}
-
-"""All input for the `deleteEventSubscription` mutation."""
-input DeleteEventSubscriptionInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-  rowId: UUID!
-}
-
 """The output of our delete `Workflow` mutation."""
 type DeleteWorkflowPayload {
   """
@@ -15066,6 +15047,40 @@ type DeleteWorkflowPayload {
 
 """All input for the `deleteWorkflow` mutation."""
 input DeleteWorkflowInput {
+  """
+  An arbitrary string value with no semantic meaning. Will be included in the
+  payload verbatim. May be used to track mutations by the client.
+  """
+  clientMutationId: String
+  rowId: UUID!
+}
+
+"""The output of our delete `EventSubscription` mutation."""
+type DeleteEventSubscriptionPayload {
+  """
+  The exact same `clientMutationId` that was provided in the mutation input,
+  unchanged and unused. May be used by a client to track mutations.
+  """
+  clientMutationId: String
+
+  """The `EventSubscription` that was deleted by this mutation."""
+  eventSubscription: EventSubscription
+  deletedEventSubscriptionId: ID
+
+  """
+  Our root query field type. Allows us to run any query from our mutation payload.
+  """
+  query: Query
+
+  """An edge for our `EventSubscription`. May be used by Relay 1."""
+  eventSubscriptionEdge(
+    """The method to use when ordering `EventSubscription`."""
+    orderBy: [EventSubscriptionOrderBy!]! = [PRIMARY_KEY_ASC]
+  ): EventSubscriptionEdge
+}
+
+"""All input for the `deleteEventSubscription` mutation."""
+input DeleteEventSubscriptionInput {
   """
   An arbitrary string value with no semantic meaning. Will be included in the
   payload verbatim. May be used to track mutations by the client.
