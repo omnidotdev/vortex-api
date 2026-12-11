@@ -1021,6 +1021,7 @@ const buildSubscriptions = () => {
       // row is updated in place rather than orphaned and duplicated
       chronicleSubscription("chronicle-audit-log", "backfeed"),
       chronicleSubscription("chronicle-audit-log-runa", "runa"),
+      chronicleSubscription("chronicle-audit-log-channel", "channel"),
       ...HERALD_CHRONICLE_SUBSCRIPTIONS.map((sub) =>
         chronicleSubscription(sub.name, "herald", sub.typePattern),
       ),
