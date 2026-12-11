@@ -32,6 +32,13 @@ export const eventSubscriptionTable = pgTable(
     sourcePattern: text(),
     /** Type pattern to match (e.g., "aether.entitlement.*") - required */
     typePattern: text().notNull(),
+    /**
+     * Optional CEL condition evaluated against the event envelope (`event.*`),
+     * e.g. `event.data.organizationId == "..."`. An event is delivered only
+     * when the patterns match and the condition is true; a condition that
+     * fails to parse or evaluate matches nothing (fail-closed)
+     */
+    condition: text(),
 
     // Delivery configuration
     /** HTTPS endpoint to deliver events to */

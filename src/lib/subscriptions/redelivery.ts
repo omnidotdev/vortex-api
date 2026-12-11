@@ -9,6 +9,7 @@
  * or an `event_log` row (for events whose original delivery left no row)
  */
 
+import { matchesCondition } from "./condition";
 import matchGlob from "./matchGlob";
 
 /**
@@ -33,6 +34,8 @@ export type RedeliverySubscription = {
   organizationId: string;
   typePattern: string;
   sourcePattern: string | null;
+  /** CEL condition, null when the subscription has none */
+  condition?: string | null;
 };
 
 /** An `event_log` row used as a redelivery source */
@@ -168,6 +171,14 @@ export const planRedelivery = (
       ok: false,
       status: 422,
       error: "Event does not match the subscription's type or source pattern",
+    };
+  }
+
+  if (!matchesCondition(subscription.condition, snapshot)) {
+    return {
+      ok: false,
+      status: 422,
+      error: "Event does not match the subscription's condition",
     };
   }
 

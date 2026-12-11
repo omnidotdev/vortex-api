@@ -36,6 +36,13 @@
       "when": 1796016891522,
       "tag": "0004_parallel_moonstone",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797029801485,
+      "tag": "0005_tense_karma",
+      "breakpoints": true
     }
   ]
 }
