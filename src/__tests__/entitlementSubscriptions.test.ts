@@ -9,6 +9,7 @@ import seedEventSubscriptions, {
   seedEntitlementSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
+import { openTargetUrl } from "lib/subscriptions/targetUrl";
 
 import type { SQL } from "drizzle-orm";
 import type { EntitlementReceiver } from "lib/db/seeds/eventSubscriptions.seed";
@@ -203,7 +204,12 @@ describe("entitlement receiver subscriptions", () => {
 
     await seedEntitlementSubscriptions(db, PLATFORM_ORG, receivers);
 
-    expect(rows.find((r) => r.name === "runa-entitlements")).toMatchObject({
+    const runa = rows.find((r) => r.name === "runa-entitlements");
+    // the target is sealed when ENCRYPTION_KEY is set, so compare it opened
+    expect({
+      ...runa,
+      targetUrl: openTargetUrl(String(runa?.targetUrl)),
+    }).toMatchObject({
       id: "id-runa-entitlements",
       hmacSecret: "runa-secret",
       targetUrl: "https://runa.example/webhooks/entitlements",
@@ -230,7 +236,12 @@ describe("entitlement receiver subscriptions", () => {
 
     expect(result.created).toBe(1);
     expect(result.skipped).toHaveLength(4);
-    expect(inserted).toEqual([
+    expect(
+      inserted.map((row) => ({
+        ...row,
+        targetUrl: openTargetUrl(String(row.targetUrl)),
+      })),
+    ).toEqual([
       expect.objectContaining({
         name: "synapse-entitlements",
         organizationId: PLATFORM_ORG,
