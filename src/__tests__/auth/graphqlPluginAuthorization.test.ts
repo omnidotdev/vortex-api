@@ -40,10 +40,12 @@ const MUTATION_PLUGINS = [
     relation: "admin",
     limitKey: "MAX_ROUTING_RULES",
   },
+  // Subscriptions have no GraphQL create (REST-only, which enforces the
+  // subscription plan limit), so there is no create-time limit check here
   {
     file: "EventSubscription.plugin.ts",
     relation: "admin",
-    limitKey: "MAX_SUBSCRIPTIONS",
+    limitKey: null,
   },
 ];
 
@@ -81,11 +83,20 @@ describe("GraphQL plugin Warden migration", () => {
         expect(src).not.toContain("userOrganizationTable");
       });
 
-      it("retains the plan limit check on create", async () => {
-        const src = await Bun.file(`${PLUGIN_BASE}/${plugin.file}`).text();
-        expect(src).toContain("assertUnderLimit");
-        expect(src).toContain(`FEATURE_KEYS.${plugin.limitKey}`);
-      });
+      it(
+        plugin.limitKey
+          ? "retains the plan limit check on create"
+          : "wraps no create mutation",
+        async () => {
+          const src = await Bun.file(`${PLUGIN_BASE}/${plugin.file}`).text();
+          if (plugin.limitKey === null) {
+            expect(src).not.toMatch(/create\w+:\s*validatePermissions/);
+            return;
+          }
+          expect(src).toContain("assertUnderLimit");
+          expect(src).toContain(`FEATURE_KEYS.${plugin.limitKey}`);
+        },
+      );
     });
   }
 

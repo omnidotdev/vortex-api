@@ -42,7 +42,6 @@ describe("mutation surface is locked down", () => {
       [
         "createEventRoutingRule",
         "createEventSchema",
-        "createEventSubscription",
         "createIntegration",
         "createMcpServer",
         "createPlugin",

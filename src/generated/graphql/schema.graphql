@@ -7330,8 +7330,6 @@ type EventSubscription implements Node {
   description: String
   sourcePattern: String
   typePattern: String!
-  targetUrl: String!
-  hmacSecret: String!
   signatureHeader: String!
   transform: String
   payloadMode: String!
@@ -7342,6 +7340,7 @@ type EventSubscription implements Node {
   createdAt: Datetime
   updatedAt: Datetime
   condition: String
+  targetHint: String
 
   """Reads and enables pagination through a set of `SubscriptionDelivery`."""
   subscriptionDeliveriesBySubscriptionId(
@@ -8047,12 +8046,6 @@ input EventSubscriptionFilter {
   """Filter by the object’s `typePattern` field."""
   typePattern: StringFilter
 
-  """Filter by the object’s `targetUrl` field."""
-  targetUrl: StringFilter
-
-  """Filter by the object’s `hmacSecret` field."""
-  hmacSecret: StringFilter
-
   """Filter by the object’s `signatureHeader` field."""
   signatureHeader: StringFilter
 
@@ -8082,6 +8075,9 @@ input EventSubscriptionFilter {
 
   """Filter by the object’s `condition` field."""
   condition: StringFilter
+
+  """Filter by the object’s `targetHint` field."""
+  targetHint: StringFilter
 
   """
   Filter by the object’s `subscriptionDeliveriesBySubscriptionId` relation.
@@ -13002,12 +12998,6 @@ type EventSubscriptionDistinctCountAggregates {
   """Distinct count of typePattern across the matching connection"""
   typePattern: BigInt
 
-  """Distinct count of targetUrl across the matching connection"""
-  targetUrl: BigInt
-
-  """Distinct count of hmacSecret across the matching connection"""
-  hmacSecret: BigInt
-
   """Distinct count of signatureHeader across the matching connection"""
   signatureHeader: BigInt
 
@@ -13037,6 +13027,9 @@ type EventSubscriptionDistinctCountAggregates {
 
   """Distinct count of condition across the matching connection"""
   condition: BigInt
+
+  """Distinct count of targetHint across the matching connection"""
+  targetHint: BigInt
 }
 
 type EventSubscriptionMinAggregates {
@@ -13135,8 +13128,6 @@ enum EventSubscriptionGroupBy {
   DESCRIPTION
   SOURCE_PATTERN
   TYPE_PATTERN
-  TARGET_URL
-  HMAC_SECRET
   SIGNATURE_HEADER
   TRANSFORM
   PAYLOAD_MODE
@@ -13151,6 +13142,7 @@ enum EventSubscriptionGroupBy {
   UPDATED_AT_TRUNCATED_TO_HOUR
   UPDATED_AT_TRUNCATED_TO_DAY
   CONDITION
+  TARGET_HINT
 }
 
 """Conditions for `EventSubscription` aggregates."""
@@ -13263,12 +13255,6 @@ input EventSubscriptionCondition {
   """Checks for equality with the object’s `typePattern` field."""
   typePattern: String
 
-  """Checks for equality with the object’s `targetUrl` field."""
-  targetUrl: String
-
-  """Checks for equality with the object’s `hmacSecret` field."""
-  hmacSecret: String
-
   """Checks for equality with the object’s `signatureHeader` field."""
   signatureHeader: String
 
@@ -13298,6 +13284,9 @@ input EventSubscriptionCondition {
 
   """Checks for equality with the object’s `condition` field."""
   condition: String
+
+  """Checks for equality with the object’s `targetHint` field."""
+  targetHint: String
 }
 
 """Methods to use when ordering `EventSubscription`."""
@@ -13317,10 +13306,6 @@ enum EventSubscriptionOrderBy {
   SOURCE_PATTERN_DESC
   TYPE_PATTERN_ASC
   TYPE_PATTERN_DESC
-  TARGET_URL_ASC
-  TARGET_URL_DESC
-  HMAC_SECRET_ASC
-  HMAC_SECRET_DESC
   SIGNATURE_HEADER_ASC
   SIGNATURE_HEADER_DESC
   TRANSFORM_ASC
@@ -13341,6 +13326,8 @@ enum EventSubscriptionOrderBy {
   UPDATED_AT_DESC
   CONDITION_ASC
   CONDITION_DESC
+  TARGET_HINT_ASC
+  TARGET_HINT_DESC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_ASC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_COUNT_DESC
   SUBSCRIPTION_DELIVERIES_BY_SUBSCRIPTION_ID_SUM_ATTEMPTS_ASC
@@ -13939,14 +13926,6 @@ type Mutation {
     input: CreateWorkflowInput!
   ): CreateWorkflowPayload
 
-  """Creates a single `EventSubscription`."""
-  createEventSubscription(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: CreateEventSubscriptionInput!
-  ): CreateEventSubscriptionPayload
-
   """Updates a single `EventRoutingRule` using a unique key and a patch."""
   updateEventRoutingRule(
     """
@@ -14391,63 +14370,6 @@ input WorkflowInput {
   updatedAt: Datetime
 }
 
-"""The output of our create `EventSubscription` mutation."""
-type CreateEventSubscriptionPayload {
-  """
-  The exact same `clientMutationId` that was provided in the mutation input,
-  unchanged and unused. May be used by a client to track mutations.
-  """
-  clientMutationId: String
-
-  """The `EventSubscription` that was created by this mutation."""
-  eventSubscription: EventSubscription
-
-  """
-  Our root query field type. Allows us to run any query from our mutation payload.
-  """
-  query: Query
-
-  """An edge for our `EventSubscription`. May be used by Relay 1."""
-  eventSubscriptionEdge(
-    """The method to use when ordering `EventSubscription`."""
-    orderBy: [EventSubscriptionOrderBy!]! = [PRIMARY_KEY_ASC]
-  ): EventSubscriptionEdge
-}
-
-"""All input for the create `EventSubscription` mutation."""
-input CreateEventSubscriptionInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-
-  """The `EventSubscription` to be created by this mutation."""
-  eventSubscription: EventSubscriptionInput!
-}
-
-"""An input for mutations affecting `EventSubscription`"""
-input EventSubscriptionInput {
-  rowId: UUID
-  organizationId: String!
-  name: String!
-  description: String
-  sourcePattern: String
-  typePattern: String!
-  targetUrl: String!
-  hmacSecret: String!
-  signatureHeader: String
-  transform: String
-  payloadMode: String
-  maxRetries: Int
-  initialBackoffMs: Int
-  backoffMultiplier: Int
-  enabled: Boolean
-  createdAt: Datetime
-  updatedAt: Datetime
-  condition: String
-}
-
 """The output of our update `EventRoutingRule` mutation."""
 type UpdateEventRoutingRulePayload {
   """
@@ -14837,8 +14759,6 @@ input EventSubscriptionPatch {
   description: String
   sourcePattern: String
   typePattern: String
-  targetUrl: String
-  hmacSecret: String
   signatureHeader: String
   transform: String
   payloadMode: String

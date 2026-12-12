@@ -322,6 +322,12 @@ export function validateEnv(): void {
   }
 
   // Startup warnings for optional integrations
+  // Production refuses to boot without the key (above); elsewhere target URLs,
+  // which can carry webhook credentials, are then stored as given
+  if (!ENCRYPTION_KEY)
+    console.warn(
+      "ENCRYPTION_KEY not set, subscription target URLs stored unencrypted",
+    );
   if (isSelfHost)
     console.warn(
       "SELF_HOST_MODE enabled, running as a single owner with authentication and authorization bypassed",
