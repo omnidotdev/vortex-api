@@ -60,11 +60,13 @@ const POLICY: SchemaSurfacePolicy = {
         "EventSchema",
         "Integration",
         "Plugin",
-        "EventSubscription",
       ].flatMap((entity) =>
         ["create", "update", "delete"].map((op) => [`${op}${entity}`, ADMIN]),
       ),
     ),
+    // Created through the REST API only, which validates and seals the target
+    updateEventSubscription: ADMIN,
+    deleteEventSubscription: ADMIN,
     createWorkflow: "any member of the target organization (plan limit)",
     updateWorkflow: "org admin or a per-workflow editor grant",
     deleteWorkflow: "org admin or a per-workflow editor grant",
@@ -88,6 +90,28 @@ describe("GraphQL schema surface", () => {
     for (const type of ["WardenSyncQueue", "EmailSuppression", "Outbox"]) {
       expect(schema.getType(type)).toBeUndefined();
     }
+  });
+
+  test("subscription target URLs and signing secrets never reach GraphQL", () => {
+    const fieldsOf = (type: string) =>
+      Object.keys(
+        (
+          schema.getType(type) as { getFields?: () => object } | undefined
+        )?.getFields?.() ?? {},
+      );
+
+    for (const type of [
+      "EventSubscription",
+      "EventSubscriptionFilter",
+      "EventSubscriptionCondition",
+      "EventSubscriptionPatch",
+    ]) {
+      expect(fieldsOf(type)).not.toContain("targetUrl");
+      expect(fieldsOf(type)).not.toContain("hmacSecret");
+    }
+    expect(fieldsOf("EventSubscription")).toContain("targetHint");
+    expect(fieldsOf("EventSubscriptionPatch")).not.toContain("targetHint");
+    expect(schema.getType("EventSubscriptionInput")).toBeUndefined();
   });
 
   test("catalog and user rows do not reach other organizations' rows", () => {

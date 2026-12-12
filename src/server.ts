@@ -52,6 +52,7 @@ import {
   stopEventLogRetention,
 } from "lib/retention/eventLogRetention";
 import Sentry from "lib/sentry";
+import sealStoredTargets from "lib/subscriptions/sealStoredTargets";
 import {
   startCronScheduler,
   startPollingScheduler,
@@ -305,6 +306,13 @@ if (PLATFORM_ORG_ID) {
     }),
   );
 }
+
+// Seal subscription target URLs stored before sealing (idempotent)
+sealStoredTargets(dbPool).catch((err) =>
+  logger.error("Failed to seal stored subscription targets", {
+    error: err instanceof Error ? err.name : typeof err,
+  }),
+);
 
 // Initialize events client (if configured)
 let eventsClient: EventsClient | null = null;

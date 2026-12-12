@@ -43,6 +43,13 @@
       "when": 1797029801485,
       "tag": "0005_tense_karma",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797035651312,
+      "tag": "0006_bizarre_nextwave",
+      "breakpoints": true
     }
   ]
 }

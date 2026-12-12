@@ -52,6 +52,7 @@ import {
   VORTEX_PUBLIC_URL,
 } from "lib/config/env.config";
 import { eventSubscriptionTable } from "lib/db/schema";
+import { targetColumns } from "lib/subscriptions/targetUrl";
 
 /**
  * Reshape a product CloudEvent envelope into Chronicle's flat ingest schema.
@@ -545,7 +546,7 @@ export async function seedEntitlementSubscriptions(
         .update(eventSubscriptionTable)
         .set({
           ...format,
-          ...(targetUrl ? { targetUrl } : {}),
+          ...(targetUrl ? targetColumns(targetUrl) : {}),
           ...(hmacSecret ? { hmacSecret } : {}),
           enabled: true,
         })
@@ -555,7 +556,7 @@ export async function seedEntitlementSubscriptions(
       await db.insert(eventSubscriptionTable).values({
         name,
         ...format,
-        targetUrl,
+        ...targetColumns(targetUrl),
         hmacSecret,
         organizationId,
         enabled: true,
@@ -1271,7 +1272,7 @@ async function seedEventSubscriptions(db: any, organizationId: string) {
           description: subscription.description,
           sourcePattern: subscription.sourcePattern,
           typePattern: subscription.typePattern,
-          targetUrl: subscription.targetUrl,
+          ...targetColumns(subscription.targetUrl),
           hmacSecret: subscription.hmacSecret,
           signatureHeader: subscription.signatureHeader,
           payloadMode: subscription.payloadMode,
@@ -1282,6 +1283,7 @@ async function seedEventSubscriptions(db: any, organizationId: string) {
     } else {
       await db.insert(eventSubscriptionTable).values({
         ...subscription,
+        ...targetColumns(subscription.targetUrl),
         organizationId,
         enabled: true,
       });

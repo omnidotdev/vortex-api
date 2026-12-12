@@ -1,47 +1,42 @@
 /**
  * EventSubscription authorization plugin tests.
  *
- * Verify that EventSubscription mutations enforce admin+ role checks via Warden,
- * plan limits on create, and ownership validation on update/delete.
+ * Verify that EventSubscription mutations enforce admin+ role checks via Warden
+ * and ownership validation on update/delete. Create is REST-only
  */
 
 import { describe, expect, it } from "bun:test";
 
-describe("EventSubscription plugin source validation", () => {
-  it("should wrap createEventSubscription mutation", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+const PLUGIN_SOURCE =
+  "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts";
 
-    expect(source).toContain("createEventSubscription");
-    expect(source).toContain('"eventSubscription"');
-    expect(source).toContain('"create"');
+describe("EventSubscription plugin source validation", () => {
+  it("should not wrap a createEventSubscription mutation (REST-only create)", async () => {
+    const source = await Bun.file(PLUGIN_SOURCE).text();
+
+    // Create goes through the REST API, which validates and seals the target
+    // URL; the GraphQL create mutation is removed from the schema
+    expect(source).not.toContain("createEventSubscription:");
   });
 
   it("should wrap updateEventSubscription mutation", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
     expect(source).toContain("updateEventSubscription");
     expect(source).toContain('"update"');
   });
 
   it("should wrap deleteEventSubscription mutation", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
     expect(source).toContain("deleteEventSubscription");
     expect(source).toContain('"delete"');
   });
 });
 
-describe("EventSubscription create authorization", () => {
+describe("EventSubscription authorization", () => {
   it("should require an observer (authenticated user)", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
     // The plugin must throw Unauthorized when there is no observer
     expect(source).toContain(
@@ -49,10 +44,8 @@ describe("EventSubscription create authorization", () => {
     );
   });
 
-  it("should use Warden authorize() with admin relation for create", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+  it("should use Warden authorize() with admin relation", async () => {
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
     expect(source).toContain('import authorize from "lib/warden/authorize"');
     expect(source).toContain("await authorize(");
@@ -60,31 +53,17 @@ describe("EventSubscription create authorization", () => {
   });
 
   it("should pass identityProviderId (idpUserId) to Warden", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
     expect(source).toContain("observer.identityProviderId");
   });
 
-  it("should check organization scope on create from input.organizationId", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
+  it("should refuse a create scope outright", async () => {
+    const source = await Bun.file(PLUGIN_SOURCE).text();
 
-    expect(source).toContain("input.organizationId");
-  });
-
-  it("should enforce MAX_SUBSCRIPTIONS plan limit on create", async () => {
-    const source = await Bun.file(
-      "src/lib/graphql/plugins/authorization/EventSubscription.plugin.ts",
-    ).text();
-
-    expect(source).toContain("FEATURE_KEYS.MAX_SUBSCRIPTIONS");
-    expect(source).toContain("getPlanLimit");
-    expect(source).toContain("assertUnderLimit");
-    // Counts existing subscriptions for the org
-    expect(source).toContain("eventSubscriptionTable.findMany");
+    expect(source).toContain(
+      'if (scope === "create") throw new SafeError("Unauthorized")',
+    );
   });
 });
 

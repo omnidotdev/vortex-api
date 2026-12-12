@@ -41,8 +41,19 @@ export const eventSubscriptionTable = pgTable(
     condition: text(),
 
     // Delivery configuration
-    /** HTTPS endpoint to deliver events to */
+    /**
+     * HTTPS endpoint to deliver events to, stored sealed (AES-256-GCM, see
+     * `lib/subscriptions/targetUrl`): a target URL can carry a credential
+     * (chat incoming webhooks embed their token). Only the delivery path opens
+     * it; read surfaces return `targetHint`. Rows written before sealing hold
+     * plaintext until the boot backfill seals them
+     */
     targetUrl: text().notNull(),
+    /**
+     * Masked target (host and the last four characters), safe to show. Null
+     * only on rows not yet reached by the boot backfill
+     */
+    targetHint: text(),
     /** HMAC-SHA256 signing key */
     hmacSecret: text().notNull(),
     /** Header name for the HMAC signature (configurable for consumer compat) */

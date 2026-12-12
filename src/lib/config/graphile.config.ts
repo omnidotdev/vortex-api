@@ -139,6 +139,7 @@ const NO_MUTATIONS_NO_ROOT_QUERY = [
  * - internal/system tables lose their mutation surface (and, for a few, their
  *   root-query surface)
  * - the encrypted OAuth token secrets are never selectable or filterable
+ * - subscription target URLs and signing secrets never reach GraphQL
  */
 const SmartTagsPlugin = makePgSmartTagsPlugin([
   {
@@ -195,6 +196,35 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     kind: "attribute" as const,
     match: "public.oauth_token.refresh_token",
     tags: { behavior: ["-*"] },
+  },
+  // A subscription's target URL can be a credential (chat incoming webhooks
+  // embed their token) and is stored sealed; its signing secret is shown once,
+  // at creation. Neither is selectable, filterable, or writable through
+  // GraphQL: reads get `targetHint`, and writes go through the REST API, which
+  // validates and seals the target
+  {
+    kind: "attribute" as const,
+    match: "public.event_subscription.target_url",
+    tags: { behavior: ["-*"] },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.event_subscription.hmac_secret",
+    tags: { behavior: ["-*"] },
+  },
+  // The hint is derived from the target, so it is written with it, never on
+  // its own
+  {
+    kind: "attribute" as const,
+    match: "public.event_subscription.target_hint",
+    tags: { behavior: ["-insert", "-update"] },
+  },
+  // Created only through the REST API (target validation, sealing, and the
+  // generated signing secret live there)
+  {
+    kind: "class" as const,
+    match: "public.event_subscription",
+    tags: { behavior: ["-insert"] },
   },
 ]);
 

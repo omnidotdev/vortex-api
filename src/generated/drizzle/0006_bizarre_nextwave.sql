@@ -1,0 +1,1 @@
+ALTER TABLE "event_subscription" ADD COLUMN "target_hint" text;

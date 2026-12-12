@@ -13,6 +13,7 @@ import { getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import { guardedFetch } from "lib/ssrf";
 import { isValidCondition } from "lib/subscriptions/condition";
+import { openTargetUrl, targetColumns } from "lib/subscriptions/targetUrl";
 import validateTargetUrl from "lib/validation/validateTargetUrl";
 import authorize from "lib/warden/authorize";
 
@@ -126,7 +127,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           sourcePattern: body.sourcePattern,
           typePattern: body.typePattern,
           condition: body.condition,
-          targetUrl: body.targetUrl,
+          ...targetColumns(body.targetUrl),
           hmacSecret,
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
           transform: body.transform,
@@ -153,9 +154,11 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         1,
       );
 
-      // Return hmacSecret only on creation
+      // Return hmacSecret only on creation. The target is returned as its
+      // hint only: the sealed URL never leaves the delivery path
+      const { targetUrl: _sealedTarget, ...created } = subscription;
       return {
-        ...subscription,
+        ...created,
         hmacSecret,
       };
     },
@@ -254,7 +257,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           typePattern: body.typePattern,
           sourcePattern: body.sourcePattern,
           condition: body.condition ?? null,
-          targetUrl: body.targetUrl,
+          ...targetColumns(body.targetUrl),
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
           transform: body.transform,
           payloadMode: body.payloadMode ?? "data",
@@ -306,7 +309,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           sourcePattern: body.sourcePattern,
           typePattern: body.typePattern,
           condition: body.condition,
-          targetUrl: body.targetUrl,
+          ...targetColumns(body.targetUrl),
           hmacSecret,
           signatureHeader: body.signatureHeader ?? "x-vortex-signature",
           transform: body.transform,
@@ -401,7 +404,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
             sourcePattern: eventSubscriptionTable.sourcePattern,
             typePattern: eventSubscriptionTable.typePattern,
             condition: eventSubscriptionTable.condition,
-            targetUrl: eventSubscriptionTable.targetUrl,
+            targetHint: eventSubscriptionTable.targetHint,
             signatureHeader: eventSubscriptionTable.signatureHeader,
             transform: eventSubscriptionTable.transform,
             payloadMode: eventSubscriptionTable.payloadMode,
@@ -471,7 +474,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           sourcePattern: eventSubscriptionTable.sourcePattern,
           typePattern: eventSubscriptionTable.typePattern,
           condition: eventSubscriptionTable.condition,
-          targetUrl: eventSubscriptionTable.targetUrl,
+          targetHint: eventSubscriptionTable.targetHint,
           signatureHeader: eventSubscriptionTable.signatureHeader,
           transform: eventSubscriptionTable.transform,
           payloadMode: eventSubscriptionTable.payloadMode,
@@ -567,7 +570,8 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
       if (body.typePattern !== undefined)
         updates.typePattern = body.typePattern;
       if (body.condition !== undefined) updates.condition = body.condition;
-      if (body.targetUrl !== undefined) updates.targetUrl = body.targetUrl;
+      if (body.targetUrl !== undefined)
+        Object.assign(updates, targetColumns(body.targetUrl));
       if (body.signatureHeader !== undefined)
         updates.signatureHeader = body.signatureHeader;
       if (body.transform !== undefined) updates.transform = body.transform;
@@ -592,7 +596,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
           sourcePattern: eventSubscriptionTable.sourcePattern,
           typePattern: eventSubscriptionTable.typePattern,
           condition: eventSubscriptionTable.condition,
-          targetUrl: eventSubscriptionTable.targetUrl,
+          targetHint: eventSubscriptionTable.targetHint,
           signatureHeader: eventSubscriptionTable.signatureHeader,
           transform: eventSubscriptionTable.transform,
           payloadMode: eventSubscriptionTable.payloadMode,
@@ -825,6 +829,20 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         return status(404, { error: "Subscription not found" });
       }
 
+      // The sealed target is opened only here, for the outbound request
+      let targetUrl: string;
+      try {
+        targetUrl = openTargetUrl(subscription.targetUrl);
+      } catch {
+        logger.error("Failed to open subscription target for test delivery", {
+          subscriptionId: params.id,
+        });
+        return status(500, {
+          success: false,
+          error: "Subscription target could not be read",
+        });
+      }
+
       const testPayload = {
         type: "vortex.subscription.test",
         source: "omni.vortex",
@@ -863,7 +881,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
         // Outbound guard: the stored target is re-vetted on every test (DNS
         // can change after creation), pinned, and redirects are re-vetted
         const response = await guardedFetch(
-          subscription.targetUrl,
+          targetUrl,
           {
             method: "POST",
             headers: {
