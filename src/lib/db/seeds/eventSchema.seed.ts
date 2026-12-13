@@ -740,7 +740,7 @@ const privateEvents: Omit<
         displayName: str(
           "Project display name, when the namespace belongs to a project",
         ),
-        reason: str(
+        message: str(
           "Why the backup failed, as the dashboard shows it (no internal names)",
         ),
       },

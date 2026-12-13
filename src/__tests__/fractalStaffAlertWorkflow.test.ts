@@ -465,7 +465,7 @@ describe("failed backup alerts", () => {
     const world = new World();
     await world.alert(
       backupEvent(day, "db", {
-        reason: "The backup took longer than its time limit.",
+        message: "The backup took longer than its time limit.",
       }),
     );
     expect(world.renders[0].templateData).toMatchObject({
@@ -595,7 +595,7 @@ describe("stalled backup alerts", () => {
     expect(properties).not.toContain("owner");
     const failed = rows.find((r) => r.name === "fractal.backup.failed");
     expect(Object.keys(failed?.payloadSchema.properties as Json)).toContain(
-      "reason",
+      "message",
     );
   });
 });

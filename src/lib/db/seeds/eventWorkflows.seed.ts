@@ -298,7 +298,7 @@ const SEND_STAFF_ALERT_SOURCE = [
   "  heldKey = [event.type, data.resourceId || data.project, data.deletionRequest || 'none', holdDay].join(':');",
   "} else if (event.type === 'fractal.backup.failed') {",
   "  templateId = 'backup-failed';",
-  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, trigger: data.trigger, source: data.source, namespace: data.namespace, resourceName: data.resourceId, reason: data.reason };",
+  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, trigger: data.trigger, source: data.source, namespace: data.namespace, resourceName: data.resourceId, reason: data.message };",
   "  link = projectUrl && data.service ? projectUrl + '/services/' + segment(data.service) : projectUrl;",
   "} else if (event.type === 'fractal.backup.stale') {",
   "  templateId = 'backup-stale';",
