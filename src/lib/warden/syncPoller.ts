@@ -4,9 +4,14 @@
  * Retries failed Warden tuple writes from the sync queue with exponential
  * backoff. Prevents users from being permanently locked out when Warden
  * is transiently unavailable during organization or membership changes.
+ *
+ * The latest intent per tuple wins: a batch runs oldest first and collapses
+ * per tuple (see `collapseQueueBatch`), and each row is claimed just before it
+ * runs, so a row superseded after the batch was read is skipped rather than
+ * replayed over the newer op.
  */
 
-import { and, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 
 import {
   acquireWardenSyncLock,
@@ -18,6 +23,11 @@ import { dbPool as db } from "lib/db/db";
 import { wardenSyncQueueTable } from "lib/db/schema";
 import logger from "lib/logger";
 import { deleteTuples, writeTuples } from "./client";
+import {
+  ACTIVE_QUEUE_STATUSES,
+  SUPERSEDED_STATUS,
+  collapseQueueBatch,
+} from "./syncQueue";
 
 const { NODE_ENV } = process.env;
 const isProdEnv = NODE_ENV === "production";
@@ -58,30 +68,63 @@ async function processSyncQueue(): Promise<void> {
   try {
     const now = new Date();
 
-    // Fetch items ready for retry
+    // Fetch items ready for retry, oldest first so a newer op on a tuple runs
+    // after (and wins over) an older one
     const pending = await db
       .select()
       .from(wardenSyncQueueTable)
       .where(
         and(
-          inArray(wardenSyncQueueTable.status, ["pending", "retrying"]),
+          inArray(wardenSyncQueueTable.status, [...ACTIVE_QUEUE_STATUSES]),
           lte(wardenSyncQueueTable.nextRetryAt, now),
         ),
       )
+      .orderBy(asc(wardenSyncQueueTable.createdAt))
       .limit(BATCH_SIZE);
 
     if (pending.length === 0) return;
 
     logger.info("Processing Warden sync queue", { count: pending.length });
 
-    for (const item of pending) {
+    const plan = collapseQueueBatch(pending);
+
+    if (plan.superseded.length > 0) {
+      await db
+        .update(wardenSyncQueueTable)
+        .set({ status: SUPERSEDED_STATUS, completedAt: new Date() })
+        .where(inArray(wardenSyncQueueTable.id, plan.superseded));
+    }
+
+    const itemsById = new Map(pending.map((p) => [p.id, p]));
+
+    for (const step of plan.run) {
+      const item = itemsById.get(step.id);
+      if (!item) continue;
+
       const newAttempts = item.attempts + 1;
 
+      // Every status write lands only while the row is still active, so a row
+      // superseded after the batch was read (a live success or a fresh enqueue
+      // on the same tuple) is skipped, and one superseded mid-run is never
+      // flipped back to retrying and replayed
+      const stillActive = and(
+        eq(wardenSyncQueueTable.id, item.id),
+        inArray(wardenSyncQueueTable.status, [...ACTIVE_QUEUE_STATUSES]),
+      );
+
+      const claimed = await db
+        .update(wardenSyncQueueTable)
+        .set({ attempts: newAttempts })
+        .where(stillActive)
+        .returning({ id: wardenSyncQueueTable.id });
+
+      if (claimed.length === 0) continue;
+
       try {
-        if (item.operation === "write") {
-          await writeTuples(AUTHZ_API_URL, item.tuples);
-        } else if (item.operation === "delete") {
-          await deleteTuples(AUTHZ_API_URL, item.tuples);
+        if (step.operation === "write") {
+          await writeTuples(AUTHZ_API_URL, step.tuples);
+        } else if (step.operation === "delete") {
+          await deleteTuples(AUTHZ_API_URL, step.tuples);
         }
 
         // Mark completed
@@ -92,7 +135,7 @@ async function processSyncQueue(): Promise<void> {
             attempts: newAttempts,
             completedAt: new Date(),
           })
-          .where(eq(wardenSyncQueueTable.id, item.id));
+          .where(stillActive);
 
         logger.info("Warden sync queue item completed", {
           id: item.id,
@@ -111,7 +154,7 @@ async function processSyncQueue(): Promise<void> {
               attempts: newAttempts,
               lastError: errorMessage,
             })
-            .where(eq(wardenSyncQueueTable.id, item.id));
+            .where(stillActive);
 
           logger.error("Warden sync queue item failed permanently", {
             id: item.id,
@@ -129,7 +172,7 @@ async function processSyncQueue(): Promise<void> {
               lastError: errorMessage,
               nextRetryAt: nextRetryTime(newAttempts),
             })
-            .where(eq(wardenSyncQueueTable.id, item.id));
+            .where(stillActive);
 
           logger.warn("Warden sync queue item retry scheduled", {
             id: item.id,

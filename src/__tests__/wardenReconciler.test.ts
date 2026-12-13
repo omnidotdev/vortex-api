@@ -1,79 +1,26 @@
 /**
- * Warden org-membership reconciler tests.
+ * Vortex must not re-assert organization-membership tuples from its replica.
  *
- * Covers the pure expected-tuple builder and the missing-tuple diff without
- * module mocking. The builder must key tuples on the GATEKEEPER IDP user id
- * (`user:${idpUserId}`), NOT vortex's own local `user_organization.userId`
- * uuid, otherwise the tuples never match the PDP and get rewritten forever.
+ * Gatekeeper owns the `organization` owner/admin/member tuples: it writes them on
+ * every membership change and runs the authoritative reconciler from its own
+ * `member` table. Vortex's `user_organization` is a partial, possibly stale
+ * mirror (only users who have signed in to vortex, refreshed when they make a
+ * request). A vortex reconciler writing tuples from that mirror re-granted
+ * access Gatekeeper had revoked (a removed or demoted member, a suspended
+ * workspace) every pass, and spread any corrupted row into every product that
+ * checks Warden. Deleting from that mirror instead would revoke valid access for
+ * every member vortex does not mirror. So vortex runs no membership reconciler
  */
 
 import { describe, expect, it } from "bun:test";
 
-import {
-  expectedTuplesFromMemberships,
-  missingTuples,
-} from "lib/warden/reconciler";
-
-describe("expectedTuplesFromMemberships", () => {
-  it("builds one tuple per membership row keyed on the IDP user id", () => {
-    const tuples = expectedTuplesFromMemberships([
-      { idpUserId: "idp-abc", role: "owner", organizationId: "org-1" },
-    ]);
-
-    expect(tuples).toEqual([
-      { user: "user:idp-abc", relation: "owner", object: "organization:org-1" },
-    ]);
+describe("vortex organization-membership reconciler", () => {
+  it("is not started at boot", async () => {
+    const src = await Bun.file("src/server.ts").text();
+    expect(src.includes("startWardenReconciler")).toBe(false);
   });
 
-  it("uses the idp user id, not the local user_organization uuid", () => {
-    const localUuid = "00000000-0000-0000-0000-000000000000";
-    const idpUserId = "11111111-1111-1111-1111-111111111111";
-
-    const [tuple] = expectedTuplesFromMemberships([
-      { idpUserId, role: "member", organizationId: "org-9" },
-    ]);
-
-    // Regression guard for the identifier gotcha: the tuple subject must be the
-    // IDP id vortex actually writes on, never the local membership-row uuid
-    expect(tuple?.user).toBe(`user:${idpUserId}`);
-    expect(tuple?.user).not.toBe(`user:${localUuid}`);
-  });
-
-  it("emits one tuple per row as-is (matches the manual reconcile script)", () => {
-    const tuples = expectedTuplesFromMemberships([
-      { idpUserId: "u1", role: "owner", organizationId: "org-1" },
-      { idpUserId: "u1", role: "admin", organizationId: "org-1" },
-      { idpUserId: "u2", role: "member", organizationId: "org-2" },
-    ]);
-
-    expect(tuples).toEqual([
-      { user: "user:u1", relation: "owner", object: "organization:org-1" },
-      { user: "user:u1", relation: "admin", object: "organization:org-1" },
-      { user: "user:u2", relation: "member", object: "organization:org-2" },
-    ]);
-  });
-});
-
-describe("missingTuples", () => {
-  it("returns only the expected tuples absent from the actual set", () => {
-    const expected = [
-      { user: "user:u1", relation: "owner", object: "organization:org-1" },
-      { user: "user:u2", relation: "member", object: "organization:org-2" },
-    ];
-    const actual = [
-      { user: "user:u1", relation: "owner", object: "organization:org-1" },
-    ];
-
-    expect(missingTuples(expected, actual)).toEqual([
-      { user: "user:u2", relation: "member", object: "organization:org-2" },
-    ]);
-  });
-
-  it("returns an empty array when nothing is missing", () => {
-    const tuples = [
-      { user: "user:u1", relation: "owner", object: "organization:org-1" },
-    ];
-
-    expect(missingTuples(tuples, tuples)).toEqual([]);
+  it("no longer exists to re-assert tuples from the replica", async () => {
+    expect(await Bun.file("src/lib/warden/reconciler.ts").exists()).toBe(false);
   });
 });
