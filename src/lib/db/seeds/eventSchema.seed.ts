@@ -674,7 +674,7 @@ const privateEvents: Omit<
     ),
   },
   // Fractal staff alerts (routed to fractal-staff-alert-send, emailed to Omni
-  // staff only). Neither carries `owner`, which routes a fractal event to the
+  // staff only). None carries `owner`, which routes a fractal event to the
   // workspace's own notification emails
   {
     name: "fractal.project.deletion_held",
@@ -740,6 +740,9 @@ const privateEvents: Omit<
         displayName: str(
           "Project display name, when the namespace belongs to a project",
         ),
+        reason: str(
+          "Why the backup failed, as the dashboard shows it (no internal names)",
+        ),
       },
       [
         "resourceType",
@@ -750,6 +753,34 @@ const privateEvents: Omit<
         "trigger",
         "destination",
       ],
+    ),
+  },
+  {
+    name: "fractal.backup.stale",
+    source: "omni.fractal",
+    description:
+      "A backup policy missed two scheduled backups since its last successful one",
+    payloadSchema: schema(
+      {
+        policy: str("Backup policy resource name"),
+        namespace: str("Namespace the policy is in"),
+        lastSuccess: str("RFC 3339 time the last successful backup finished"),
+        schedule: str("The policy's cron schedule"),
+        service: str("Service the policy backs up"),
+        source: str(
+          "Backup source kind (Postgres, PostgresCluster, Volume, VolumeClaim)",
+        ),
+        workspace: str(
+          "Workspace handle, when the namespace belongs to a project",
+        ),
+        project: str(
+          "Project dashboard slug, when the namespace belongs to a project",
+        ),
+        displayName: str(
+          "Project display name, when the namespace belongs to a project",
+        ),
+      },
+      ["policy", "namespace", "lastSuccess", "schedule"],
     ),
   },
   // Vortex email pipeline (raised by the fractal-email-send workflow's event step)
