@@ -270,12 +270,54 @@ describe("workspace-deletion subscriptions", () => {
     ]);
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled", () => {
+  test("a product that acts on departures also gets member removals", () => {
+    const subs = workspaceDeletionSubscriptions(
+      [
+        {
+          ...receiver("signet", "https://api.signet.omni.dev", "s-secret"),
+          memberPurpose: "revoke the member's API keys",
+          accountPurpose: "revoke the account's API keys",
+        },
+      ],
+      () => {},
+    );
+
+    expect(subs.map((s) => [s.name, s.typePattern, s.targetUrl])).toEqual([
+      [
+        "signet-idp-organization-deleted",
+        "gatekeeper.organization.deleted",
+        "https://api.signet.omni.dev/webhooks/idp",
+      ],
+      [
+        "signet-idp-member-removed",
+        "gatekeeper.member.removed",
+        "https://api.signet.omni.dev/webhooks/idp",
+      ],
+      [
+        "signet-idp-user-deleted",
+        "gatekeeper.user.deleted",
+        "https://api.signet.omni.dev/webhooks/idp",
+      ],
+    ]);
+    for (const sub of subs) {
+      expect(sub.transform).toBe(IDP_EVENT_TRANSFORM);
+    }
+  });
+
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, and Signet so its API keys are revoked", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["crystal", "halo"]);
+    ).toEqual(["signet", "crystal", "halo"]);
+  });
+
+  test("Signet gets member removals so a departed member's API keys are revoked", () => {
+    expect(
+      workspaceDeletionReceivers()
+        .filter((r) => "memberPurpose" in r)
+        .map((r) => r.product),
+    ).toEqual(["signet"]);
   });
 
   test("covers every product that deletes workspace data on this event", () => {

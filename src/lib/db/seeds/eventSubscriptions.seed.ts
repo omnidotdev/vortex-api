@@ -855,11 +855,13 @@ export const beaconSubscriptions = ({
 /**
  * Products whose `/webhooks/idp` deletes what they keep for a deleted
  * workspace, each receiving `gatekeeper.organization.deleted`. A product that
- * also bills individual accounts (`accountPurpose`) receives
- * `gatekeeper.user.deleted` too, so a deleted account's subscriptions are
- * canceled rather than left charging. `secret` must equal the product's own
- * identity webhook secret (`receiverSecret`); a product whose URL or secret is
- * unset is left out
+ * also acts on a deleted account (`accountPurpose`) receives
+ * `gatekeeper.user.deleted` too, so, for example, a deleted account's
+ * subscriptions are canceled rather than left charging. A product that acts
+ * on a member leaving a workspace (`memberPurpose`) receives
+ * `gatekeeper.member.removed`. `secret` must equal the product's own identity
+ * webhook secret (`receiverSecret`); a product whose URL or secret is unset is
+ * left out
  */
 export const workspaceDeletionReceivers = () => [
   {
@@ -876,6 +878,9 @@ export const workspaceDeletionReceivers = () => [
     secret: SIGNET_IDP_WEBHOOK_SECRET,
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose: "delete the workspace's documents and API keys",
+    memberPurpose:
+      "revoke the API keys a removed member issued for the workspace",
+    accountPurpose: "revoke every API key the deleted account issued",
   },
   {
     product: "myfi",
@@ -914,7 +919,9 @@ export const workspaceDeletionReceivers = () => [
 /**
  * Seed `<product>-idp-organization-deleted` for each workspace-deletion
  * receiver whose URL and secret are set (see
- * {@link workspaceDeletionReceivers}), warning for the rest
+ * {@link workspaceDeletionReceivers}), plus `<product>-idp-member-removed` and
+ * `<product>-idp-user-deleted` for those that ask for them, warning for the
+ * rest
  */
 export const workspaceDeletionSubscriptions = (
   receivers: {
@@ -923,30 +930,36 @@ export const workspaceDeletionSubscriptions = (
     secret?: string;
     receiverSecret: string;
     purpose: string;
+    memberPurpose?: string;
     accountPurpose?: string;
   }[] = workspaceDeletionReceivers(),
   warn: (message: string) => void = console.warn,
 ) =>
-  receivers.flatMap(({ product, apiUrl, secret, purpose, accountPurpose }) => {
-    if (!apiUrl || !secret) {
-      const name = product.toUpperCase();
-      warn(
-        `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, ${product} workspace-deletion delivery disabled`,
-      );
-      return [];
-    }
-    return idpSubscriptions({
-      product,
-      apiUrl: apiUrl.replace(/\/+$/, ""),
-      secret,
-      events: [
-        { type: "gatekeeper.organization.deleted", purpose },
-        ...(accountPurpose
-          ? [{ type: "gatekeeper.user.deleted", purpose: accountPurpose }]
-          : []),
-      ],
-    });
-  });
+  receivers.flatMap(
+    ({ product, apiUrl, secret, purpose, memberPurpose, accountPurpose }) => {
+      if (!apiUrl || !secret) {
+        const name = product.toUpperCase();
+        warn(
+          `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, ${product} workspace-deletion delivery disabled`,
+        );
+        return [];
+      }
+      return idpSubscriptions({
+        product,
+        apiUrl: apiUrl.replace(/\/+$/, ""),
+        secret,
+        events: [
+          { type: "gatekeeper.organization.deleted", purpose },
+          ...(memberPurpose
+            ? [{ type: "gatekeeper.member.removed", purpose: memberPurpose }]
+            : []),
+          ...(accountPurpose
+            ? [{ type: "gatekeeper.user.deleted", purpose: accountPurpose }]
+            : []),
+        ],
+      });
+    },
+  );
 
 /**
  * JSONata transform: a Mantle CloudEvent envelope to the `{ event, data }` body
