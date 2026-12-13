@@ -9,6 +9,8 @@
  *      2. a non-admin member WITH an editor grant can now update/delete
  *      3. a non-admin member WITHOUT a grant still cannot
  *      4. a viewer grant does NOT permit update/delete
+ *      5. an editor grant held by someone no longer in the org does NOT permit
+ *         update/delete (grants are kept per workflow, membership in Warden)
  */
 
 import { describe, expect, it } from "bun:test";
@@ -25,6 +27,12 @@ const fakeAuthorize =
   (decision: boolean): typeof authorize =>
   async () =>
     decision;
+
+/** Build an `authorize` stub deciding per organization relation */
+const fakeOrgAuthorize =
+  (relations: { admin: boolean; member: boolean }): typeof authorize =>
+  async (_userId, _resourceType, _resourceId, permission) =>
+    permission === "admin" ? relations.admin : relations.member;
 
 /** Build a `hasWorkflowGrant` stub honoring editor>viewer semantics. */
 const fakeGrant =
@@ -84,7 +92,7 @@ describe("canMutateWorkflow decision (update/delete)", () => {
 
   it("2. non-admin member WITH an editor grant can now update/delete", async () => {
     const allowed = await canMutateWorkflow("idp-editor", WORKFLOW, {
-      authorize: fakeAuthorize(false),
+      authorize: fakeOrgAuthorize({ admin: false, member: true }),
       hasWorkflowGrant: fakeGrant("editor"),
     });
     expect(allowed).toBe(true);
@@ -94,6 +102,14 @@ describe("canMutateWorkflow decision (update/delete)", () => {
     const allowed = await canMutateWorkflow("idp-member", WORKFLOW, {
       authorize: fakeAuthorize(false),
       hasWorkflowGrant: fakeGrant(null),
+    });
+    expect(allowed).toBe(false);
+  });
+
+  it("5. an editor grant does NOT survive removal from the org", async () => {
+    const allowed = await canMutateWorkflow("idp-removed", WORKFLOW, {
+      authorize: fakeOrgAuthorize({ admin: false, member: false }),
+      hasWorkflowGrant: fakeGrant("editor"),
     });
     expect(allowed).toBe(false);
   });
