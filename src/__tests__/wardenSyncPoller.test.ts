@@ -1,12 +1,15 @@
 /**
  * Warden sync queue retry/backoff tests.
  *
- * Covers the exponential-backoff formula used by the Warden sync poller and the
- * sync-queue table schema. Both are checked without module mocking (pure math
- * and a source-level assertion).
+ * Covers the exponential-backoff formula used by the Warden sync poller, the
+ * sync-queue table schema, and the latest-intent collapse of a queued batch.
+ * All are checked without module mocking (pure math, a source-level assertion,
+ * and a pure function).
  */
 
 import { describe, expect, it } from "bun:test";
+
+import { collapseQueueBatch } from "lib/warden/syncQueue";
 
 describe("warden sync exponential backoff", () => {
   it("should calculate exponential backoff correctly", () => {
@@ -62,5 +65,81 @@ describe("wardenSyncQueue table schema", () => {
     for (const col of requiredColumns) {
       expect(source).toContain(`${col}:`);
     }
+  });
+});
+
+describe("collapseQueueBatch (latest intent wins)", () => {
+  const tuple = {
+    user: "user:idp-alice",
+    relation: "member",
+    object: "organization:org-a",
+  };
+  const other = {
+    user: "user:idp-bob",
+    relation: "member",
+    object: "organization:org-a",
+  };
+
+  it("drops a queued write that a later queued delete of the same tuple supersedes", () => {
+    const plan = collapseQueueBatch([
+      {
+        id: "write-1",
+        operation: "write",
+        tuples: [tuple],
+        createdAt: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        id: "delete-1",
+        operation: "delete",
+        tuples: [tuple],
+        createdAt: "2026-12-13T10:05:00.000Z",
+      },
+    ]);
+
+    expect(plan.run.map((r) => r.id)).toEqual(["delete-1"]);
+    expect(plan.superseded).toEqual(["write-1"]);
+  });
+
+  it("runs the batch oldest first whatever order it was read in", () => {
+    const plan = collapseQueueBatch([
+      {
+        id: "newer",
+        operation: "delete",
+        tuples: [other],
+        createdAt: "2026-12-13T10:05:00.000Z",
+      },
+      {
+        id: "older",
+        operation: "write",
+        tuples: [tuple],
+        createdAt: "2026-12-13T10:00:00.000Z",
+      },
+    ]);
+
+    expect(plan.run.map((r) => r.id)).toEqual(["older", "newer"]);
+    expect(plan.superseded).toEqual([]);
+  });
+
+  it("keeps the tuples of a multi-tuple row that nothing newer touches", () => {
+    const plan = collapseQueueBatch([
+      {
+        id: "legacy",
+        operation: "write",
+        tuples: [tuple, other],
+        createdAt: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        id: "delete-1",
+        operation: "delete",
+        tuples: [tuple],
+        createdAt: "2026-12-13T10:05:00.000Z",
+      },
+    ]);
+
+    expect(plan.run).toEqual([
+      { id: "legacy", operation: "write", tuples: [other] },
+      { id: "delete-1", operation: "delete", tuples: [tuple] },
+    ]);
+    expect(plan.superseded).toEqual([]);
   });
 });

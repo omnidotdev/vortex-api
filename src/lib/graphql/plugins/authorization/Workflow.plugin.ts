@@ -24,11 +24,12 @@ interface CanMutateWorkflowDeps {
 /**
  * Decide whether a user may UPDATE or DELETE a specific workflow.
  *
- * Rule: (org admin) OR (holder of an `editor` grant on that workflow in the
- * `workflow_permission` ACL). This is strictly additive to the previous
- * org-admin-only rule: org admins keep full access and per-workflow editors
- * gain edit/delete rights. Fail-closed semantics are inherited from
- * `authorize` (Warden enabled but unreachable => deny) and from
+ * Rule: (org admin) OR (current org member holding an `editor` grant on that
+ * workflow in the `workflow_permission` ACL). This is strictly additive to the
+ * previous org-admin-only rule: org admins keep full access and per-workflow
+ * editors gain edit/delete rights while they remain members. Fail-closed
+ * semantics are inherited from `authorize` (Warden enabled but unreachable =>
+ * deny) and from
  * `hasWorkflowGrant` (no matching grant => deny).
  *
  * @knipignore
@@ -51,7 +52,13 @@ export const canMutateWorkflow = async (
   );
   if (isOrgAdmin) return true;
 
-  return grantCheck(idpUserId, workflow.id, "editor");
+  const hasEditorGrant = await grantCheck(idpUserId, workflow.id, "editor");
+  if (!hasEditorGrant) return false;
+
+  // A grant row is kept per workflow, not per membership, so it outlives a
+  // removal from the org (a lost member.removed event, or one that predates
+  // grant cleanup). Honor it only while the holder is still a member
+  return authz(idpUserId, "organization", workflow.organizationId, "member");
 };
 
 /**

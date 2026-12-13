@@ -7,7 +7,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { and, eq, ne, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
 import {
@@ -16,30 +16,21 @@ import {
   isAuthzEnabled,
 } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
-import {
-  integrationTable,
-  mcpServerTable,
-  pluginTable,
-  userOrganizationTable,
-  userTable,
-  wardenSyncQueueTable,
-  workflowTable,
-} from "lib/db/schema";
+import { userOrganizationTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import {
   checkFeatureEnabled,
   checkOrganizationLimit,
 } from "lib/entitlements/enforce";
+import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
-import {
-  grantOrganizationCreation,
-  grantOrganizationRole,
-  revokeOrganizationAccess,
-  revokeOrganizationRole,
-  transferOrganizationOwnership,
-} from "lib/warden/organization";
+import { deleteTuples, writeTuples } from "lib/warden/client";
+import { transferOrganizationOwnership } from "lib/warden/organization";
+import { enqueueTupleOps, supersedeQueuedTuples } from "lib/warden/syncQueue";
 
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
+import type { MembershipStore } from "lib/idp/membershipStore";
+import type { TupleOperation, WardenTuple } from "lib/warden/syncQueue";
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -231,42 +222,129 @@ const idpWebhook = new Elysia().post(
   },
 );
 
+/** Every role a user can hold on an organization */
+const ORGANIZATION_ROLES: readonly MemberRole[] = ["owner", "admin", "member"];
+
+/** OpenFGA caps a write transaction at 100 tuples */
+const WARDEN_BATCH_SIZE = 100;
+
+/** An organization-membership tuple, keyed on the Gatekeeper user id */
+const orgTuple = (
+  idpUserId: string,
+  relation: MemberRole,
+  organizationId: string,
+): WardenTuple => ({
+  user: `user:${idpUserId}`,
+  relation,
+  object: `organization:${organizationId}`,
+});
+
+/** Every role tuple the user could hold on the organization, minus `keep` */
+const orgRoleTuples = (
+  idpUserId: string,
+  organizationId: string,
+  keep?: MemberRole,
+): WardenTuple[] =>
+  ORGANIZATION_ROLES.filter((role) => role !== keep).map((role) =>
+    orgTuple(idpUserId, role, organizationId),
+  );
+
 /**
- * Run a Warden tuple write in the background without blocking the caller.
- * On failure, enqueues the operation to the sync queue for background retry
- * instead of silently dropping it
+ * Collaborators for the membership handlers. Each defaults to the real
+ * implementation; tests inject fakes to drive a handler without a database or
+ * Warden.
+ */
+export interface IdpWebhookDeps {
+  store: MembershipStore;
+  warden: {
+    enabled: boolean;
+    writeTuples: (tuples: WardenTuple[]) => Promise<void>;
+    deleteTuples: (tuples: WardenTuple[]) => Promise<void>;
+    transferOwnership: (
+      organizationId: string,
+      previousOwnerIdpUserId: string,
+      newOwnerIdpUserId: string,
+    ) => Promise<void>;
+  };
+  queue: {
+    enqueue: (
+      operation: TupleOperation,
+      tuples: WardenTuple[],
+      description: string,
+    ) => Promise<void>;
+    supersede: (tuples: WardenTuple[], before: Date) => Promise<void>;
+  };
+}
+
+const defaultDeps = (): IdpWebhookDeps => ({
+  store: createMembershipStore(),
+  warden: {
+    enabled: isAuthzEnabled && !!AUTHZ_API_URL,
+    writeTuples: (tuples) => writeTuples(AUTHZ_API_URL as string, tuples),
+    deleteTuples: (tuples) => deleteTuples(AUTHZ_API_URL as string, tuples),
+    transferOwnership: transferOrganizationOwnership,
+  },
+  queue: {
+    enqueue: (operation, tuples, description) =>
+      enqueueTupleOps(operation, tuples, description),
+    supersede: (tuples, before) => supersedeQueuedTuples(tuples, { before }),
+  },
+});
+
+/**
+ * Queue a failed tuple op for background retry instead of dropping it
+ */
+async function enqueueRetry(
+  deps: IdpWebhookDeps,
+  operation: TupleOperation,
+  tuples: WardenTuple[],
+  description: string,
+): Promise<void> {
+  try {
+    await deps.queue.enqueue(operation, tuples, description);
+  } catch (enqueueErr) {
+    logger.error(`Failed to enqueue Warden sync retry: ${description}`, {
+      error:
+        enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+    });
+  }
+}
+
+/**
+ * Apply a Warden tuple op now. On failure it is queued for background retry;
+ * on success, retries queued for the same tuples before it started are
+ * superseded, so the poller never replays a stale intent over this one
  */
 async function syncWardenBestEffort(
+  deps: IdpWebhookDeps,
+  operation: TupleOperation,
+  tuples: WardenTuple[],
   description: string,
-  fn: () => Promise<void>,
-  enqueueData: {
-    operation: "write" | "delete";
-    tuples: Array<{ user: string; relation: string; object: string }>;
-  },
 ): Promise<void> {
-  if (!isAuthzEnabled || !AUTHZ_API_URL) return;
+  if (!deps.warden.enabled) return;
 
-  try {
-    await fn();
-  } catch (err) {
-    logger.warn(
-      `Warden tuple sync failed, enqueuing for retry: ${description}`,
-      {
-        error: err instanceof Error ? err.message : String(err),
-      },
-    );
+  for (let i = 0; i < tuples.length; i += WARDEN_BATCH_SIZE) {
+    const batch = tuples.slice(i, i + WARDEN_BATCH_SIZE);
+    const startedAt = new Date();
 
     try {
-      await dbPool.insert(wardenSyncQueueTable).values({
-        operation: enqueueData.operation,
-        tuples: enqueueData.tuples,
-        description,
-        nextRetryAt: new Date(Date.now() + 5_000), // Retry in 5s
-      });
-    } catch (enqueueErr) {
-      logger.error(`Failed to enqueue Warden sync retry: ${description}`, {
-        error:
-          enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+      await (operation === "write"
+        ? deps.warden.writeTuples(batch)
+        : deps.warden.deleteTuples(batch));
+    } catch (err) {
+      logger.warn(
+        `Warden tuple sync failed, enqueuing for retry: ${description}`,
+        { error: err instanceof Error ? err.message : String(err) },
+      );
+      await enqueueRetry(deps, operation, batch, description);
+      continue;
+    }
+
+    try {
+      await deps.queue.supersede(batch, startedAt);
+    } catch (err) {
+      logger.warn(`Failed to supersede queued Warden retries: ${description}`, {
+        error: err instanceof Error ? err.message : String(err),
       });
     }
   }
@@ -281,14 +359,23 @@ async function syncWardenBestEffort(
  * retry path is idempotent.
  */
 async function syncOwnershipTransferBestEffort(
+  deps: IdpWebhookDeps,
   organizationId: string,
   previousOwnerIdpUserId: string,
   newOwnerIdpUserId: string,
 ): Promise<void> {
-  if (!isAuthzEnabled || !AUTHZ_API_URL) return;
+  if (!deps.warden.enabled) return;
+
+  const newOwner = orgTuple(newOwnerIdpUserId, "owner", organizationId);
+  const previousOwner = orgTuple(
+    previousOwnerIdpUserId,
+    "owner",
+    organizationId,
+  );
+  const startedAt = new Date();
 
   try {
-    await transferOrganizationOwnership(
+    await deps.warden.transferOwnership(
       organizationId,
       previousOwnerIdpUserId,
       newOwnerIdpUserId,
@@ -299,40 +386,28 @@ async function syncOwnershipTransferBestEffort(
       error: err instanceof Error ? err.message : String(err),
     });
 
-    try {
-      await dbPool.insert(wardenSyncQueueTable).values([
-        {
-          operation: "write",
-          tuples: [
-            {
-              user: `user:${newOwnerIdpUserId}`,
-              relation: "owner",
-              object: `organization:${organizationId}`,
-            },
-          ],
-          description: `transfer ownership (write new owner) org=${organizationId} user=${newOwnerIdpUserId}`,
-          nextRetryAt: new Date(Date.now() + 5_000),
-        },
-        {
-          operation: "delete",
-          tuples: [
-            {
-              user: `user:${previousOwnerIdpUserId}`,
-              relation: "owner",
-              object: `organization:${organizationId}`,
-            },
-          ],
-          description: `transfer ownership (delete old owner) org=${organizationId} user=${previousOwnerIdpUserId}`,
-          nextRetryAt: new Date(Date.now() + 5_000),
-        },
-      ]);
-    } catch (enqueueErr) {
-      logger.error("Failed to enqueue Warden ownership transfer retry", {
-        organizationId,
-        error:
-          enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
-      });
-    }
+    await enqueueRetry(
+      deps,
+      "write",
+      [newOwner],
+      `transfer ownership (write new owner) org=${organizationId} user=${newOwnerIdpUserId}`,
+    );
+    await enqueueRetry(
+      deps,
+      "delete",
+      [previousOwner],
+      `transfer ownership (delete old owner) org=${organizationId} user=${previousOwnerIdpUserId}`,
+    );
+    return;
+  }
+
+  try {
+    await deps.queue.supersede([newOwner, previousOwner], startedAt);
+  } catch (err) {
+    logger.warn("Failed to supersede queued Warden retries after transfer", {
+      organizationId,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
@@ -342,83 +417,44 @@ async function syncOwnershipTransferBestEffort(
  */
 async function handleOrganizationCreated(
   payload: OrganizationCreatedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
   const { organizationId, creatorUserId } = payload;
 
-  const tuples = [
-    {
-      user: `user:${creatorUserId}`,
-      relation: "owner",
-      object: `organization:${organizationId}`,
-    },
-  ];
-
   await syncWardenBestEffort(
+    deps,
+    "write",
+    [orgTuple(creatorUserId, "owner", organizationId)],
     `grant org creation org=${organizationId} user=${creatorUserId}`,
-    () => grantOrganizationCreation(organizationId, creatorUserId),
-    { operation: "write", tuples },
   );
 }
 
 /**
  * Handle organization deleted event.
- * Cleans up all organization-related data.
+ * Cleans up all organization-related data and revokes every role tuple its
+ * members could hold, keyed on the Gatekeeper user id Warden tuples use (the
+ * local membership uuid never matches a Warden subject).
  */
-async function handleOrganizationDeleted(
+export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
   const { organizationId } = payload;
 
   try {
-    // Look up the org owner before deleting memberships so we can revoke Warden tuples
-    const owner = await dbPool.query.userOrganizationTable.findFirst({
-      where: (table, { and: $and, eq: $eq }) =>
-        $and(
-          $eq(table.organizationId, organizationId),
-          $eq(table.role, "owner"),
-        ),
-    });
+    // Read the members before their rows go so their tuples can be revoked
+    const memberIdpUserIds = await deps.store.listMemberIdpIds(organizationId);
 
-    // Delete workflows (cascade will handle runs and step logs)
-    await dbPool
-      .delete(workflowTable)
-      .where(eq(workflowTable.organizationId, organizationId));
+    await deps.store.deleteOrganizationData(organizationId);
 
-    // Delete integrations
-    await dbPool
-      .delete(integrationTable)
-      .where(eq(integrationTable.organizationId, organizationId));
-
-    // Delete plugins
-    await dbPool
-      .delete(pluginTable)
-      .where(eq(pluginTable.organizationId, organizationId));
-
-    // Delete MCP servers
-    await dbPool
-      .delete(mcpServerTable)
-      .where(eq(mcpServerTable.organizationId, organizationId));
-
-    // Delete user organization memberships
-    await dbPool
-      .delete(userOrganizationTable)
-      .where(eq(userOrganizationTable.organizationId, organizationId));
-
-    if (owner) {
-      const tuples = [
-        {
-          user: `user:${owner.userId}`,
-          relation: "owner",
-          object: `organization:${organizationId}`,
-        },
-      ];
-
-      await syncWardenBestEffort(
-        `revoke org access org=${organizationId} user=${owner.userId}`,
-        () => revokeOrganizationAccess(organizationId, owner.userId),
-        { operation: "delete", tuples },
-      );
-    }
+    await syncWardenBestEffort(
+      deps,
+      "delete",
+      memberIdpUserIds.flatMap((idpUserId) =>
+        orgRoleTuples(idpUserId, organizationId),
+      ),
+      `revoke org access org=${organizationId} members=${memberIdpUserIds.length}`,
+    );
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
@@ -538,18 +574,11 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
         },
       });
 
-    const grantTuples = [
-      {
-        user: `user:${idpUserId}`,
-        relation: role,
-        object: `organization:${organizationId}`,
-      },
-    ];
-
     await syncWardenBestEffort(
+      defaultDeps(),
+      "write",
+      [orgTuple(idpUserId, role, organizationId)],
       `grant role org=${organizationId} user=${idpUserId} role=${role}`,
-      () => grantOrganizationRole(organizationId, idpUserId, role),
-      { operation: "write", tuples: grantTuples },
     );
   } catch (err) {
     logger.error("Failed to add member to organization", {
@@ -563,62 +592,35 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
 
 /**
  * Handle member removed event.
- * Removes organization membership.
- *
- * Note: The userId in the webhook payload is the Gatekeeper (IDP) user ID.
- * We need to look up the corresponding Vortex user by their identityProviderId.
+ * Removes the membership in that organization only (the user keeps their other
+ * memberships), with their per-workflow grants there, and revokes every role
+ * tuple they could hold on it, whatever role vortex last mirrored. The revoke
+ * keys on the Gatekeeper user id from the payload, so it runs even when vortex
+ * never mirrored the user.
  */
-async function handleMemberRemoved(
+export async function handleMemberRemoved(
   payload: MemberRemovedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
   const { organizationId, userId: idpUserId } = payload;
 
   try {
-    // Look up the Vortex user by their IDP user ID
-    const vortexUser = await dbPool.query.userTable.findFirst({
-      where: (table, { eq }) => eq(table.identityProviderId, idpUserId),
-    });
+    const vortexUserId = await deps.store.findUserIdByIdpId(idpUserId);
 
-    if (!vortexUser) {
-      logger.warn("User not found in Vortex, skipping member removal", {
+    if (vortexUserId) {
+      await deps.store.removeMembership(vortexUserId, organizationId);
+    } else {
+      logger.warn("User not found in Vortex, revoking Warden tuples only", {
         idpUserId,
       });
-      return;
     }
 
-    // Look up the member's current role before deleting so we can revoke the right Warden tuple
-    const membership = await dbPool.query.userOrganizationTable.findFirst({
-      where: (table, { and: $and, eq: $eq }) =>
-        $and(
-          $eq(table.userId, vortexUser.id),
-          $eq(table.organizationId, organizationId),
-        ),
-    });
-
-    await dbPool
-      .delete(userOrganizationTable)
-      .where(eq(userOrganizationTable.userId, vortexUser.id));
-
-    if (membership) {
-      const revokeTuples = [
-        {
-          user: `user:${idpUserId}`,
-          relation: membership.role,
-          object: `organization:${organizationId}`,
-        },
-      ];
-
-      await syncWardenBestEffort(
-        `revoke role org=${organizationId} user=${idpUserId} role=${membership.role}`,
-        () =>
-          revokeOrganizationRole(
-            organizationId,
-            idpUserId,
-            membership.role as MemberRole,
-          ),
-        { operation: "delete", tuples: revokeTuples },
-      );
-    }
+    await syncWardenBestEffort(
+      deps,
+      "delete",
+      orgRoleTuples(idpUserId, organizationId),
+      `revoke roles org=${organizationId} user=${idpUserId}`,
+    );
   } catch (err) {
     logger.error("Failed to remove member from organization", {
       idpUserId,
@@ -631,23 +633,21 @@ async function handleMemberRemoved(
 
 /**
  * Handle member role changed event.
- * Updates organization membership role.
- *
- * Note: The userId in the webhook payload is the Gatekeeper (IDP) user ID.
- * We need to look up the corresponding Vortex user by their identityProviderId.
+ * Updates the role in that organization only: the event names one
+ * organization, and the user's role in their other organizations is unrelated.
+ * Revokes every other role tuple the user could hold on it, then grants the new
+ * role (or moves the single owner tuple on a transfer).
  */
-async function handleMemberRoleChanged(
+export async function handleMemberRoleChanged(
   payload: MemberRoleChangedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
-  const { organizationId, userId: idpUserId, oldRole, newRole } = payload;
+  const { organizationId, userId: idpUserId, newRole } = payload;
 
   try {
-    // Look up the Vortex user by their IDP user ID
-    const vortexUser = await dbPool.query.userTable.findFirst({
-      where: (table, { eq }) => eq(table.identityProviderId, idpUserId),
-    });
+    const vortexUserId = await deps.store.findUserIdByIdpId(idpUserId);
 
-    if (!vortexUser) {
+    if (!vortexUserId) {
       logger.warn(
         "User not found in Vortex, skipping role update (will sync on next login)",
         {
@@ -657,26 +657,13 @@ async function handleMemberRoleChanged(
       return;
     }
 
-    await dbPool
-      .update(userOrganizationTable)
-      .set({
-        role: newRole,
-        syncedAt: new Date().toISOString(),
-      })
-      .where(eq(userOrganizationTable.userId, vortexUser.id));
-
-    const revokeOldTuples = [
-      {
-        user: `user:${idpUserId}`,
-        relation: oldRole,
-        object: `organization:${organizationId}`,
-      },
-    ];
+    await deps.store.setRole(vortexUserId, organizationId, newRole);
 
     await syncWardenBestEffort(
-      `revoke old role org=${organizationId} user=${idpUserId} role=${oldRole}`,
-      () => revokeOrganizationRole(organizationId, idpUserId, oldRole),
-      { operation: "delete", tuples: revokeOldTuples },
+      deps,
+      "delete",
+      orgRoleTuples(idpUserId, organizationId, newRole),
+      `revoke other roles org=${organizationId} user=${idpUserId} role=${newRole}`,
     );
 
     // A role change to `owner` is an ownership-transfer signal. An org has
@@ -684,41 +671,27 @@ async function handleMemberRoleChanged(
     // it off the previous owner. The previous owner's local role is corrected by
     // the separate role_changed webhook Gatekeeper emits for their demotion.
     if (newRole === "owner") {
-      const [previousOwner] = await dbPool
-        .select({ idpUserId: userTable.identityProviderId })
-        .from(userOrganizationTable)
-        .innerJoin(userTable, eq(userOrganizationTable.userId, userTable.id))
-        .where(
-          and(
-            eq(userOrganizationTable.organizationId, organizationId),
-            eq(userOrganizationTable.role, "owner"),
-            ne(userTable.identityProviderId, idpUserId),
-          ),
-        )
-        .limit(1);
+      const previousOwnerIdpUserId = await deps.store.findOtherOwnerIdpId(
+        organizationId,
+        idpUserId,
+      );
 
-      if (previousOwner) {
+      if (previousOwnerIdpUserId) {
         await syncOwnershipTransferBestEffort(
+          deps,
           organizationId,
-          previousOwner.idpUserId,
+          previousOwnerIdpUserId,
           idpUserId,
         );
         return;
       }
     }
 
-    const grantNewTuples = [
-      {
-        user: `user:${idpUserId}`,
-        relation: newRole,
-        object: `organization:${organizationId}`,
-      },
-    ];
-
     await syncWardenBestEffort(
+      deps,
+      "write",
+      [orgTuple(idpUserId, newRole, organizationId)],
       `grant new role org=${organizationId} user=${idpUserId} role=${newRole}`,
-      () => grantOrganizationRole(organizationId, idpUserId, newRole),
-      { operation: "write", tuples: grantNewTuples },
     );
   } catch (err) {
     logger.error("Failed to update member role in organization", {

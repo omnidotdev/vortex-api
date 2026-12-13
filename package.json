@@ -20,6 +20,7 @@
     "format": "biome format --write",
     "check": "biome check",
     "knip": "knip-bun",
+    "authz:audit": "bun src/scripts/authz/auditOrgTuples.ts",
     "authz:reconcile": "bun --env-file .env.local src/scripts/authz/reconcile.ts",
     "db:setup": "bun src/scripts/db/setupDatabase.ts",
     "db:check": "bun --env-file .env.local drizzle-kit check --config src/lib/config/drizzle.config.ts",
