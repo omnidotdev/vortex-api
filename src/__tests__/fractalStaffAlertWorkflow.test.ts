@@ -1,8 +1,9 @@
 /**
  * fractal-staff-alert-send: Fractal operator alerts for Omni staff.
  *
- * A held project deletion and a failed backup are emailed to the platform
- * workspace's owners and admins, never to the workspace the alert is about.
+ * A held project deletion, a failed backup, and a backup policy whose
+ * scheduled backups have stalled are emailed to the platform workspace's
+ * owners and admins, never to the workspace the alert is about.
  * These run the seeded step sources the way the worker's in-process sandbox
  * does, against a fake Gatekeeper, renderer, and Herald (whose idempotency
  * keys behave like the real ones), so the recipients, links, keys, and daily
@@ -101,7 +102,9 @@ class World {
       const subject =
         body.templateId === "backup-failed"
           ? `Backup failed for ${data.serviceName} in ${data.namespace}`
-          : `Deletion held for ${data.projectName}`;
+          : body.templateId === "backup-stale"
+            ? `Backups stalled for ${data.serviceName ?? data.resourceName} in ${data.namespace}`
+            : `Deletion held for ${data.projectName}`;
       return json({
         subject,
         html: JSON.stringify({
@@ -200,6 +203,24 @@ const backupEvent = (timestamp: string, service: string, data: Json = {}) => ({
     source: "Postgres",
     trigger: "scheduled",
     destination: "s3://fractal-backups/x",
+    workspace: "acme",
+    project: "shop",
+    displayName: "Shop",
+    ...data,
+  },
+});
+
+const staleEvent = (timestamp: string, service: string, data: Json = {}) => ({
+  type: "fractal.backup.stale",
+  source: "omni.fractal",
+  timestamp,
+  data: {
+    policy: `${service}-backup-policy`,
+    namespace: "fractal-prj-shop",
+    service,
+    source: "Postgres",
+    lastSuccess: "2026-11-28T02:01:00Z",
+    schedule: "0 2 * * *",
     workspace: "acme",
     project: "shop",
     displayName: "Shop",
@@ -440,6 +461,18 @@ describe("failed backup alerts", () => {
     );
   });
 
+  it("pass on why the backup failed", async () => {
+    const world = new World();
+    await world.alert(
+      backupEvent(day, "db", {
+        message: "The backup took longer than its time limit.",
+      }),
+    );
+    expect(world.renders[0].templateData).toMatchObject({
+      reason: "The backup took longer than its time limit.",
+    });
+  });
+
   it("still go out, naming the namespace, when the project is unknown", async () => {
     const world = new World();
     await world.alert(
@@ -455,6 +488,115 @@ describe("failed backup alerts", () => {
       namespace: "fractal-prj-shop",
       resourceName: "db-backup",
     });
+  });
+});
+
+describe("stalled backup alerts", () => {
+  const day = "2026-11-30T13:00:00Z";
+
+  it("link the service page only for staff in its workspace, naming the policy", async () => {
+    const world = new World();
+    expect((await world.alert(staleEvent(day, "db"))).sent).toBe(2);
+    expect(html(to(world, "admin@omni.test")[0]).link).toBe(
+      "https://fractal.test/@acme/shop/services/db",
+    );
+    expect(html(to(world, "owner@omni.test")[0]).link).toBe("");
+    expect(world.renders[0]).toMatchObject({
+      templateId: "backup-stale",
+      templateData: {
+        serviceName: "db",
+        projectName: "Shop",
+        workspace: "acme",
+        source: "Postgres",
+        namespace: "fractal-prj-shop",
+        resourceName: "db-backup-policy",
+        lastSuccess: "2026-11-28T02:01:00Z",
+        schedule: "0 2 * * *",
+      },
+    });
+  });
+
+  it(`stop at ${BACKUP_FAILURE_ALERTS_A_DAY} a day per recipient, apart from failed backups`, async () => {
+    const world = new World();
+    for (let n = 1; n <= BACKUP_FAILURE_ALERTS_A_DAY; n++) {
+      await world.alert(backupEvent(day, `svc-${n}`));
+    }
+    for (let n = 1; n <= 7; n++) {
+      await world.alert(staleEvent(day, `svc-${n}`));
+    }
+    const stalled = to(world, "owner@omni.test").filter((d) =>
+      d.subject.startsWith("Backups stalled"),
+    );
+    expect(stalled.map((d) => d.key)).toEqual(
+      [1, 2, 3, 4, 5].map(
+        (n) => `fractal.backup.stale:2026-11-30:${n}:owner@omni.test`,
+      ),
+    );
+    expect(stalled.map((d) => html(d).lastToday)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("send a policy that stays stalled once a UTC day", async () => {
+    const world = new World();
+    await world.alert(staleEvent(day, "db"));
+    await world.alert(staleEvent("2026-11-30T19:00:00Z", "db"));
+    expect(to(world, "owner@omni.test")).toHaveLength(1);
+    await world.alert(staleEvent("2026-12-01T01:00:00Z", "db"));
+    expect(to(world, "owner@omni.test").map((d) => d.key)).toEqual([
+      "fractal.backup.stale:2026-11-30:1:owner@omni.test",
+      "fractal.backup.stale:2026-12-01:1:owner@omni.test",
+    ]);
+  });
+
+  it("still go out, naming the policy, from an operator that sends no service or project", async () => {
+    const world = new World();
+    await world.alert(
+      staleEvent(day, "db", {
+        service: undefined,
+        source: undefined,
+        workspace: undefined,
+        project: undefined,
+        displayName: undefined,
+      }),
+    );
+    expect(world.delivered).toHaveLength(2);
+    expect(world.delivered.every((d) => html(d).link === "")).toBe(true);
+    expect(world.delivered[0].subject).toBe(
+      "Backups stalled for db-backup-policy in fractal-prj-shop",
+    );
+  });
+
+  it("are a registered event that never carries the key that routes to customers", async () => {
+    let rows: { name: string; source: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    const stale = rows.find((r) => r.name === "fractal.backup.stale");
+    expect(stale?.source).toBe("omni.fractal");
+    expect(stale?.payloadSchema).toMatchObject({
+      required: ["policy", "namespace", "lastSuccess", "schedule"],
+      additionalProperties: false,
+    });
+    const properties = Object.keys(stale?.payloadSchema.properties as Json);
+    expect(properties).toContain("service");
+    expect(properties).not.toContain("owner");
+    const failed = rows.find((r) => r.name === "fractal.backup.failed");
+    expect(Object.keys(failed?.payloadSchema.properties as Json)).toContain(
+      "message",
+    );
   });
 });
 

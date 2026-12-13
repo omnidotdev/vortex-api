@@ -20,7 +20,9 @@ import haloSubscriptionPaymentFailed from "./haloSubscriptionPaymentFailed.workf
 
 /**
  * Fractal operator alerts for Omni staff: a project deletion held on final
- * backups that have not completed, and a failed backup. They route only to
+ * backups that have not completed, a failed backup, and a backup policy that
+ * has missed two scheduled backups since its last successful one (its schedule
+ * stopped without any backup failing). They route only to
  * fractal-staff-alert-send, which emails the platform workspace's owners and
  * admins, and the customer route (fractal-email-send) excludes them by type,
  * so a workspace never receives one
@@ -28,12 +30,14 @@ import haloSubscriptionPaymentFailed from "./haloSubscriptionPaymentFailed.workf
 export const FRACTAL_STAFF_ALERT_TYPES = [
   "fractal.project.deletion_held",
   "fractal.backup.failed",
+  "fractal.backup.stale",
 ] as const;
 
 /**
- * Most backup failures emailed to each staff recipient a UTC day. A broad
- * outage then sends a few alerts, not one per service, on the Herald tenant
- * the customer notifications share; the last one says where the rest are
+ * Most backup failures, and separately most stalled backup policies, emailed
+ * to each staff recipient a UTC day. A broad outage then sends a few alerts,
+ * not one per service, on the Herald tenant the customer notifications share;
+ * the last one says where the rest are
  */
 export const BACKUP_FAILURE_ALERTS_A_DAY = 5;
 
@@ -253,6 +257,10 @@ const RESOLVE_STAFF_SOURCE = [
  *   failure's, so a retry, or the same service failing again that day, takes
  *   no second slot. With every slot held by other failures nothing is sent;
  *   the last slot's email says so.
+ * - A stalled backup policy takes a slot the same way, from its own
+ *   BACKUP_FAILURE_ALERTS_A_DAY a day (the keys name the event type), so a
+ *   policy that stays stalled is emailed once a UTC day and a day of failures
+ *   never crowds it out.
  * - The suppression key alert has one key per recipient a UTC day, so staff
  *   hear about a refused lookup once a day however many notifications hit it.
  *
@@ -290,7 +298,11 @@ const SEND_STAFF_ALERT_SOURCE = [
   "  heldKey = [event.type, data.resourceId || data.project, data.deletionRequest || 'none', holdDay].join(':');",
   "} else if (event.type === 'fractal.backup.failed') {",
   "  templateId = 'backup-failed';",
-  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, trigger: data.trigger, source: data.source, namespace: data.namespace, resourceName: data.resourceId };",
+  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, trigger: data.trigger, source: data.source, namespace: data.namespace, resourceName: data.resourceId, reason: data.message };",
+  "  link = projectUrl && data.service ? projectUrl + '/services/' + segment(data.service) : projectUrl;",
+  "} else if (event.type === 'fractal.backup.stale') {",
+  "  templateId = 'backup-stale';",
+  "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, source: data.source, namespace: data.namespace, resourceName: data.policy, lastSuccess: data.lastSuccess, schedule: data.schedule };",
   "  link = projectUrl && data.service ? projectUrl + '/services/' + segment(data.service) : projectUrl;",
   "} else {",
   "  return { sent: 0, reason: 'not a staff alert' };",
@@ -336,7 +348,8 @@ const SEND_STAFF_ALERT_SOURCE = [
   "  let placed = false;",
   "  for (let slot = 1; slot <= SLOTS && !placed; slot++) {",
   "    const email = await render(member, slot === SLOTS);",
-  "    const res = await send(recipient.email, email, ['fractal.backup.failed', utcDay, slot, recipient.email].join(':'));",
+  "    // Failed and stalled backups each have their own slots",
+  "    const res = await send(recipient.email, email, [event.type, utcDay, slot, recipient.email].join(':'));",
   "    if (!res.ok) {",
   "      await refused(res);",
   "      placed = true;",
@@ -353,7 +366,7 @@ const SEND_STAFF_ALERT_SOURCE = [
   "  }",
   "  if (!placed) capped++;",
   "}",
-  "if (capped > 0) console.log('[fractal-staff-alert] ' + capped + ' recipients are past the daily backup failure alerts');",
+  "if (capped > 0) console.log('[fractal-staff-alert] ' + capped + ' recipients are past the daily ' + event.type + ' alerts');",
   "if (retryable > 0) throw new Error('[fractal-staff-alert] ' + retryable + ' sends failed, retrying');",
   "return { sent, capped };",
 ].join("\n");
@@ -898,7 +911,7 @@ export const eventWorkflows = [
   {
     name: "fractal-staff-alert-send",
     description:
-      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups, a backup fails, or Vortex refuses the Fractal notifications' suppression lookup key. Never emails the workspace",
+      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups, a backup fails, a backup policy's scheduled backups stall, or Vortex refuses the Fractal notifications' suppression lookup key. Never emails the workspace",
     definition: {
       version: "1.0",
       executor: "temporal",
