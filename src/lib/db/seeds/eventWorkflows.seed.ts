@@ -20,9 +20,10 @@ import haloSubscriptionPaymentFailed from "./haloSubscriptionPaymentFailed.workf
 
 /**
  * Fractal operator alerts for Omni staff: a project deletion held on final
- * backups that have not completed, a failed backup, and a backup policy that
- * has missed two scheduled backups since its last successful one (its schedule
- * stopped without any backup failing). They route only to
+ * backups that have not completed, a failed backup, a backup policy that has
+ * missed two scheduled backups since its last successful one (its schedule
+ * stopped without any backup failing), and a node pool running low on room
+ * for databases, volumes, and game servers. They route only to
  * fractal-staff-alert-send, which emails the platform workspace's owners and
  * admins, and the customer route (fractal-email-send) excludes them by type,
  * so a workspace never receives one
@@ -31,6 +32,7 @@ export const FRACTAL_STAFF_ALERT_TYPES = [
   "fractal.project.deletion_held",
   "fractal.backup.failed",
   "fractal.backup.stale",
+  "fractal.capacity.low",
 ] as const;
 
 /**
@@ -261,6 +263,10 @@ const RESOLVE_STAFF_SOURCE = [
  *   BACKUP_FAILURE_ALERTS_A_DAY a day (the keys name the event type), so a
  *   policy that stays stalled is emailed once a UTC day and a day of failures
  *   never crowds it out.
+ * - A pool low on capacity has one key per recipient, pool, level, and UTC
+ *   day, so staff hear once a day about each pool while it stays low or full,
+ *   and at once when it goes from low to full. It names no workspace, so it
+ *   carries no dashboard link.
  * - The suppression key alert has one key per recipient a UTC day, so staff
  *   hear about a refused lookup once a day however many notifications hit it.
  *
@@ -304,6 +310,11 @@ const SEND_STAFF_ALERT_SOURCE = [
   "  templateId = 'backup-stale';",
   "  templateData = { serviceName: data.service, projectName: data.displayName || data.project, workspace: data.workspace, source: data.source, namespace: data.namespace, resourceName: data.policy, lastSuccess: data.lastSuccess, schedule: data.schedule };",
   "  link = projectUrl && data.service ? projectUrl + '/services/' + segment(data.service) : projectUrl;",
+  "} else if (event.type === 'fractal.capacity.low') {",
+  "  templateId = 'capacity-low';",
+  "  templateData = { pool: data.pool, level: data.level, reasons: data.reasons || [], nodes: data.nodes, volumeLimit: data.volumeLimit, volumesUsed: data.volumesUsed, freeSlots: data.freeSlots, placeableSmall: data.placeableSmall, memoryRequestedPercent: data.memoryRequestedPercent, memoryUsedPercent: data.memoryUsedPercent, asleepGameServers: data.asleepGameServers, wakeReserve: data.wakeReserve, pendingVolumePods: data.pendingVolumePods, acceptingNewVolumes: data.acceptingNewVolumes, acceptingNewDatabases: data.acceptingNewDatabases, measuredAt: data.measuredAt };",
+  "  // One email per pool and level a UTC day: going from low to full is news, a pool staying full is not",
+  "  heldKey = [event.type, data.pool || 'cluster', data.level || 'low', utcDay].join(':');",
   "} else {",
   "  return { sent: 0, reason: 'not a staff alert' };",
   "}",
@@ -911,7 +922,7 @@ export const eventWorkflows = [
   {
     name: "fractal-staff-alert-send",
     description:
-      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups, a backup fails, a backup policy's scheduled backups stall, or Vortex refuses the Fractal notifications' suppression lookup key. Never emails the workspace",
+      "Email Omni staff (the platform workspace's owners and admins) when a Fractal project deletion is held on its final backups, a backup fails, a backup policy's scheduled backups stall, a node pool runs low on capacity, or Vortex refuses the Fractal notifications' suppression lookup key. Never emails the workspace",
     definition: {
       version: "1.0",
       executor: "temporal",

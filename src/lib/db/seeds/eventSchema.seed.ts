@@ -783,6 +783,50 @@ const privateEvents: Omit<
       ["policy", "namespace", "lastSuccess", "schedule"],
     ),
   },
+  {
+    name: "fractal.capacity.low",
+    source: "omni.fractal",
+    description:
+      "A Fractal node pool is low on room for databases, volumes, and game servers, or full (new ones wait)",
+    payloadSchema: schema(
+      {
+        pool: str("Node pool: app or database"),
+        level: {
+          type: "string",
+          enum: ["low", "full"],
+          description: "low: act soon; full: new volume-backed workloads wait",
+        },
+        reasons: {
+          type: "array",
+          items: { type: "string" },
+          description: "Which thresholds the level comes from",
+        },
+        nodes: num("Nodes in the pool that can take new pods"),
+        volumeLimit: num("Volume attach slots across the pool's nodes"),
+        volumesUsed: num("Volume attach slots in use"),
+        freeSlots: num(
+          "Free volume slots after holding room for pending pods and game server wakes",
+        ),
+        placeableSmall: num(
+          "More small (256 MiB) volume-backed workloads that fit after the reserve",
+        ),
+        memoryRequestedPercent: num("Share of allocatable memory requested"),
+        memoryUsedPercent: {
+          type: ["number", "null"],
+          description:
+            "Share of allocatable memory in use, null when pod metrics were unreadable",
+        },
+        memoryAllocatableGib: num("Allocatable memory across the pool, GiB"),
+        asleepGameServers: num("Game servers asleep until a player joins"),
+        wakeReserve: num("Game server wakes the pool keeps room for"),
+        pendingVolumePods: num("Volume-backed pods waiting for a node"),
+        acceptingNewVolumes: bool("Whether new volumes may be created"),
+        acceptingNewDatabases: bool("Whether new databases may be created"),
+        measuredAt: iso("When the operator measured the pool"),
+      },
+      ["pool", "level", "reasons", "freeSlots"],
+    ),
+  },
   // Vortex email pipeline (raised by the fractal-email-send workflow's event step)
   {
     name: "vortex.email_suppression.key_rejected",
