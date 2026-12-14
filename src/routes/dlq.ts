@@ -7,6 +7,7 @@ import { dbPool as db } from "lib/db/db";
 import { deadLetterEventTable } from "lib/db/schema";
 import { checkExecutionCapacity } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import authorize from "lib/warden/authorize";
 
 import type EventsClient from "lib/events";
@@ -308,7 +309,7 @@ const dlqRoutes = new Elysia({ prefix: "/dlq" })
       } catch (err) {
         logger.error("Failed to replay DLQ event", {
           eventId: params.id,
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
 
         return status(500, { error: "Failed to replay event" });
@@ -423,7 +424,7 @@ const dlqRoutes = new Elysia({ prefix: "/dlq" })
           failed++;
           logger.warn("Failed to replay DLQ event in bulk", {
             eventId: dlqEvent.id,
-            error: err instanceof Error ? err.message : String(err),
+            error: logSafeError(err),
           });
         }
       }

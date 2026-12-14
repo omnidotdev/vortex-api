@@ -22,6 +22,7 @@ import { AUTHZ_API_URL } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
 import { wardenSyncQueueTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { deleteTuples, writeTuples } from "./client";
 import {
   ACTIVE_QUEUE_STATUSES,
@@ -160,7 +161,7 @@ async function processSyncQueue(): Promise<void> {
             id: item.id,
             description: item.description,
             attempts: newAttempts,
-            error: errorMessage,
+            error: logSafeError(err),
           });
         } else {
           // Schedule retry with backoff
@@ -178,14 +179,14 @@ async function processSyncQueue(): Promise<void> {
             id: item.id,
             description: item.description,
             attempts: newAttempts,
-            error: errorMessage,
+            error: logSafeError(err),
           });
         }
       }
     }
   } catch (err) {
     logger.error("Error processing Warden sync queue", {
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   } finally {
     await releaseWardenSyncLock(token);

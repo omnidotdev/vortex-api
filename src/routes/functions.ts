@@ -11,6 +11,7 @@ import { getPlanLimit, reserveExecutions } from "lib/entitlements/enforce";
 import { clampFunctionLimits } from "lib/entitlements/functionLimits";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import authorize from "lib/warden/authorize";
 
 /**
@@ -135,7 +136,7 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         }
 
         logger.error("Function registration failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to register function" });
       }
@@ -392,7 +393,7 @@ const functionRoutes = new Elysia({ prefix: "/functions" })
         logger.error("Function invocation dispatch failed", {
           organizationId,
           fnId: id,
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
 
         return status(500, { error: "Failed to dispatch function invocation" });

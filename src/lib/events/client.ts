@@ -15,6 +15,7 @@ import { CompressionAlgorithm } from "apache-iggy/dist/wire/topic/topic.utils.js
 import { dbPool } from "lib/db/db";
 import { eventLogTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { RETENTION_MICROSECONDS } from "./retention";
 
 import type { EventsConfig, OmniEvent } from "./types";
@@ -112,7 +113,7 @@ class EventsClient {
       .catch((err) => {
         logger.warn("Failed to write to event_log", {
           eventId: event.id,
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
       });
 

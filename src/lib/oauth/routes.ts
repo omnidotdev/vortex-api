@@ -21,6 +21,7 @@ import {
   oauthTokenTable,
 } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { prepareAuthorizationUrl } from "./authorizationUrl";
 import { isIntegrationConnectAllowed } from "./connectLimit";
 import { validateOAuthState } from "./state";
@@ -226,7 +227,7 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
       } catch (err) {
         logger.error("OAuth callback failed", {
           provider,
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
 
         const errorUrl = new URL(`${appBaseUrl}/oauth/error`);

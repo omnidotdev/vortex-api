@@ -21,6 +21,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 
 const { ENABLE_CRON_SCHEDULER, NODE_ENV } = process.env;
 const isProdEnv = NODE_ENV === "production";
@@ -139,7 +140,7 @@ async function triggerWorkflow(workflow: {
   } catch (err) {
     logger.error("Failed to trigger workflow", {
       workflowId: workflow.id,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   }
 }
@@ -186,7 +187,7 @@ async function checkCronWorkflows(): Promise<void> {
     }
   } catch (err) {
     logger.error("Error checking cron workflows", {
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   }
 

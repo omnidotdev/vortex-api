@@ -18,6 +18,7 @@ import { reserveExecutions } from "lib/entitlements/enforce";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import { idpWebhook } from "lib/idp";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 
 /**
  * Best-effort publish to Iggy so webhook events are available for replay/audit
@@ -166,7 +167,7 @@ const handleWorkflowWebhook = async ({
       const message = err instanceof Error ? err.message : String(err);
 
       logger.error("Workflow webhook trigger failed", {
-        error: message,
+        error: logSafeError(err),
       });
 
       if (runId) {
@@ -181,7 +182,7 @@ const handleWorkflowWebhook = async ({
           .catch((dbErr) => {
             logger.error("Failed to mark run as failed", {
               runId,
-              error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+              error: logSafeError(dbErr),
             });
           });
       }
@@ -643,7 +644,7 @@ const s3Webhook = new Elysia().post(
 
             logger.error("S3 webhook dispatch failed for record", {
               workflowId: workflow.id,
-              error: message,
+              error: logSafeError(recordErr),
             });
 
             if (runId) {
@@ -658,8 +659,7 @@ const s3Webhook = new Elysia().post(
                 .catch((dbErr) => {
                   logger.error("Failed to mark run as failed", {
                     runId,
-                    error:
-                      dbErr instanceof Error ? dbErr.message : String(dbErr),
+                    error: logSafeError(dbErr),
                   });
                 });
             }
@@ -674,7 +674,7 @@ const s3Webhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("S3 webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
       return status(500, { error: "Failed to process S3 events" });
     }
@@ -859,7 +859,7 @@ const cdcWebhook = new Elysia().post(
 
           logger.error("CDC webhook dispatch failed", {
             workflowId: workflow.id,
-            error: message,
+            error: logSafeError(dispatchErr),
           });
 
           if (runId) {
@@ -874,7 +874,7 @@ const cdcWebhook = new Elysia().post(
               .catch((dbErr) => {
                 logger.error("Failed to mark run as failed", {
                   runId,
-                  error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+                  error: logSafeError(dbErr),
                 });
               });
           }
@@ -890,7 +890,7 @@ const cdcWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("CDC webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
       return status(500, { error: "Failed to process CDC event" });
     }
@@ -1100,7 +1100,7 @@ const emailWebhook = new Elysia().post(
 
           logger.error("Email webhook dispatch failed", {
             workflowId: workflow.id,
-            error: message,
+            error: logSafeError(dispatchErr),
           });
 
           if (runId) {
@@ -1115,7 +1115,7 @@ const emailWebhook = new Elysia().post(
               .catch((dbErr) => {
                 logger.error("Failed to mark run as failed", {
                   runId,
-                  error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+                  error: logSafeError(dbErr),
                 });
               });
           }
@@ -1130,7 +1130,7 @@ const emailWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("Email webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
       return status(500, { error: "Failed to process email event" });
     }
