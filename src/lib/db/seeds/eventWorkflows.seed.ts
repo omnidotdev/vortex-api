@@ -97,27 +97,92 @@ export const BILLING_STAFF_ALERTS = [
   { type: "halo.billing.orphan_subscriptions_found", source: "omni.halo" },
 ] as const;
 
+/**
+ * Metering alerts for Omni staff: a billed period has whole hours in which a
+ * workspace's usage was never recorded (a metering or usage intake outage),
+ * so the usage in them went unbilled. billing-staff-alert-send emails the
+ * platform workspace's owners and admins, never a customer
+ */
+export const BILLING_METERING_ALERTS = [
+  { type: "aether.billing.metering_gap_detected", source: "omni.aether" },
+] as const;
+
+/** Most gaps listed in one metering alert email */
+export const METERING_GAP_MAX_ROWS = 20;
+
 /** Most subscriptions listed in one billing alert email */
 export const BILLING_ALERT_MAX_ROWS = 50;
 
 /**
- * Render a billing reconciler alert and send it to each staff recipient
- * through Herald. The event carries processor ids, amounts, and statuses only
- * (no customer emails or names), so the email does too. One idempotency key
- * per recipient, product, mode, and UTC day: a reconciler that runs on several
- * replicas, or restarts and runs again that day, sends one email a day. A 429
- * or 5xx from Herald fails the step so the run is retried; an address Herald
- * refuses (4xx) is not retried
+ * Render a billing staff alert and send it to each staff recipient through
+ * Herald. The events carry processor and account ids, amounts, statuses, and
+ * hours only (no customer emails or names), so the emails do too.
+ *
+ * - A reconciler alert has one idempotency key per recipient, product, mode,
+ *   and UTC day: a reconciler that runs on several replicas, or restarts and
+ *   runs again that day, sends one email a day
+ * - A metering gap alert has one key per recipient and billed period, so a
+ *   redelivered invoice never sends it twice
+ *
+ * A 429 or 5xx from Herald fails the step so the run is retried; an address
+ * Herald refuses (4xx) is not retried
  */
 const SEND_BILLING_ALERT_SOURCE = [
   "const { event, recipients, heraldUrl, heraldKey } = input;",
   "if (!recipients || recipients.length === 0) throw new Error('[billing-staff-alert] no staff recipients');",
   "if (!heraldUrl || !heraldKey) throw new Error('[billing-staff-alert] email is not configured');",
   `const MAX_ROWS = ${BILLING_ALERT_MAX_ROWS};`,
+  `const MAX_GAP_ROWS = ${METERING_GAP_MAX_ROWS};`,
   "const data = (event && event.data) || {};",
   "const product = String(event.type || '').split('.')[0] || 'unknown';",
   "const esc = (value) => String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');",
   "const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);",
+  "const from = 'Omni Billing <billing@send.omni.dev>';",
+  "const cell = (value) => '<td style=\"padding:4px 8px;border-bottom:1px solid #ddd\">' + esc(value) + '</td>';",
+  "const tableOf = (head, rows) => rows.length === 0 ? '' : [",
+  "  '<table style=\"border-collapse:collapse;font-size:13px\"><thead><tr>',",
+  "  head.map((h) => '<th style=\"text-align:left;padding:4px 8px;border-bottom:2px solid #999\">' + h + '</th>').join(''),",
+  "  '</tr></thead><tbody>',",
+  "  rows.map((r) => '<tr>' + r.map(cell).join('') + '</tr>').join(''),",
+  "  '</tbody></table>',",
+  "].join('');",
+  "const sendAll = async (subject, html, keyParts) => {",
+  "  let sent = 0;",
+  "  let retryable = 0;",
+  "  for (const recipient of recipients) {",
+  "    const res = await fetch(heraldUrl + '/messages', {",
+  "      method: 'POST',",
+  "      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
+  "      body: JSON.stringify({ to: recipient.email, from, subject, html, idempotencyKey: [event.type, ...keyParts, recipient.email].join(':') })",
+  "    });",
+  "    if (res.ok) {",
+  "      sent++;",
+  "      continue;",
+  "    }",
+  "    const refusal = await res.json().catch(() => ({}));",
+  "    console.error('[billing-staff-alert] herald refused a send: ' + res.status + ' ' + (refusal.code || ''));",
+  "    if (res.status === 429 || res.status >= 500) retryable++;",
+  "  }",
+  "  if (retryable > 0) throw new Error('[billing-staff-alert] ' + retryable + ' sends failed, retrying');",
+  "  return { sent };",
+  "};",
+  "if (String(event.type || '').endsWith('.billing.metering_gap_detected')) {",
+  "  const missing = count(data.missingHours);",
+  "  const app = String(data.appId || 'unknown');",
+  "  const gaps = (Array.isArray(data.gaps) ? data.gaps : []).filter((g) => g && typeof g === 'object').slice(0, MAX_GAP_ROWS);",
+  "  const unlisted = count(data.unlistedGaps) + Math.max(0, (Array.isArray(data.gaps) ? data.gaps.length : 0) - gaps.length);",
+  "  const subject = '[' + product + '] ' + missing + ' unmetered hour(s) in a billed ' + app + ' period';",
+  "  const html = [",
+  "    '<p>A billed ' + esc(app) + ' period has whole hours with no usage recorded between hours that have some. The operator or the usage intake recorded nothing in them, so the usage in them was not billed. The invoice billed the usage that was recorded.</p>',",
+  "    '<p>Billing account: ' + esc(data.billingAccountId) + ' &middot; ' + esc(data.entityType) + ' ' + esc(data.entityId) + '</p>',",
+  "    '<p>Period: ' + esc(data.periodStart) + ' to ' + esc(data.periodEnd) + ' &middot; invoice: ' + esc(data.invoiceId || 'none') + ' &middot; subscription: ' + esc(data.subscriptionId || 'none') + '</p>',",
+  "    '<p>Unmetered hours: ' + missing + '</p>',",
+  "    tableOf(['From', 'Until', 'Hours'], gaps.map((g) => [g.from, g.until, g.hours])),",
+  "    unlisted > 0 ? '<p>' + unlisted + ' more gap(s) are not listed; the service logs have them.</p>' : '',",
+  "    '<p>Check the metering logs for these hours. If many workspaces show the same hours, metering itself was down; if only this one does, look at what failed for it.</p>',",
+  "  ].join('');",
+  "  return sendAll(subject, html, [String(data.billingAccountId || ''), String(data.invoiceId || data.periodEnd || '')]);",
+  "}",
   "const mode = data.mode === 'enforce' ? 'enforce' : 'dry-run';",
   "const at = Date.parse(data.checkedAt || event.timestamp) || Date.now();",
   "const utcDay = new Date(at).toISOString().slice(0, 10);",
@@ -138,15 +203,8 @@ const SEND_BILLING_ALERT_SOURCE = [
   "const flagged = orphans + unmapped;",
   "const breaker = data.breakerTripped === true;",
   "const subject = '[' + product + '] ' + (flagged > 0 ? flagged + ' subscription(s) still charging with no live owner' : 'orphan subscription check skipped ' + errors + ' subscription(s) on lookup errors') + (mode === 'enforce' ? '' : ' (dry run)');",
-  "const cell = (value) => '<td style=\"padding:4px 8px;border-bottom:1px solid #ddd\">' + esc(value) + '</td>';",
   "const head = ['Subscription', 'Customer', 'Connected account', 'Status', 'Amount', 'Interval', 'Classification', 'Reason', 'Action'];",
-  "const table = rows.length === 0 ? '' : [",
-  "  '<table style=\"border-collapse:collapse;font-size:13px\"><thead><tr>',",
-  "  head.map((h) => '<th style=\"text-align:left;padding:4px 8px;border-bottom:2px solid #999\">' + h + '</th>').join(''),",
-  "  '</tr></thead><tbody>',",
-  "  rows.map((r) => '<tr>' + [r.subscriptionId, r.customerId, r.connectedAccountId || '', r.status, money(r.amount, r.currency), r.interval, r.classification, r.reason, r.action].map(cell).join('') + '</tr>').join(''),",
-  "  '</tbody></table>',",
-  "].join('');",
+  "const table = tableOf(head, rows.map((r) => [r.subscriptionId, r.customerId, r.connectedAccountId || '', r.status, money(r.amount, r.currency), r.interval, r.classification, r.reason, r.action]));",
   "const more = flagged > rows.length ? '<p>Only the first ' + rows.length + ' are listed; the reconciler logs the rest.</p>' : '';",
   "const action = breaker",
   "  ? '<p>The reconciler is in enforce mode but found more orphans than it will cancel in one run, so it canceled nothing. This usually means the service is reading the wrong database (a staging copy or an old backup) against the live processor account. Check before canceling anything.</p>'",
@@ -165,25 +223,7 @@ const SEND_BILLING_ALERT_SOURCE = [
   "  more,",
   "  '<p>Orphaned: the customer maps to an account or workspace that was deleted. Unmapped: the customer maps to nothing the product knows, so it needs a human look.</p>',",
   "].join('');",
-  "const from = 'Omni Billing <billing@send.omni.dev>';",
-  "let sent = 0;",
-  "let retryable = 0;",
-  "for (const recipient of recipients) {",
-  "  const res = await fetch(heraldUrl + '/messages', {",
-  "    method: 'POST',",
-  "    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + heraldKey },",
-  "    body: JSON.stringify({ to: recipient.email, from, subject, html, idempotencyKey: [event.type, mode, utcDay, recipient.email].join(':') })",
-  "  });",
-  "  if (res.ok) {",
-  "    sent++;",
-  "    continue;",
-  "  }",
-  "  const refusal = await res.json().catch(() => ({}));",
-  "  console.error('[billing-staff-alert] herald refused a send: ' + res.status + ' ' + (refusal.code || ''));",
-  "  if (res.status === 429 || res.status >= 500) retryable++;",
-  "}",
-  "if (retryable > 0) throw new Error('[billing-staff-alert] ' + retryable + ' sends failed, retrying');",
-  "return { sent };",
+  "return sendAll(subject, html, [mode, utcDay]);",
 ].join("\n");
 
 /**
@@ -1025,7 +1065,7 @@ export const eventWorkflows = [
   {
     name: "billing-staff-alert-send",
     description:
-      "Email Omni staff (the platform workspace's owners and admins) when a product's orphan subscription reconciler finds subscriptions still charging with no live account or workspace. Never emails a customer",
+      "Email Omni staff (the platform workspace's owners and admins) when a product's orphan subscription reconciler finds subscriptions still charging with no live account or workspace, or a billed period has hours with no usage recorded. Never emails a customer",
     definition: {
       version: "1.0",
       executor: "temporal",
@@ -1047,9 +1087,10 @@ export const eventWorkflows = [
           position: { x: 0, y: 0 },
           trigger: {
             type: "event",
-            // The routes below narrow this to BILLING_STAFF_ALERTS
+            // The routes below narrow this to BILLING_STAFF_ALERTS and
+            // BILLING_METERING_ALERTS
             config: {
-              pattern: "*.billing.orphan_subscriptions_found",
+              pattern: "*.billing.*",
               source: "omni.*",
             },
           },
@@ -1105,12 +1146,14 @@ export const eventWorkflows = [
         },
       ],
     },
-    routes: BILLING_STAFF_ALERTS.map(({ type, source }) => ({
-      typePattern: type,
-      sourcePattern: source,
-      priority: 10,
-      celCondition: null,
-    })),
+    routes: [...BILLING_STAFF_ALERTS, ...BILLING_METERING_ALERTS].map(
+      ({ type, source }) => ({
+        typePattern: type,
+        sourcePattern: source,
+        priority: 10,
+        celCondition: null,
+      }),
+    ),
   },
   {
     name: "halo-order-confirmed",

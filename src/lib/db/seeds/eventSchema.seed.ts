@@ -937,6 +937,57 @@ const privateEvents: Omit<
       "Orphan subscription reconciler found buyer subscriptions still charging with no live store or buyer",
     payloadSchema: orphanSubscriptionsFoundSchema(),
   },
+  {
+    name: "aether.billing.metering_gap_detected",
+    source: "omni.aether",
+    description:
+      "A billed period has whole hours with no usage recorded between hours that have some (a metering or usage intake outage)",
+    payloadSchema: schema(
+      {
+        billingAccountId: str("Aether billing account ID"),
+        entityType: str(
+          "What the billing account belongs to (user, organization)",
+        ),
+        entityId: str("ID of the user or workspace the account belongs to"),
+        appId: str("Product the period bills (e.g. fractal)"),
+        invoiceId: {
+          type: ["string", "null"],
+          description: "Processor invoice that billed the period",
+        },
+        subscriptionId: {
+          type: ["string", "null"],
+          description: "Processor subscription the period belongs to",
+        },
+        periodStart: iso("Start of the billed period"),
+        periodEnd: iso("End of the billed period"),
+        missingHours: num("Unmetered hours across every gap"),
+        gaps: {
+          type: "array",
+          maxItems: 20,
+          description: "The gaps, oldest first, at most 20",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              from: iso("Start of the first unmetered hour"),
+              until: iso("End of the last unmetered hour"),
+              hours: num("Unmetered hours in the gap"),
+            },
+            required: ["from", "until", "hours"],
+          },
+        },
+        unlistedGaps: num("Gaps found beyond the ones listed"),
+      },
+      [
+        "billingAccountId",
+        "appId",
+        "periodStart",
+        "periodEnd",
+        "missingHours",
+        "gaps",
+      ],
+    ),
+  },
   // Arbor (git host)
   {
     name: "arbor.repository.created",

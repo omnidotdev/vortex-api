@@ -17,7 +17,9 @@ import addFormats from "ajv-formats";
 import { seedEventSchemas } from "lib/db/seeds/eventSchema.seed";
 import {
   BILLING_ALERT_MAX_ROWS,
+  BILLING_METERING_ALERTS,
   BILLING_STAFF_ALERTS,
+  METERING_GAP_MAX_ROWS,
   eventWorkflows,
 } from "lib/db/seeds/eventWorkflows.seed";
 
@@ -155,15 +157,20 @@ const orphanEvent = (data: Json = {}) => ({
 });
 
 describe("billing-staff-alert-send", () => {
-  it("routes every product's reconciler alert under its own source", () => {
+  it("routes every product's reconciler alert under its own source, and the metering alerts", () => {
     expect(workflow?.routes).toEqual(
-      BILLING_STAFF_ALERTS.map(({ type, source }) => ({
-        typePattern: type,
-        sourcePattern: source,
-        priority: 10,
-        celCondition: null,
-      })),
+      [...BILLING_STAFF_ALERTS, ...BILLING_METERING_ALERTS].map(
+        ({ type, source }) => ({
+          typePattern: type,
+          sourcePattern: source,
+          priority: 10,
+          celCondition: null,
+        }),
+      ),
     );
+    expect(BILLING_METERING_ALERTS).toEqual([
+      { type: "aether.billing.metering_gap_detected", source: "omni.aether" },
+    ]);
     expect(BILLING_STAFF_ALERTS.map((a) => a.source)).toEqual([
       "omni.aether",
       "omni.crystal",
@@ -266,6 +273,84 @@ describe("billing-staff-alert-send", () => {
       const item = (properties.subscriptions as Json).items as Json;
       expect(Object.keys(item.properties as Json)).not.toContain("email");
     }
+  });
+});
+
+const gapEvent = (data: Json = {}) => ({
+  type: "aether.billing.metering_gap_detected",
+  source: "omni.aether",
+  timestamp: "2026-12-06T20:41:00Z",
+  data: {
+    billingAccountId: "ba_1",
+    entityType: "organization",
+    entityId: "org_1",
+    appId: "fractal",
+    invoiceId: "in_1",
+    subscriptionId: "sub_1",
+    periodStart: "2026-11-06T19:41:00.000Z",
+    periodEnd: "2026-12-06T19:41:00.000Z",
+    missingHours: 3,
+    gaps: [
+      {
+        from: "2026-11-20T03:00:00.000Z",
+        until: "2026-11-20T05:00:00.000Z",
+        hours: 2,
+      },
+      {
+        from: "2026-11-28T10:00:00.000Z",
+        until: "2026-11-28T11:00:00.000Z",
+        hours: 1,
+      },
+    ],
+    unlistedGaps: 0,
+    ...data,
+  },
+});
+
+describe("metering gap alert", () => {
+  it("emails staff the account, the period, and each gap", async () => {
+    const world = new World();
+    expect(await world.alert(gapEvent())).toEqual({ sent: 2 });
+    const [email] = world.delivered;
+    expect(email.from).toBe("Omni Billing <billing@send.omni.dev>");
+    expect(email.subject).toBe(
+      "[aether] 3 unmetered hour(s) in a billed fractal period",
+    );
+    expect(email.html).toContain("ba_1");
+    expect(email.html).toContain("organization org_1");
+    expect(email.html).toContain("in_1");
+    expect(email.html).toContain("2026-11-20T03:00:00.000Z");
+    expect(email.html).toContain("2026-11-28T10:00:00.000Z");
+  });
+
+  it("sends once per billed period, however often the invoice is redelivered", async () => {
+    const world = new World();
+    await world.alert(gapEvent());
+    await world.alert(gapEvent());
+    expect(world.delivered).toHaveLength(2);
+    await world.alert(gapEvent({ invoiceId: "in_2" }));
+    expect(world.delivered).toHaveLength(4);
+  });
+
+  it("lists at most the row cap and counts the rest", async () => {
+    const world = new World();
+    const gaps = Array.from({ length: METERING_GAP_MAX_ROWS + 2 }, (_, i) => ({
+      from: `gap-${i}-from`,
+      until: `gap-${i}-until`,
+      hours: 1,
+    }));
+    await world.alert(gapEvent({ gaps, unlistedGaps: 3 }));
+    const { html } = world.delivered[0];
+    expect(html).toContain(`gap-${METERING_GAP_MAX_ROWS - 1}-from`);
+    expect(html).not.toContain(`gap-${METERING_GAP_MAX_ROWS}-from`);
+    expect(html).toContain("5 more gap(s) are not listed");
+  });
+
+  it("escapes event values in the email", async () => {
+    const world = new World();
+    await world.alert(gapEvent({ entityId: "<script>" }));
+    expect(world.delivered[0].html).not.toContain("<script>");
+    expect(world.delivered[0].html).toContain("&lt;script&gt;");
   });
 });
 
@@ -375,6 +460,7 @@ describe("billing alert schema", () => {
         },
       ],
     },
+    "aether.billing.metering_gap_detected": gapEvent().data,
     "halo.billing.orphan_subscriptions_found": {
       mode: "dry-run",
       checkedAt: "2026-11-30T12:00:00.000Z",
