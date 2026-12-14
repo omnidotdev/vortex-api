@@ -15,6 +15,7 @@ import {
 } from "lib/db/schema";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 
 import type { SelectUser } from "lib/db/schema";
 
@@ -184,7 +185,7 @@ export const executePublishEvent = async (
     logger.error("Failed to query event routing rules", {
       eventId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
 
     throw new GraphQLError(
@@ -220,7 +221,7 @@ export const executePublishEvent = async (
       logger.error("Failed to batch-fetch workflows for routing rules", {
         eventId,
         workflowIds,
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
 
       throw new GraphQLError(
@@ -342,7 +343,7 @@ export const executePublishEvent = async (
     } catch (err) {
       logger.error("Failed to trigger workflow", {
         workflowId: workflow.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
       dispatchErrors++;
       // Continue with other workflows even if one fails

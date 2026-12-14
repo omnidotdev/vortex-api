@@ -18,6 +18,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { guardedFetch } from "lib/ssrf";
 
 // Track active polling intervals per workflow
@@ -239,7 +240,7 @@ async function pollWorkflow(workflow: {
   } catch (err) {
     logger.error("Error polling workflow", {
       workflowId: workflow.id,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   }
 }
@@ -319,7 +320,7 @@ async function scanPollingWorkflows(): Promise<void> {
     }
   } catch (err) {
     logger.error("Error scanning polling workflows", {
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   }
 }

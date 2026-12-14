@@ -7,6 +7,7 @@ import { BILLING_WEBHOOK_SECRET } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { invalidateEntitlements } from "./enforce";
 
 import type { EntitlementChangeTarget } from "./resolve";
@@ -121,7 +122,7 @@ const syncBillingAccount = async (
       logger.warn("Failed to sync billingAccountId to organization", {
         organizationId,
         billingAccountId,
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
     }
   }

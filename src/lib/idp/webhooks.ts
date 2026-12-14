@@ -24,6 +24,7 @@ import {
 } from "lib/entitlements/enforce";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { deleteTuples, writeTuples } from "lib/warden/client";
 import { transferOrganizationOwnership } from "lib/warden/organization";
 import { enqueueTupleOps, supersedeQueuedTuples } from "lib/warden/syncQueue";
@@ -208,7 +209,7 @@ const idpWebhook = new Elysia().post(
       return { received: true };
     } catch (err) {
       logger.error("Error processing IDP webhook", {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
       set.status = 500;
       return { error: "Internal Server Error" };
@@ -304,8 +305,7 @@ async function enqueueRetry(
     await deps.queue.enqueue(operation, tuples, description);
   } catch (enqueueErr) {
     logger.error(`Failed to enqueue Warden sync retry: ${description}`, {
-      error:
-        enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+      error: logSafeError(enqueueErr),
     });
   }
 }
@@ -344,7 +344,7 @@ async function syncWardenBestEffort(
       await deps.queue.supersede(batch, startedAt);
     } catch (err) {
       logger.warn(`Failed to supersede queued Warden retries: ${description}`, {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
     }
   }
@@ -406,7 +406,7 @@ async function syncOwnershipTransferBestEffort(
   } catch (err) {
     logger.warn("Failed to supersede queued Warden retries after transfer", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   }
 }
@@ -458,7 +458,7 @@ export async function handleOrganizationDeleted(
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
     throw err;
   }
@@ -490,7 +490,7 @@ async function handleOrganizationUpdated(
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
     throw err;
   }
@@ -584,7 +584,7 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
     logger.error("Failed to add member to organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
     throw err;
   }
@@ -625,7 +625,7 @@ export async function handleMemberRemoved(
     logger.error("Failed to remove member from organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
     throw err;
   }
@@ -697,7 +697,7 @@ export async function handleMemberRoleChanged(
     logger.error("Failed to update member role in organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
     throw err;
   }

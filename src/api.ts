@@ -24,6 +24,7 @@ import {
   reserveExecutions,
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { logSafeError, logSafeStack } from "lib/logging/logSafeError";
 import oauthRoutes from "lib/oauth/routes";
 import authorize from "lib/warden/authorize";
 import authzRoutes from "routes/authz";
@@ -185,8 +186,8 @@ const api = new Elysia({ prefix: "/api/v1" })
         logger.error("API trigger failed", {
           workflowId,
           organizationId,
-          error: message,
-          stack: err instanceof Error ? err.stack : undefined,
+          error: logSafeError(err),
+          stack: logSafeStack(err),
         });
 
         // Mark the run as failed so it doesn't stay "pending" forever
@@ -202,7 +203,7 @@ const api = new Elysia({ prefix: "/api/v1" })
             .catch((dbErr) => {
               logger.error("Failed to mark run as failed", {
                 runId,
-                error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+                error: logSafeError(dbErr),
               });
             });
         }
@@ -1183,7 +1184,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schema: inserted, created: true };
       } catch (err) {
         logger.error("Schema registration failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to register schema" });
       }
@@ -1260,7 +1261,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schemas };
       } catch (err) {
         logger.error("Schema listing failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to list schemas" });
       }

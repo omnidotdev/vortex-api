@@ -47,6 +47,7 @@ import createGraphqlContext from "lib/graphql/createGraphqlContext";
 import { armorPlugin, authenticationPlugin } from "lib/graphql/plugins";
 import { createIntegrationIcons } from "lib/integrations/icons";
 import logger from "lib/logger";
+import { logSafeError, safeYogaLogger } from "lib/logging/logSafeError";
 import {
   startEventLogRetention,
   stopEventLogRetention,
@@ -119,7 +120,7 @@ const app = new Elysia({
     Sentry.captureException(error, { extra: { path } });
     logger.error("Request error", {
       path,
-      error: "message" in error ? error.message : String(error),
+      error: logSafeError(error),
     });
   })
   // Security headers middleware
@@ -211,6 +212,10 @@ const app = new Elysia({
       schema: schema as any,
       context: createGraphqlContext,
       graphiql: isDevEnv,
+      // Yoga logs the original of every error it masks, and a failed query's
+      // carries its parameters (event payloads, workflow definitions), so
+      // errors are logged safely
+      logging: safeYogaLogger,
       maskedErrors: isProdEnv && {
         maskError: (error: unknown, message: string, isDev?: boolean) => {
           // Allow Grafast SafeError messages through (designed to be user-facing)
@@ -267,40 +272,40 @@ await initCache();
 // Seed integration definitions and event schemas (idempotent upsert on every startup)
 seedIntegrationDefinitions(dbPool).catch((err) =>
   logger.error("Failed to seed integration definitions", {
-    error: String(err),
+    error: logSafeError(err),
   }),
 );
 
 if (PLATFORM_ORG_ID) {
   seedEventSchemas(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event schemas", {
-      error: String(err),
+      error: logSafeError(err),
     }),
   );
 }
 
 seedWorkflowTemplates(dbPool).catch((err) =>
   logger.error("Failed to seed workflow templates", {
-    error: String(err),
+    error: logSafeError(err),
   }),
 );
 
 if (PLATFORM_ORG_ID) {
   seedCronWorkflows(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed cron workflows", {
-      error: String(err),
+      error: logSafeError(err),
     }),
   );
 
   seedEventWorkflows(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event workflows", {
-      error: String(err),
+      error: logSafeError(err),
     }),
   );
 
   seedEventSubscriptions(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event subscriptions", {
-      error: String(err),
+      error: logSafeError(err),
     }),
   );
 }

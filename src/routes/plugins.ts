@@ -15,6 +15,7 @@ import { pluginTable, pluginUsageTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { checkFeatureEnabled } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { createResilientS3Client } from "lib/storage/s3Client";
 import authorize from "lib/warden/authorize";
 
@@ -339,7 +340,7 @@ const pluginRoutes = new Elysia({ prefix: "/plugins" })
         return plugin;
       } catch (err) {
         logger.error("Plugin upload failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to upload plugin" });
       }

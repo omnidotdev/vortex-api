@@ -15,6 +15,7 @@ import {
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 
 const { STALE_RUN_THRESHOLD_MS: STALE_RUN_THRESHOLD_ENV, NODE_ENV } =
   process.env;
@@ -63,7 +64,7 @@ async function reapStaleRuns(): Promise<void> {
     }
   } catch (err) {
     logger.error("Error reaping stale runs", {
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
     });
   } finally {
     await releaseReaperLock(token);

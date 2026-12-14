@@ -12,6 +12,7 @@ import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import authorize from "lib/warden/authorize";
 
 const OMNI_CLAIMS_ORGANIZATIONS =
@@ -299,7 +300,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
             } catch (err) {
               logger.warn("Run status poll failed", {
                 runId,
-                error: err instanceof Error ? err.message : String(err),
+                error: logSafeError(err),
               });
             }
           }, STATUS_POLL_INTERVAL_MS);

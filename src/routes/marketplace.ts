@@ -8,6 +8,7 @@ import { pluginMarketplaceTable, pluginTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import authorize from "lib/warden/authorize";
 
 /**
@@ -130,7 +131,7 @@ const marketplaceRoutes = new Elysia({ prefix: "/marketplace/plugins" })
         return plugin;
       } catch (err) {
         logger.error("Marketplace publish failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to publish plugin" });
       }
@@ -242,7 +243,7 @@ const marketplaceRoutes = new Elysia({ prefix: "/marketplace/plugins" })
         };
       } catch (err) {
         logger.error("Marketplace install failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: logSafeError(err),
         });
         return status(500, { error: "Failed to install plugin" });
       }

@@ -17,6 +17,7 @@ import {
 } from "lib/config/env.config";
 import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
@@ -360,7 +361,7 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
       });
     } else {
       logger.error("Unexpected authentication error", {
-        error: err instanceof Error ? err.message : String(err),
+        error: logSafeError(err),
       });
     }
 

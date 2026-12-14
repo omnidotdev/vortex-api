@@ -26,6 +26,7 @@ import {
 import { dbPool as db } from "lib/db/db";
 import { eventLogTable } from "lib/db/schema";
 import logger from "lib/logger";
+import { logSafeError } from "lib/logging/logSafeError";
 import { pruneInBatches } from "lib/retention/pruneInBatches";
 
 import type { DeleteBatch } from "lib/retention/pruneInBatches";
@@ -143,7 +144,7 @@ async function sweepEventLog(): Promise<void> {
     if (progress) prunedFloor = progress.floor;
 
     logger.error("Error pruning event_log", {
-      error: err instanceof Error ? err.message : String(err),
+      error: logSafeError(err),
       deletedBeforeError: progress?.deleted ?? 0,
     });
   } finally {
