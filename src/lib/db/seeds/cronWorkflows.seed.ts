@@ -3,46 +3,88 @@ import { and, eq, inArray } from "drizzle-orm";
 import { workflowTable } from "lib/db/schema";
 
 /**
- * How long the Bifrost job step keeps trying, in total: three attempts of at
- * most 30 seconds with 10 and 20 second waits between them
+ * How long a single-call Bifrost job step keeps trying, in total: three
+ * attempts of at most 30 seconds with 10 and 20 second waits between them
  */
 export const BIFROST_JOB_TIMEOUT_MS = 150_000;
 
 /**
- * Script for a code step that runs one of Bifrost's scheduled jobs: POST to
- * `/webhooks/jobs/<job>` with the jobs key, retrying a network error, 429, or
- * 5xx (the worker never retries a failed run itself). The job's own result is
- * the step output, so the run history shows what it did. Inputs come from the
- * platform template env (BIFROST_API_URL, BIFROST_JOBS_KEY); the key input's
- * name keeps it redacted in the step log
+ * How a polled Bifrost job is followed: a post every 15 seconds, for at most
+ * 25 minutes, inside the worker's 30 minute run limit
  */
-const bifrostJobSource = (job: string): string =>
+export const BIFROST_POLL = { intervalMs: 15_000, maxPolls: 100 };
+
+/** How long a polled job step may run in total, with room for slow answers */
+export const BIFROST_POLL_TIMEOUT_MS = 27 * 60_000;
+
+/**
+ * One POST to the job with the jobs key, retrying a network error, 429, or
+ * 5xx up to three times (the worker never retries a failed run itself).
+ * Defines `post(body)` for the rest of the script
+ */
+const postSource = (job: string): string[] => [
+  "const { bifrostApiUrl, jobsApiKey } = input;",
+  `if (!bifrostApiUrl || !jobsApiKey) throw new Error('[bifrost-${job}] Bifrost jobs are not configured');`,
+  "const post = async (body) => {",
+  "  let lastError = '';",
+  "  for (let attempt = 1; attempt <= 3; attempt++) {",
+  "    try {",
+  `      const res = await fetch(bifrostApiUrl.replace(/\\/+$/, '') + '/webhooks/jobs/${job}', {`,
+  "        method: 'POST',",
+  "        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + jobsApiKey },",
+  "        body: JSON.stringify(body),",
+  "        signal: AbortSignal.timeout(30000),",
+  "      });",
+  "      if (res.ok) return await res.json();",
+  "      lastError = 'status ' + res.status;",
+  "      if (res.status !== 429 && res.status < 500) break;",
+  "    } catch (err) {",
+  "      lastError = (err && err.name) || 'network error';",
+  "    }",
+  "    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 10000));",
+  "  }",
+  `  throw new Error('[bifrost-${job}] job failed: ' + lastError);`,
+  "};",
+];
+
+/**
+ * Script for a code step that runs one of Bifrost's scheduled jobs: POST to
+ * `/webhooks/jobs/<job>` with the jobs key. The job's own result is the step
+ * output, so the run history shows what it did. Inputs come from the platform
+ * template env (BIFROST_API_URL, BIFROST_JOBS_KEY); the key input's name keeps
+ * it redacted in the step log.
+ *
+ * A polled job runs longer than one request: the step names this run with a
+ * fresh `runKey`, posts it until the answer's `done` is no longer false
+ * (waiting between posts), and fails the run when the job reports `ok: false`
+ */
+const bifrostJobSource = (
+  job: string,
+  poll?: { intervalMs: number; maxPolls: number },
+): string =>
   [
-    "const { bifrostApiUrl, jobsApiKey } = input;",
-    `if (!bifrostApiUrl || !jobsApiKey) throw new Error('[bifrost-${job}] Bifrost jobs are not configured');`,
-    "let lastError = '';",
-    "for (let attempt = 1; attempt <= 3; attempt++) {",
-    "  try {",
-    `    const res = await fetch(bifrostApiUrl.replace(/\\/+$/, '') + '/webhooks/jobs/${job}', {`,
-    "      method: 'POST',",
-    "      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + jobsApiKey },",
-    "      body: '{}',",
-    "      signal: AbortSignal.timeout(30000),",
-    "    });",
-    "    if (res.ok) return await res.json();",
-    "    lastError = 'status ' + res.status;",
-    "    if (res.status !== 429 && res.status < 500) break;",
-    "  } catch (err) {",
-    "    lastError = (err && err.name) || 'network error';",
-    "  }",
-    "  if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 10000));",
-    "}",
-    `throw new Error('[bifrost-${job}] job failed: ' + lastError);`,
+    ...postSource(job),
+    ...(poll
+      ? [
+          "const runKey = 'run-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);",
+          `for (let n = 1; n <= ${poll.maxPolls}; n++) {`,
+          "  const result = await post({ runKey });",
+          "  if (result && result.done === false) {",
+          `    if (n < ${poll.maxPolls}) await new Promise((resolve) => setTimeout(resolve, ${poll.intervalMs}));`,
+          "    continue;",
+          "  }",
+          `  if (result && result.ok === false) throw new Error('[bifrost-${job}] ' + String(result.error || result.status || 'job failed').slice(0, 200));`,
+          "  return result;",
+          "}",
+          `throw new Error('[bifrost-${job}] job still running after ${Math.round((poll.intervalMs * poll.maxPolls) / 60_000)} minutes');`,
+        ]
+      : ["return await post({});"]),
   ].join("\n");
 
 /**
  * A platform cron workflow that runs one Bifrost scheduled job. `timezone` is
- * an IANA zone the expression is read in (the scheduler's `cronTimeZone`)
+ * an IANA zone the expression is read in (the scheduler's `cronTimeZone`).
+ * `poll` follows a long job to its end (see bifrostJobSource)
  */
 const bifrostJobWorkflow = ({
   name,
@@ -50,19 +92,21 @@ const bifrostJobWorkflow = ({
   job,
   cronExpression,
   timezone,
+  poll = false,
 }: {
   name: string;
   description: string;
   job: string;
   cronExpression: string;
   timezone: string;
+  poll?: boolean;
 }) => ({
   name,
   description,
   cronExpression,
   definition: {
     version: "1.0",
-    settings: { timeout: "3m" },
+    settings: { timeout: poll ? "28m" : "3m" },
     edges: [],
     steps: [
       {
@@ -90,8 +134,8 @@ const bifrostJobWorkflow = ({
             bifrostApiUrl: "{{ env.BIFROST_API_URL }}",
             jobsApiKey: "{{ env.BIFROST_JOBS_KEY }}",
           },
-          source: bifrostJobSource(job),
-          timeout: BIFROST_JOB_TIMEOUT_MS,
+          source: bifrostJobSource(job, poll ? BIFROST_POLL : undefined),
+          timeout: poll ? BIFROST_POLL_TIMEOUT_MS : BIFROST_JOB_TIMEOUT_MS,
         },
         next: "end",
       },
@@ -125,6 +169,18 @@ export const cronWorkflows = () => [
     job: "reminders-digest",
     cronExpression: "0 9 * * *",
     timezone: "America/Chicago",
+  }),
+  // The Bifrost market pulse: Fractal's pricing against the hosting platforms
+  // staff track, monthly on the 1st at 9am staff time. The run takes minutes,
+  // so the step follows it to the end
+  bifrostJobWorkflow({
+    name: "bifrost-market-pulse",
+    description:
+      "Compare Fractal's pricing with the tracked hosting platforms and email staff a summary",
+    job: "market-pulse",
+    cronExpression: "0 9 1 * *",
+    timezone: "America/Chicago",
+    poll: true,
   }),
 ];
 
