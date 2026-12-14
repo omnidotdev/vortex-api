@@ -92,6 +92,30 @@ const runJob = async (
   }
 };
 
+describe("seeded cron workflows", () => {
+  // The worker follows `edges` from the trigger and ignores a step's `next`,
+  // so a definition without edges runs its trigger alone and reports success
+  it.each(cronWorkflows().map((w) => [w.name, w] as const))(
+    "%s runs every step, following edges from the trigger",
+    (_name, wf) => {
+      const { edges, steps } = wf.definition as {
+        edges: { source: string; target: string }[];
+        steps: Step[];
+      };
+      const visited: string[] = [];
+      let current = steps.find((s) => s.type === "trigger")?.id;
+      while (current && !visited.includes(current)) {
+        visited.push(current);
+        const from = current;
+        current = edges.find((e) => e.source === from)?.target;
+      }
+
+      expect(visited).toEqual(["trigger", "run-job", "end"]);
+      expect(visited).toEqual(steps.map((s) => s.id));
+    },
+  );
+});
+
 describe("bifrost-reminders-digest", () => {
   it("is seeded daily at 9am Chicago time", () => {
     expect(workflow?.cronExpression).toBe("0 9 * * *");
