@@ -1,6 +1,5 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
-import { INTERNAL_API_SECRET } from "lib/config/env.config";
 import { workflowTable } from "lib/db/schema";
 
 /**
@@ -110,7 +109,11 @@ const bifrostJobWorkflow = ({
 /**
  * System cron workflow definitions seeded on startup. These run under the
  * platform organization. Vortex owns their schedule, retries, run history, and
- * on/off switch; the service they call owns the logic
+ * on/off switch; the service they call owns the logic.
+ *
+ * A definition is stored as written and sent to the engine with every run, so
+ * it must never hold a credential: a step reads its key from the platform
+ * template env (`{{ env.X }}`) at run time
  */
 export const cronWorkflows = () => [
   // The Bifrost staff reminder digest: each owner is emailed their open
@@ -123,40 +126,19 @@ export const cronWorkflows = () => [
     cronExpression: "0 9 * * *",
     timezone: "America/Chicago",
   }),
-  ...(INTERNAL_API_SECRET
-    ? [
-        {
-          name: "catalog-sync",
-          description:
-            "Sync Activepieces integration catalog from npm and open a PR with changes",
-          cronExpression: "0 4 * * *",
-          definition: {
-            trigger: {
-              type: "cron",
-              cron: "0 4 * * *",
-            },
-            steps: [
-              {
-                id: "sync-catalog",
-                type: "http",
-                name: "Sync integration catalog from npm",
-                config: {
-                  method: "POST",
-                  url: "/api/v1/internal/catalog/sync",
-                  headers: {
-                    Authorization: `Bearer ${INTERNAL_API_SECRET}`,
-                    "Content-Type": "application/json",
-                  },
-                  body: {},
-                  timeout: 60000,
-                },
-              },
-            ],
-          },
-        },
-      ]
-    : []),
 ];
+
+/**
+ * System cron workflows that no longer exist, removed from the platform
+ * organization on startup along with their run history.
+ *
+ * `catalog-sync` stored the service principal's secret in its definition and
+ * never ran: its step type is not one the worker executes, its endpoint only
+ * returned npm search results (not the catalog Vortex serves, which is
+ * generated from the worker's installed integrations), and nothing it did
+ * opened a PR
+ */
+export const RETIRED_CRON_WORKFLOWS: readonly string[] = ["catalog-sync"];
 
 /**
  * Seed system cron workflows for the platform organization.
@@ -169,8 +151,19 @@ async function seedCronWorkflows(
   db: any,
   organizationId: string,
 ) {
-  if (!INTERNAL_API_SECRET) {
-    console.warn("INTERNAL_API_SECRET not set, catalog-sync not seeded");
+  const retired = await db
+    .delete(workflowTable)
+    .where(
+      and(
+        inArray(workflowTable.name, [...RETIRED_CRON_WORKFLOWS]),
+        eq(workflowTable.organizationId, organizationId),
+      ),
+    )
+    .returning({ name: workflowTable.name });
+
+  for (const { name } of retired) {
+    // biome-ignore lint/suspicious/noConsole: Seed script logging
+    console.log(`Removed retired cron workflow ${name}`);
   }
 
   let seeded = 0;

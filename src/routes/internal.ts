@@ -1,9 +1,9 @@
 import { and, eq, inArray, lte } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
+import isInternalApiSecret from "lib/auth/isInternalApiSecret";
 import { cacheClient } from "lib/cache/client";
 import { INTERNAL_API_SECRET, WORKER_URL } from "lib/config/env.config";
-import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import {
   eventLogTable,
@@ -20,7 +20,8 @@ import type { RedeliveryPlan } from "lib/subscriptions/redelivery";
 
 /**
  * Validate the `Authorization: Bearer <secret>` header for internal endpoints.
- * Returns true when the header matches `INTERNAL_API_SECRET`.
+ * Returns true when the header matches `INTERNAL_API_SECRET` (or, during a
+ * rotation, `INTERNAL_API_SECRET_PREVIOUS`).
  */
 function validateInternalSecret(authorization: string | undefined): boolean {
   if (!INTERNAL_API_SECRET) {
@@ -28,7 +29,7 @@ function validateInternalSecret(authorization: string | undefined): boolean {
     return false;
   }
   if (!authorization?.startsWith("Bearer ")) return false;
-  return secretsMatch(authorization.slice(7), INTERNAL_API_SECRET);
+  return isInternalApiSecret(authorization.slice(7));
 }
 
 /** Redis key prefix for internal state */
