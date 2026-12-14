@@ -197,6 +197,9 @@ const PLUGIN_STORAGE_BUCKET = process.env.PLUGIN_STORAGE_BUCKET;
 const PLUGIN_STORAGE_BASE_URL = process.env.PLUGIN_STORAGE_BASE_URL;
 // Internal API secret (shared with edge worker)
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET;
+// The internal secret being rotated out, still accepted (never sent) until
+// every service runs with the new INTERNAL_API_SECRET. Unset outside a rotation
+const INTERNAL_API_SECRET_PREVIOUS = process.env.INTERNAL_API_SECRET_PREVIOUS;
 // Email suppression lookup: the only key POST /api/v1/email-suppressions/check
 // accepts. The worker sends it (as VORTEX_API_KEY) from the fractal-email-send
 // workflow; it authorizes nothing else, unlike INTERNAL_API_SECRET
@@ -427,6 +430,7 @@ export {
   IDP_WEBHOOK_SECRET,
   // Internal API secret (shared with edge worker)
   INTERNAL_API_SECRET,
+  INTERNAL_API_SECRET_PREVIOUS,
   // Keystone and Fractal workspace teardown delivery
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,

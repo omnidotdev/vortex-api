@@ -4,6 +4,7 @@ import isServiceKeyRequest from "lib/auth/isServiceKeyRequest";
 import {
   EMAIL_SUPPRESSION_LOOKUP_KEY,
   INTERNAL_API_SECRET,
+  INTERNAL_API_SECRET_PREVIOUS,
 } from "lib/config/env.config";
 import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
@@ -33,7 +34,10 @@ const isRateLimitExempt = (req: Request): boolean => {
     url.pathname === "/health" ||
     url.pathname === "/ready" ||
     isEntitlementsWebhookRequest(req.method, url.pathname) ||
-    isServiceKeyRequest(authorization, INTERNAL_API_SECRET) ||
+    isServiceKeyRequest(authorization, [
+      INTERNAL_API_SECRET,
+      INTERNAL_API_SECRET_PREVIOUS,
+    ]) ||
     isSuppressionLookupRequest(
       url.pathname,
       authorization,
