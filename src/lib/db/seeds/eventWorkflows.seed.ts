@@ -107,6 +107,16 @@ export const BILLING_METERING_ALERTS = [
   { type: "aether.billing.metering_gap_detected", source: "omni.aether" },
 ] as const;
 
+/**
+ * Courtesy credit alerts for Omni staff: a listed subscription reached one of
+ * its courtesy credit invoices, credited or not, so a person checks each one
+ * while the invoice is still a draft. billing-staff-alert-send emails the
+ * platform workspace's owners and admins, never a customer
+ */
+export const BILLING_COURTESY_ALERTS = [
+  { type: "aether.billing.courtesy_credit_checked", source: "omni.aether" },
+] as const;
+
 /** Most gaps listed in one metering alert email */
 export const METERING_GAP_MAX_ROWS = 20;
 
@@ -123,6 +133,8 @@ export const BILLING_ALERT_MAX_ROWS = 50;
  *   runs again that day, sends one email a day
  * - A metering gap alert has one key per recipient and billed period, so a
  *   redelivered invoice never sends it twice
+ * - A courtesy credit alert has one key per recipient, invoice, and outcome,
+ *   so a redelivered invoice never sends it twice
  *
  * A 429 or 5xx from Herald fails the step so the run is retried; an address
  * Herald refuses (4xx) is not retried
@@ -166,6 +178,43 @@ const SEND_BILLING_ALERT_SOURCE = [
   "  if (retryable > 0) throw new Error('[billing-staff-alert] ' + retryable + ' sends failed, retrying');",
   "  return { sent };",
   "};",
+  "if (String(event.type || '').endsWith('.billing.courtesy_credit_checked')) {",
+  "  const usd = (value) => (value == null || !Number.isFinite(Number(value)) ? 'unknown' : (Number(value) < 0 ? '-$' : '$') + (Math.abs(Number(value)) / 100).toFixed(2));",
+  "  const ordinal = count(data.ordinal);",
+  "  const of = count(data.of) || 3;",
+  "  const workspace = String(data.workspace || 'unknown');",
+  "  const applied = data.applied === true;",
+  "  const reasons = {",
+  "    'no-usage-in-period': 'the billed period had no usage left to bill',",
+  "    'no-overage': 'the period had no overage',",
+  "    'covered-by-account-credit': \"the account's credit balance covered the whole overage\",",
+  "    'no-compute-overage': 'the overage had no compute part',",
+  "    'none-planned': 'no credit was planned when the overage line was added',",
+  "  };",
+  "  const reason = reasons[data.reason] || String(data.reason || 'unknown');",
+  "  const invoiceId = String(data.invoiceId || '');",
+  "  const subject = '[' + product + '] Courtesy credit ' + ordinal + ' of ' + of + (applied ? ' applied: ' + usd(data.creditCents) + ' off ' + workspace + \"'s invoice\" : ' NOT applied for ' + workspace + ': ' + reason);",
+  "  const rows = [",
+  "    ['Workspace', workspace],",
+  "    ['Invoice', invoiceId + (data.invoiceNumber ? ' (' + data.invoiceNumber + ')' : ' (number assigned when it finalizes)')],",
+  "    ['Courtesy invoice', ordinal + ' of ' + of],",
+  "    ['Billed period', (data.periodStart || 'unknown') + ' to ' + (data.periodEnd || 'unknown')],",
+  "    ['Compute overage', usd(data.computeOverageCents)],",
+  "    ['Overage line', data.overageLineCents == null ? 'none' : usd(data.overageLineCents)],",
+  "    ['Courtesy credit', applied ? '-' + usd(data.creditCents) + ' (listed amount ' + usd(data.amountCents) + ')' : 'none (listed amount ' + usd(data.amountCents) + ')'],",
+  "    ['Invoice total after the credit', usd(data.invoiceTotalCents)],",
+  "    ['Subscription', data.subscriptionId],",
+  "    ['Billing account', data.billingAccountId],",
+  "  ];",
+  "  const html = [",
+  "    applied",
+  "      ? '<p>A courtesy credit was added to a draft invoice. Check it in Stripe before the invoice finalizes (about an hour after it was created): the line should read \"Courtesy credit (' + ordinal + ' of ' + of + ')\" for -' + esc(usd(data.creditCents)) + ', and the total should match below.</p>'",
+  "      : '<p>A courtesy invoice got no credit because ' + esc(reason) + '. It still counts as ' + ordinal + ' of ' + of + '. If the customer should get the credit on it anyway, add it to the draft by hand before it finalizes (about an hour after it was created).</p>',",
+  "    tableOf(['Field', 'Value'], rows),",
+  "    invoiceId ? '<p><a href=\"https://dashboard.stripe.com/invoices/' + encodeURIComponent(invoiceId) + '\">Open the invoice in Stripe</a></p>' : '',",
+  "  ].join('');",
+  "  return sendAll(subject, html, [invoiceId, applied ? 'applied' : 'not_applied']);",
+  "}",
   "if (String(event.type || '').endsWith('.billing.metering_gap_detected')) {",
   "  const missing = count(data.missingHours);",
   "  const app = String(data.appId || 'unknown');",
@@ -1065,7 +1114,7 @@ export const eventWorkflows = [
   {
     name: "billing-staff-alert-send",
     description:
-      "Email Omni staff (the platform workspace's owners and admins) when a product's orphan subscription reconciler finds subscriptions still charging with no live account or workspace, or a billed period has hours with no usage recorded. Never emails a customer",
+      "Email Omni staff (the platform workspace's owners and admins) when a product's orphan subscription reconciler finds subscriptions still charging with no live account or workspace, a billed period has hours with no usage recorded, or a courtesy credit invoice is created. Never emails a customer",
     definition: {
       version: "1.0",
       executor: "temporal",
@@ -1087,8 +1136,8 @@ export const eventWorkflows = [
           position: { x: 0, y: 0 },
           trigger: {
             type: "event",
-            // The routes below narrow this to BILLING_STAFF_ALERTS and
-            // BILLING_METERING_ALERTS
+            // The routes below narrow this to BILLING_STAFF_ALERTS,
+            // BILLING_METERING_ALERTS, and BILLING_COURTESY_ALERTS
             config: {
               pattern: "*.billing.*",
               source: "omni.*",
@@ -1146,14 +1195,16 @@ export const eventWorkflows = [
         },
       ],
     },
-    routes: [...BILLING_STAFF_ALERTS, ...BILLING_METERING_ALERTS].map(
-      ({ type, source }) => ({
-        typePattern: type,
-        sourcePattern: source,
-        priority: 10,
-        celCondition: null,
-      }),
-    ),
+    routes: [
+      ...BILLING_STAFF_ALERTS,
+      ...BILLING_METERING_ALERTS,
+      ...BILLING_COURTESY_ALERTS,
+    ].map(({ type, source }) => ({
+      typePattern: type,
+      sourcePattern: source,
+      priority: 10,
+      celCondition: null,
+    })),
   },
   {
     name: "halo-order-confirmed",

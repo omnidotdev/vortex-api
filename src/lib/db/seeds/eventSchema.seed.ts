@@ -988,6 +988,65 @@ const privateEvents: Omit<
       ],
     ),
   },
+  {
+    name: "aether.billing.courtesy_credit_checked",
+    source: "omni.aether",
+    description:
+      "A listed subscription reached one of its courtesy credit invoices: the credit taken off it, or why none was",
+    payloadSchema: schema(
+      {
+        workspace: str("Workspace slug the courtesy credit is listed for"),
+        subscriptionId: str("Processor subscription the invoice belongs to"),
+        billingAccountId: str("Aether billing account ID"),
+        invoiceId: str("Processor invoice, still a draft"),
+        invoiceNumber: {
+          type: ["string", "null"],
+          description: "Invoice number, assigned when the invoice finalizes",
+        },
+        ordinal: num("Which of the courtesy invoices this is, from 1"),
+        of: num("How many invoices the courtesy credit reaches"),
+        applied: bool("Whether a courtesy credit line was added"),
+        reason: {
+          type: ["string", "null"],
+          description: "Why no credit was applied, or null when one was",
+        },
+        amountCents: num("Listed courtesy amount: the most off one invoice"),
+        creditCents: num("What this invoice's courtesy credit line takes off"),
+        computeOverageCents: {
+          type: ["number", "null"],
+          description: "The invoice's compute overage, when known",
+        },
+        overageLineCents: {
+          type: ["number", "null"],
+          description: "What the invoice's overage line charges, if any",
+        },
+        invoiceTotalCents: {
+          type: ["number", "null"],
+          description: "Invoice total after the courtesy credit, when known",
+        },
+        currency: str("Invoice currency"),
+        periodStart: {
+          type: ["string", "null"],
+          description: "Start of the period the invoice bills",
+        },
+        periodEnd: {
+          type: ["string", "null"],
+          description: "End of the period the invoice bills",
+        },
+      },
+      [
+        "workspace",
+        "subscriptionId",
+        "billingAccountId",
+        "invoiceId",
+        "ordinal",
+        "of",
+        "applied",
+        "amountCents",
+        "creditCents",
+      ],
+    ),
+  },
   // Arbor (git host)
   {
     name: "arbor.repository.created",
