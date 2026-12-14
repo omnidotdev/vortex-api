@@ -8,9 +8,8 @@ export {
   acquireReaperLock,
   acquireRetentionLock,
   acquireWardenSyncLock,
-  acquireWorkflowCronLock,
+  claimCronOccurrence,
   releaseReaperLock,
   releaseRetentionLock,
   releaseWardenSyncLock,
-  releaseWorkflowCronLock,
 } from "./locks";

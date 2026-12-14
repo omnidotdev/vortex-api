@@ -5,15 +5,10 @@
  * them when their scheduled time arrives.
  */
 
-import { CronExpressionParser } from "cron-parser";
 import { and, eq, isNotNull } from "drizzle-orm";
 
 import { recordUsage } from "lib/billing";
-import {
-  acquireWorkflowCronLock,
-  isCacheConfigured,
-  releaseWorkflowCronLock,
-} from "lib/cache";
+import { claimCronOccurrence, isCacheConfigured } from "lib/cache";
 import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
@@ -21,6 +16,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
+import { cronTimeZone, dueOccurrence } from "lib/triggers/cronSchedule";
 
 const { ENABLE_CRON_SCHEDULER, NODE_ENV } = process.env;
 const isProdEnv = NODE_ENV === "production";
@@ -33,27 +29,6 @@ const CHECK_INTERVAL_MS = 60 * 1000;
 
 // Store the interval ID for cleanup
 let schedulerInterval: ReturnType<typeof setInterval> | null = null;
-
-/**
- * Check if a cron expression should have fired since the last check.
- */
-function shouldTrigger(
-  cronExpression: string,
-  since: Date,
-  now: Date,
-): boolean {
-  try {
-    const expression = CronExpressionParser.parse(cronExpression, {
-      currentDate: since,
-    });
-
-    // Check if there's at least one occurrence between since and now
-    const next = expression.next();
-    return next.toDate() <= now;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Trigger a workflow execution.
@@ -147,7 +122,8 @@ async function triggerWorkflow(workflow: {
 /**
  * Check all cron-enabled workflows and trigger any that are due.
  *
- * Uses distributed locking to prevent duplicate triggers in multi-instance deployments.
+ * Each due occurrence is claimed in the cache first, so exactly one instance
+ * triggers it in multi-instance deployments.
  */
 async function checkCronWorkflows(): Promise<void> {
   const now = new Date();
@@ -169,20 +145,21 @@ async function checkCronWorkflows(): Promise<void> {
     });
 
     for (const workflow of workflows) {
-      if (
-        workflow.cronExpression &&
-        shouldTrigger(workflow.cronExpression, lastCheckTime, now)
-      ) {
-        // Acquire per-workflow lock so different instances can process different workflows
-        const token = await acquireWorkflowCronLock(workflow.id);
-        if (!token) continue;
+      if (!workflow.cronExpression) continue;
 
-        try {
-          await triggerWorkflow(workflow);
-        } finally {
-          await releaseWorkflowCronLock(workflow.id, token);
-        }
-      }
+      const occurrence = dueOccurrence(
+        workflow.cronExpression,
+        lastCheckTime,
+        now,
+        cronTimeZone(workflow.definition),
+      );
+      if (!occurrence) continue;
+
+      // One instance runs each occurrence: the claim is keyed by the
+      // occurrence and outlives every instance's check for it
+      if (!(await claimCronOccurrence(workflow.id, occurrence))) continue;
+
+      await triggerWorkflow(workflow);
     }
   } catch (err) {
     logger.error("Error checking cron workflows", {

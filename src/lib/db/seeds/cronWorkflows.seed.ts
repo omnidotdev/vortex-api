@@ -4,44 +4,165 @@ import { INTERNAL_API_SECRET } from "lib/config/env.config";
 import { workflowTable } from "lib/db/schema";
 
 /**
- * System cron workflow definitions seeded on startup.
- * These run under the platform organization and call internal endpoints.
+ * How long the Bifrost job step keeps trying, in total: three attempts of at
+ * most 30 seconds with 10 and 20 second waits between them
  */
-const cronWorkflows = [
-  {
-    name: "catalog-sync",
-    description:
-      "Sync Activepieces integration catalog from npm and open a PR with changes",
-    cronExpression: "0 4 * * *",
-    definition: {
-      trigger: {
-        type: "cron",
-        cron: "0 4 * * *",
+export const BIFROST_JOB_TIMEOUT_MS = 150_000;
+
+/**
+ * Script for a code step that runs one of Bifrost's scheduled jobs: POST to
+ * `/webhooks/jobs/<job>` with the jobs key, retrying a network error, 429, or
+ * 5xx (the worker never retries a failed run itself). The job's own result is
+ * the step output, so the run history shows what it did. Inputs come from the
+ * platform template env (BIFROST_API_URL, BIFROST_JOBS_KEY); the key input's
+ * name keeps it redacted in the step log
+ */
+const bifrostJobSource = (job: string): string =>
+  [
+    "const { bifrostApiUrl, jobsApiKey } = input;",
+    `if (!bifrostApiUrl || !jobsApiKey) throw new Error('[bifrost-${job}] Bifrost jobs are not configured');`,
+    "let lastError = '';",
+    "for (let attempt = 1; attempt <= 3; attempt++) {",
+    "  try {",
+    `    const res = await fetch(bifrostApiUrl.replace(/\\/+$/, '') + '/webhooks/jobs/${job}', {`,
+    "      method: 'POST',",
+    "      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + jobsApiKey },",
+    "      body: '{}',",
+    "      signal: AbortSignal.timeout(30000),",
+    "    });",
+    "    if (res.ok) return await res.json();",
+    "    lastError = 'status ' + res.status;",
+    "    if (res.status !== 429 && res.status < 500) break;",
+    "  } catch (err) {",
+    "    lastError = (err && err.name) || 'network error';",
+    "  }",
+    "  if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 10000));",
+    "}",
+    `throw new Error('[bifrost-${job}] job failed: ' + lastError);`,
+  ].join("\n");
+
+/**
+ * A platform cron workflow that runs one Bifrost scheduled job. `timezone` is
+ * an IANA zone the expression is read in (the scheduler's `cronTimeZone`)
+ */
+const bifrostJobWorkflow = ({
+  name,
+  description,
+  job,
+  cronExpression,
+  timezone,
+}: {
+  name: string;
+  description: string;
+  job: string;
+  cronExpression: string;
+  timezone: string;
+}) => ({
+  name,
+  description,
+  cronExpression,
+  definition: {
+    version: "1.0",
+    settings: { timeout: "3m" },
+    edges: [],
+    steps: [
+      {
+        id: "trigger",
+        type: "trigger",
+        name: "Schedule",
+        position: { x: 0, y: 0 },
+        trigger: {
+          type: "cron",
+          config: { expression: cronExpression, timezone },
+        },
+        next: "run-job",
       },
-      steps: [
+      {
+        id: "run-job",
+        type: "code",
+        name: "Run Bifrost job",
+        position: { x: 0, y: 100 },
+        code: {
+          // Trusted platform-org system workflow: in-process, like the
+          // seeded Fractal email workflows. Gated to the platform org by the
+          // worker
+          sandbox: "native",
+          inputs: {
+            bifrostApiUrl: "{{ env.BIFROST_API_URL }}",
+            jobsApiKey: "{{ env.BIFROST_JOBS_KEY }}",
+          },
+          source: bifrostJobSource(job),
+          timeout: BIFROST_JOB_TIMEOUT_MS,
+        },
+        next: "end",
+      },
+      {
+        id: "end",
+        type: "stop",
+        name: "Done",
+        position: { x: 0, y: 200 },
+        stop: { status: "success" },
+      },
+    ],
+  },
+});
+
+/**
+ * System cron workflow definitions seeded on startup. These run under the
+ * platform organization. Vortex owns their schedule, retries, run history, and
+ * on/off switch; the service they call owns the logic
+ */
+export const cronWorkflows = () => [
+  // The Bifrost staff reminder digest: each owner is emailed their open
+  // reminders that are due, daily at 9am staff time
+  bifrostJobWorkflow({
+    name: "bifrost-reminders-digest",
+    description:
+      "Email each Bifrost staff member their open reminders that are due",
+    job: "reminders-digest",
+    cronExpression: "0 9 * * *",
+    timezone: "America/Chicago",
+  }),
+  ...(INTERNAL_API_SECRET
+    ? [
         {
-          id: "sync-catalog",
-          type: "http",
-          name: "Sync integration catalog from npm",
-          config: {
-            method: "POST",
-            url: "/api/v1/internal/catalog/sync",
-            headers: {
-              Authorization: `Bearer ${INTERNAL_API_SECRET}`,
-              "Content-Type": "application/json",
+          name: "catalog-sync",
+          description:
+            "Sync Activepieces integration catalog from npm and open a PR with changes",
+          cronExpression: "0 4 * * *",
+          definition: {
+            trigger: {
+              type: "cron",
+              cron: "0 4 * * *",
             },
-            body: {},
-            timeout: 60000,
+            steps: [
+              {
+                id: "sync-catalog",
+                type: "http",
+                name: "Sync integration catalog from npm",
+                config: {
+                  method: "POST",
+                  url: "/api/v1/internal/catalog/sync",
+                  headers: {
+                    Authorization: `Bearer ${INTERNAL_API_SECRET}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: {},
+                  timeout: 60000,
+                },
+              },
+            ],
           },
         },
-      ],
-    },
-  },
+      ]
+    : []),
 ];
 
 /**
  * Seed system cron workflows for the platform organization.
- * Idempotent: finds by name + organizationId, inserts if missing, updates if present.
+ * Idempotent: finds by name + organizationId, inserts if missing, updates if
+ * present. An update keeps the workflow's on/off state, so a workflow switched
+ * off in Vortex stays off across deploys
  */
 async function seedCronWorkflows(
   // biome-ignore lint/suspicious/noExplicitAny: drizzle db instance type varies by driver
@@ -49,13 +170,12 @@ async function seedCronWorkflows(
   organizationId: string,
 ) {
   if (!INTERNAL_API_SECRET) {
-    console.warn("INTERNAL_API_SECRET not set, skipping cron workflow seeding");
-    return;
+    console.warn("INTERNAL_API_SECRET not set, catalog-sync not seeded");
   }
 
   let seeded = 0;
 
-  for (const wf of cronWorkflows) {
+  for (const wf of cronWorkflows()) {
     const existing = await db.query.workflowTable.findFirst({
       where: and(
         eq(workflowTable.name, wf.name),
@@ -71,7 +191,6 @@ async function seedCronWorkflows(
           definition: wf.definition,
           cronExpression: wf.cronExpression,
           description: wf.description,
-          isActive: true,
         })
         .where(eq(workflowTable.id, existing.id));
     } else {
