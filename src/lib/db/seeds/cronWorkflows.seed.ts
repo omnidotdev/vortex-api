@@ -107,7 +107,12 @@ const bifrostJobWorkflow = ({
   definition: {
     version: "1.0",
     settings: { timeout: poll ? "28m" : "3m" },
-    edges: [],
+    // The worker walks `edges` only (a step's `next` is for the editor), so
+    // without them a run stops after the trigger and reports success
+    edges: [
+      { source: "trigger", target: "run-job" },
+      { source: "run-job", target: "end" },
+    ],
     steps: [
       {
         id: "trigger",
