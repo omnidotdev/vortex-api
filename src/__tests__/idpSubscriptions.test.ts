@@ -65,19 +65,30 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Fractal gets workspace deletions only", () => {
+  test("Fractal gets workspace deletions and member removals and role changes", () => {
     const subs = fractalSubscriptions({
       apiUrl: "https://api.fractal.omni.dev",
       secret: "f-secret",
     });
 
-    expect(subs).toHaveLength(1);
-    expect(subs[0]).toMatchObject({
-      name: "fractal-idp-organization-deleted",
-      typePattern: "gatekeeper.organization.deleted",
-      targetUrl: "https://api.fractal.omni.dev/webhooks/idp",
-      hmacSecret: "f-secret",
-    });
+    expect(subs.map((sub) => [sub.name, sub.typePattern])).toEqual([
+      ["fractal-idp-organization-deleted", "gatekeeper.organization.deleted"],
+      ["fractal-idp-member-removed", "gatekeeper.member.removed"],
+      ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
+    ]);
+    for (const sub of subs) {
+      // fractal-api orders a member change against token creation by the
+      // event time, so every delivery carries the flat shape with it
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.gatekeeper",
+        targetUrl: "https://api.fractal.omni.dev/webhooks/idp",
+        hmacSecret: "f-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: IDP_EVENT_TRANSFORM,
+      });
+    }
+    expect(IDP_EVENT_TRANSFORM).toContain('"timestamp": time');
   });
 
   test("Beacon's gateway gets account deletions only, under /api", () => {

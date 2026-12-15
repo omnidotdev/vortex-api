@@ -40,3 +40,28 @@ describe("gatekeeper.member.removed schema", () => {
     expect(validate({ userId: "user-1" })).toBe(false);
   });
 });
+
+describe("gatekeeper.member.role_changed schema", () => {
+  it("accepts exactly what Gatekeeper's emitMemberRoleChanged sends", async () => {
+    const schema = (await seededSchemas()).find(
+      (s) => s.name === "gatekeeper.member.role_changed",
+    )?.payloadSchema;
+    expect(schema).toBeDefined();
+    if (!schema) return;
+
+    const validate = addFormats(new Ajv2020({ allErrors: true })).compile(
+      schema,
+    );
+
+    expect(
+      validate({
+        organizationId: "org-1",
+        userId: "user-1",
+        oldRole: "admin",
+        newRole: "member",
+      }),
+    ).toBe(true);
+    expect(validate({ organizationId: "org-1" })).toBe(false);
+    expect(validate({ userId: "user-1" })).toBe(false);
+  });
+});
