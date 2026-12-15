@@ -115,7 +115,9 @@ const rawSubscriptions: Array<
   // arbor-idp-user-deleted) are seeded at boot by vortex-api
   // (arborSubscriptions in src/lib/db/seeds/eventSubscriptions.seed.ts)
 
-  // Runa IDP subscriptions
+  // Runa IDP subscriptions. runa-idp-member-events (gatekeeper.member.*) is
+  // seeded at boot by vortex-api (runaSubscriptions in
+  // src/lib/db/seeds/eventSubscriptions.seed.ts)
   {
     name: "runa-idp-org-deleted",
     typePattern: "gatekeeper.organization.deleted",
@@ -127,14 +129,6 @@ const rawSubscriptions: Array<
   {
     name: "runa-idp-user-deleted",
     typePattern: "gatekeeper.user.deleted",
-    targetUrl: "https://api.runa.omni.dev/webhooks/idp",
-    signatureHeader: "x-idp-signature",
-    hmacSecret: RUNA_IDP_WEBHOOK_SECRET,
-    transform: idpTransform,
-  },
-  {
-    name: "runa-idp-member-events",
-    typePattern: "gatekeeper.member.*",
     targetUrl: "https://api.runa.omni.dev/webhooks/idp",
     signatureHeader: "x-idp-signature",
     hmacSecret: RUNA_IDP_WEBHOOK_SECRET,

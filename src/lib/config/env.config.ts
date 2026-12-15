@@ -130,6 +130,11 @@ const KEYSTONE_IDP_WEBHOOK_SECRET = process.env.KEYSTONE_IDP_WEBHOOK_SECRET;
 // declared above). The secret must equal arbor-api's IDP_WEBHOOK_SECRET;
 // seeded only when both are set
 const ARBOR_IDP_WEBHOOK_SECRET = process.env.ARBOR_IDP_WEBHOOK_SECRET;
+// Runa membership events: Vortex delivers gatekeeper.member.* (added, removed,
+// role_changed) to runa-api's /webhooks/idp (at RUNA_API_URL, declared above).
+// The secret must equal runa-api's IDP_WEBHOOK_SECRET; seeded only when both
+// are set
+const RUNA_IDP_WEBHOOK_SECRET = process.env.RUNA_IDP_WEBHOOK_SECRET;
 // Fractal workspace teardown: Vortex delivers gatekeeper.organization.deleted
 // to fractal-api's /webhooks/idp, which deletes the workspace's projects. The
 // secret must equal fractal-api's IDP_WEBHOOK_SECRET; seeded only when both are
@@ -463,6 +468,7 @@ export {
   PORT,
   RUNA_API_URL,
   RUNA_BILLING_WEBHOOK_SECRET,
+  RUNA_IDP_WEBHOOK_SECRET,
   // Search bootstrap webhook
   SEARCH_BOOTSTRAP_WEBHOOK_SECRET,
   SIGNET_API_URL,

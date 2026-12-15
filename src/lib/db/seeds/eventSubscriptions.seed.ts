@@ -43,6 +43,7 @@ import {
   OMNI_API_URL,
   RUNA_API_URL,
   RUNA_BILLING_WEBHOOK_SECRET,
+  RUNA_IDP_WEBHOOK_SECRET,
   SIGNET_API_URL,
   SIGNET_IDP_WEBHOOK_SECRET,
   SYNAPSE_API_URL,
@@ -813,6 +814,38 @@ export const vortexSubscriptions = ({
   });
 
 /**
+ * Runa: every membership change in a workspace, as it happens. A member who
+ * joins counts against the workspace's member limit and a promotion against
+ * its admin limit, and a member who leaves loses the API tokens they created
+ * there; each also clears the member's cached permissions. One subscription
+ * for all of `gatekeeper.member.*`, under the name scripts/seedSubscriptions.ts
+ * registered by hand, so the boot seed updates that row in place (id and
+ * delivery history stay attached) and its `timestamp` becomes the event time
+ * rather than the delivery time. The secret is runa-api's IDP_WEBHOOK_SECRET
+ */
+export const runaSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "runa",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.member.*",
+        name: "runa-idp-member-events",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose:
+          "apply its member and admin limits, refresh the member's permissions, and revoke a departed member's API tokens",
+      },
+    ],
+  });
+
+/**
  * Herald: a workspace's Team audience follows its members, so a member who
  * joins is added and one who leaves is removed straight away (Herald also
  * re-syncs hourly as a backstop). The Omni marketing audience follows each
@@ -1294,6 +1327,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "ARBOR_API_URL / ARBOR_IDP_WEBHOOK_SECRET not set, Arbor workspace-deletion, member-departure, and account-deletion delivery disabled",
+    );
+  }
+
+  if (RUNA_API_URL && RUNA_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...runaSubscriptions({
+        apiUrl: RUNA_API_URL,
+        secret: RUNA_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "RUNA_API_URL / RUNA_IDP_WEBHOOK_SECRET not set, Runa membership event delivery disabled",
     );
   }
 

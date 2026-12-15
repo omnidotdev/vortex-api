@@ -13,6 +13,7 @@ import {
   fractalSubscriptions,
   heraldMemberSubscriptions,
   keystoneSubscriptions,
+  runaSubscriptions,
   vortexSubscriptions,
   workspaceDeletionReceivers,
   workspaceDeletionSubscriptions,
@@ -334,6 +335,46 @@ describe("Vortex's own identity subscriptions", () => {
     expect(matchGlobPattern(roleChanged, "gatekeeper.member.removed")).toBe(
       false,
     );
+  });
+});
+
+describe("Runa membership subscriptions", () => {
+  const subs = runaSubscriptions({
+    apiUrl: "https://api.runa.omni.dev/",
+    secret: "runa-idp-secret",
+  });
+
+  test("Runa gets every membership event at its /webhooks/idp, in one row", () => {
+    expect(subs).toEqual([
+      {
+        // the hand-registered name, so the boot seed updates that row in place
+        name: "runa-idp-member-events",
+        description: expect.stringContaining("gatekeeper.member.*"),
+        sourcePattern: "omni.gatekeeper",
+        typePattern: "gatekeeper.member.*",
+        targetUrl: "https://api.runa.omni.dev/webhooks/idp",
+        hmacSecret: "runa-idp-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: MEMBER_EVENT_TRANSFORM,
+      },
+    ]);
+  });
+
+  test("matches each membership event runa-api handles, and nothing else", () => {
+    const pattern = subs[0]?.typePattern ?? "";
+
+    for (const type of [
+      "gatekeeper.member.added",
+      "gatekeeper.member.removed",
+      "gatekeeper.member.role_changed",
+    ])
+      expect(matchGlobPattern(pattern, type)).toBe(true);
+    for (const type of [
+      "gatekeeper.organization.deleted",
+      "gatekeeper.user.deleted",
+    ])
+      expect(matchGlobPattern(pattern, type)).toBe(false);
   });
 });
 
