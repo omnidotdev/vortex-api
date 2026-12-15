@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   IDP_EVENT_TRANSFORM,
+  MEMBER_EVENT_TRANSFORM,
   ORG_DELETED_TRANSFORM,
   ORG_IDENTITY_TRANSFORM,
   aetherSubscriptions,
@@ -12,6 +13,7 @@ import {
   fractalSubscriptions,
   heraldMemberSubscriptions,
   keystoneSubscriptions,
+  vortexSubscriptions,
   workspaceDeletionReceivers,
   workspaceDeletionSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
@@ -276,6 +278,62 @@ describe("Arbor identity subscriptions", () => {
       for (const other of others)
         expect(matchGlobPattern(pattern, other)).toBe(false);
     }
+  });
+});
+
+describe("Vortex's own identity subscriptions", () => {
+  const subs = vortexSubscriptions({
+    apiUrl: "https://api.vortex.omni.dev/",
+    secret: "vortex-idp-secret",
+  });
+
+  test("Vortex gets member removals and role changes at its own /webhooks/idp", () => {
+    expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["vortex-idp-member-removed", "gatekeeper.member.removed"],
+      ["vortex-idp-member-role-changed", "gatekeeper.member.role_changed"],
+    ]);
+    for (const sub of subs) {
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.gatekeeper",
+        targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
+        hmacSecret: "vortex-idp-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: MEMBER_EVENT_TRANSFORM,
+      });
+    }
+  });
+
+  test("the membership transform carries what the handlers read, with the event time", () => {
+    // member.removed reads the workspace, the member, and the time it happened;
+    // member.role_changed the new role; member.added the role
+    for (const field of [
+      '"eventType": $substringAfter(type, "gatekeeper.")',
+      '"organizationId": data.organizationId',
+      '"userId": data.userId',
+      '"role": data.role',
+      '"oldRole": data.oldRole',
+      '"newRole": data.newRole',
+      // the event time, not the delivery time, so late deliveries are ordered
+      '"timestamp": time',
+    ]) {
+      expect(MEMBER_EVENT_TRANSFORM).toContain(field);
+    }
+    expect(MEMBER_EVENT_TRANSFORM).not.toContain("$now()");
+  });
+
+  test("each matches its own event type and nothing broader", () => {
+    const removed = subs[0]?.typePattern ?? "";
+    const roleChanged = subs[1]?.typePattern ?? "";
+
+    expect(matchGlobPattern(removed, "gatekeeper.member.removed")).toBe(true);
+    expect(matchGlobPattern(removed, "gatekeeper.member.added")).toBe(false);
+    expect(
+      matchGlobPattern(roleChanged, "gatekeeper.member.role_changed"),
+    ).toBe(true);
+    expect(matchGlobPattern(roleChanged, "gatekeeper.member.removed")).toBe(
+      false,
+    );
   });
 });
 

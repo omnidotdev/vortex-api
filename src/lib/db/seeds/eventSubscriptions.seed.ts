@@ -30,6 +30,7 @@ import {
   HALO_IDP_WEBHOOK_SECRET,
   HERALD_API_URL,
   HERALD_IDP_WEBHOOK_SECRET,
+  IDP_WEBHOOK_SECRET,
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
@@ -599,6 +600,27 @@ export const IDP_EVENT_TRANSFORM = [
 ].join("\n");
 
 /**
+ * JSONata transform: a Gatekeeper membership event envelope
+ * (`gatekeeper.member.added`, `.removed`, `.role_changed`) to the flat shape
+ * the `/webhooks/idp` receivers dispatch on. Unlike {@link IDP_EVENT_TRANSFORM}
+ * it carries the roles the event names: `role` on an addition, `oldRole` and
+ * `newRole` on a role change. `timestamp` is the event time, which a receiver
+ * that orders membership events (Vortex's own) compares with its copy. Fields
+ * the event does not carry are omitted
+ */
+export const MEMBER_EVENT_TRANSFORM = [
+  "{",
+  '  "eventType": $substringAfter(type, "gatekeeper."),',
+  '  "organizationId": data.organizationId,',
+  '  "userId": data.userId,',
+  '  "role": data.role,',
+  '  "oldRole": data.oldRole,',
+  '  "newRole": data.newRole,',
+  '  "timestamp": time',
+  "}",
+].join("\n");
+
+/**
  * JSONata transform: `gatekeeper.organization.updated` to the flat shape a
  * receiver that mirrors workspace identity dispatches on. Unlike
  * {@link IDP_EVENT_TRANSFORM} it carries the identity itself (name, slug,
@@ -750,6 +772,42 @@ export const arborSubscriptions = ({
       {
         type: "gatekeeper.user.deleted",
         purpose: "delete the account's Arbor user",
+      },
+    ],
+  });
+
+/**
+ * Vortex itself: its copy of a member's workspace membership, and their
+ * per-workflow grants there, follow Gatekeeper's removals and role changes as
+ * they happen rather than at the member's next sign-in. Delivered to Vortex's
+ * own `/webhooks/idp` (at VORTEX_PUBLIC_URL), signed with the IDP_WEBHOOK_SECRET
+ * that receiver verifies. Its handlers apply each event only when it is newer
+ * than the membership they hold, so a late or redelivered event cannot undo a
+ * later change
+ */
+export const vortexSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "vortex",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.member.removed",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose:
+          "drop the departed member's mirrored membership and workflow grants",
+      },
+      {
+        type: "gatekeeper.member.role_changed",
+        name: "vortex-idp-member-role-changed",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose: "keep the member's mirrored role current",
       },
     ],
   });
@@ -1236,6 +1294,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "ARBOR_API_URL / ARBOR_IDP_WEBHOOK_SECRET not set, Arbor workspace-deletion, member-departure, and account-deletion delivery disabled",
+    );
+  }
+
+  if (VORTEX_PUBLIC_URL && IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...vortexSubscriptions({
+        apiUrl: VORTEX_PUBLIC_URL,
+        secret: IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "VORTEX_PUBLIC_URL / IDP_WEBHOOK_SECRET not set, delivery of member removals and role changes to Vortex's own membership copy disabled",
     );
   }
 
