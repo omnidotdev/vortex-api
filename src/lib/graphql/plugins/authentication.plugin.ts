@@ -1,10 +1,13 @@
 import { useGenericAuth } from "@envelop/generic-auth";
 import { QueryClient } from "@tanstack/query-core";
-import { and, eq, notInArray } from "drizzle-orm";
 import { GraphQLError } from "graphql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import ms from "ms";
 
+import {
+  OMNI_CLAIMS_ORGANIZATIONS,
+  resolveMemberships,
+} from "lib/auth/membershipMirror";
 import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import {
   AUTH_BASE_URL,
@@ -20,25 +23,9 @@ import logger from "lib/logger";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
-import type {
-  InsertUser,
-  InsertUserOrganization,
-  SelectUser,
-} from "lib/db/schema";
+import type { OrganizationClaim } from "lib/auth/membershipMirror";
+import type { InsertUser, SelectUser } from "lib/db/schema";
 import type { GraphQLContext } from "lib/graphql/createGraphqlContext";
-
-/** Claim key for organization claims in JWT. */
-const OMNI_CLAIMS_ORGANIZATIONS =
-  "https://manifold.omni.dev/@omni/claims/organizations";
-
-interface OrganizationClaim {
-  id: string;
-  slug: string;
-  name?: string;
-  type: "personal" | "team";
-  roles: string[];
-  teams: Array<{ id: string; name: string }>;
-}
 
 interface UserInfoClaims extends JWTPayload {
   sub: string;
@@ -280,76 +267,20 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
       })
       .returning();
 
-    // Sync organization memberships from JWT claims
-    const orgClaims = claims[OMNI_CLAIMS_ORGANIZATIONS];
-    if (orgClaims && Array.isArray(orgClaims) && orgClaims.length > 0) {
-      const memberships: InsertUserOrganization[] = orgClaims.map((org) => ({
-        userId: user.id,
-        organizationId: org.id,
-        slug: org.slug,
-        name: org.name,
-        type: org.type as "personal" | "team",
-        role: (org.roles?.includes("owner")
-          ? "owner"
-          : org.roles?.includes("admin")
-            ? "admin"
-            : "member") as "owner" | "admin" | "member",
-        syncedAt: new Date().toISOString(),
-      }));
+    // Workspaces from the live claims, written back to Vortex's copy, or
+    // without them only the copy's recently confirmed rows
+    const { organizationIds } = await resolveMemberships(
+      ctx.db,
+      user.id,
+      claims[OMNI_CLAIMS_ORGANIZATIONS],
+    );
 
-      // Upsert all memberships
-      for (const membership of memberships) {
-        await ctx.db
-          .insert(userOrganizationTable)
-          .values(membership)
-          .onConflictDoUpdate({
-            target: [
-              userOrganizationTable.userId,
-              userOrganizationTable.organizationId,
-            ],
-            set: {
-              slug: membership.slug,
-              name: membership.name,
-              type: membership.type,
-              role: membership.role,
-              syncedAt: membership.syncedAt,
-              updatedAt: new Date().toISOString(),
-            },
-          });
-      }
-
-      // Remove stale memberships no longer present in IDP claims
-      const currentOrgIds = orgClaims.map((org) => org.id);
-      await ctx.db
-        .delete(userOrganizationTable)
-        .where(
-          and(
-            eq(userOrganizationTable.userId, user.id),
-            notInArray(userOrganizationTable.organizationId, currentOrgIds),
-          ),
-        );
-
-      // Inject pgSettings for Postgres RLS organization scoping
-      (ctx as GraphQLContext).organizationIds = currentOrgIds;
-      (ctx as GraphQLContext).pgSettings = {
-        "app.user_id": user.id,
-        "app.organization_ids": `{${currentOrgIds.join(",")}}`,
-      };
-    } else {
-      // Fetch org IDs from local DB when JWT claims are not available
-      const memberships = await ctx.db.query.userOrganizationTable.findMany({
-        where: (table, { eq: eqOp }) => eqOp(table.userId, user.id),
-        columns: { organizationId: true },
-      });
-
-      const orgIds = memberships.map((m) => m.organizationId);
-
-      (ctx as GraphQLContext).organizationIds = orgIds;
-      (ctx as GraphQLContext).pgSettings = {
-        "app.user_id": user.id,
-        "app.organization_ids": `{${orgIds.join(",")}}`,
-      };
-    }
+    // Inject pgSettings for Postgres RLS organization scoping
+    (ctx as GraphQLContext).organizationIds = organizationIds;
+    (ctx as GraphQLContext).pgSettings = {
+      "app.user_id": user.id,
+      "app.organization_ids": `{${organizationIds.join(",")}}`,
+    };
 
     return user;
   } catch (err) {

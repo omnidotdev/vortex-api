@@ -1,8 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
+import {
+  OMNI_CLAIMS_ORGANIZATIONS,
+  resolveMemberships,
+} from "lib/auth/membershipMirror";
 import { AUTH_BASE_URL } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
-import { userOrganizationTable, userTable } from "lib/db/schema";
+import { userTable } from "lib/db/schema";
 import logger from "lib/logger";
 
 // Response shape from Gatekeeper's OIDC userinfo endpoint
@@ -10,11 +14,17 @@ type UserinfoResponse = {
   sub: string;
   name?: string;
   email?: string;
+  [OMNI_CLAIMS_ORGANIZATIONS]?: unknown;
 };
 
 /**
  * Validate an OAuth access token via Gatekeeper's userinfo endpoint
  * and resolve the caller's organization membership.
+ *
+ * Membership comes from the userinfo answer's organizations claim, live from
+ * Gatekeeper, which is also written back to Vortex's copy (pruning what it no
+ * longer lists). Only without the claim does the copy decide, and then only
+ * rows confirmed recently (see lib/auth/membershipMirror.ts)
  *
  * @param authHeader - Authorization header value (Bearer <token>)
  * @param targetOrgId - Optional organization ID to scope the session to.
@@ -25,8 +35,12 @@ type UserinfoResponse = {
 const validateSession = async (
   authHeader: string | undefined,
   targetOrgId?: string,
-  // Database is injectable so tests can supply a fake without mocking modules
-  { db = dbPool }: { db?: typeof dbPool } = {},
+  // Database and clock are injectable so tests can supply fakes without
+  // mocking modules
+  {
+    db = dbPool,
+    now = Date.now,
+  }: { db?: typeof dbPool; now?: () => number } = {},
 ): Promise<{
   organizationId: string;
   userId: string;
@@ -64,37 +78,26 @@ const validateSession = async (
 
   if (!user) return null;
 
+  const { organizationIds } = await resolveMemberships(
+    db,
+    user.id,
+    userinfo[OMNI_CLAIMS_ORGANIZATIONS],
+    now(),
+  );
+
   // When a target org is specified, verify the user has membership in it
   // instead of picking an arbitrary first membership (which may be the
   // wrong org for multi-org users, causing 403s in Warden)
-  if (targetOrgId) {
-    const membership = await db.query.userOrganizationTable.findFirst({
-      where: and(
-        eq(userOrganizationTable.userId, user.id),
-        eq(userOrganizationTable.organizationId, targetOrgId),
-      ),
-      columns: { organizationId: true },
-    });
+  const organizationId = targetOrgId
+    ? organizationIds.includes(targetOrgId)
+      ? targetOrgId
+      : undefined
+    : organizationIds[0];
 
-    if (!membership) return null;
-
-    return {
-      organizationId: targetOrgId,
-      userId: user.id,
-      idpUserId: user.identityProviderId,
-    };
-  }
-
-  // Fallback: pick the first membership (for callers that don't specify)
-  const membership = await db.query.userOrganizationTable.findFirst({
-    where: eq(userOrganizationTable.userId, user.id),
-    columns: { organizationId: true },
-  });
-
-  if (!membership) return null;
+  if (!organizationId) return null;
 
   return {
-    organizationId: membership.organizationId,
+    organizationId,
     userId: user.id,
     idpUserId: user.identityProviderId,
   };

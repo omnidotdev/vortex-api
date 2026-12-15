@@ -5,6 +5,11 @@
  * users because validateSession picked an arbitrary first membership
  * instead of the organization specified via x-organization-id header.
  *
+ * Membership comes from the userinfo answer's organizations claim, live from
+ * Gatekeeper. Vortex's copy only decides without the claim (and then only its
+ * recently confirmed rows, see membershipMirror.test.ts), so a workspace the
+ * copy still lists after a removal never reached it grants nothing.
+ *
  * validateSession's database is injected via its deps seam, and resolveAuth's
  * validators are injected, so no module mocking is needed. Only global fetch is
  * stubbed (for the Gatekeeper userinfo call) and restored afterwards.
@@ -25,19 +30,34 @@ const ORG_A = `org-a-${randomUUID()}`;
 const ORG_B = `org-b-${randomUUID()}`;
 const ORG_UNKNOWN = `org-unknown-${randomUUID()}`;
 
-// Memberships for the test user (two orgs)
-const memberships = [
-  { userId: TEST_USER_ID, organizationId: ORG_A },
-  { userId: TEST_USER_ID, organizationId: ORG_B },
-];
+const ORG_REMOVED = `org-removed-${randomUUID()}`;
 
-// Fake db matching the drizzle query interface validateSession uses. The real
-// drizzle where clause is an opaque (cyclic) SQL object, so rather than inspect
-// it the membership lookup is resolved from the targetOrgId the caller already
-// knows: validateSession calls userOrganizationTable.findFirst once. With a
-// targetOrgId it returns that org's membership (or undefined), otherwise it
-// returns the first membership (the fallback path)
-const makeFakeDb = (targetOrgId?: string) =>
+const OMNI_CLAIMS_ORGANIZATIONS =
+  "https://manifold.omni.dev/@omni/claims/organizations";
+
+const claim = (id: string) => ({ id, slug: id, type: "team", roles: [] });
+
+// Userinfo answers per token: the user's two workspaces, one only, or none
+// at all (a token issued without the organization scope)
+const USERINFO: Record<string, object> = {
+  "Bearer valid-token": {
+    sub: TEST_IDP_ID,
+    [OMNI_CLAIMS_ORGANIZATIONS]: [claim(ORG_A), claim(ORG_B)],
+  },
+  "Bearer org-a-only-token": {
+    sub: TEST_IDP_ID,
+    [OMNI_CLAIMS_ORGANIZATIONS]: [claim(ORG_A)],
+  },
+  "Bearer no-claims-token": { sub: TEST_IDP_ID },
+};
+
+/**
+ * Fake db for validateSession. `copy` is what Vortex's copy holds for the
+ * user, however it is read: a direct lookup, or the bounded read of fresh rows
+ * (this fake cannot evaluate the bound, membershipMirror.test.ts covers it).
+ * Write-backs from the claims are accepted and ignored
+ */
+const makeFakeDb = (copy: string[], targetOrgId?: string) =>
   ({
     query: {
       userTable: {
@@ -47,21 +67,37 @@ const makeFakeDb = (targetOrgId?: string) =>
         }),
       },
       userOrganizationTable: {
-        findFirst: async () =>
-          targetOrgId
-            ? memberships.find((m) => m.organizationId === targetOrgId)
-            : memberships[0],
+        findFirst: async () => {
+          const orgId = targetOrgId
+            ? copy.find((id) => id === targetOrgId)
+            : copy[0];
+          return orgId
+            ? { userId: TEST_USER_ID, organizationId: orgId }
+            : undefined;
+        },
       },
     },
+    insert: () => ({
+      values: () => ({ onConflictDoUpdate: async () => {} }),
+    }),
+    delete: () => ({ where: async () => {} }),
+    select: () => ({
+      from: () => ({
+        where: async () => copy.map((organizationId) => ({ organizationId })),
+      }),
+    }),
   }) as unknown as typeof dbPool;
 
-/** validateSession bound to a fake database scoped to the requested org */
+/** validateSession bound to a fake database whose copy agrees with the claims */
 const sessionWithFakeDb = (
   authHeader: string | undefined,
   targetOrgId?: string,
-) => validateSession(authHeader, targetOrgId, { db: makeFakeDb(targetOrgId) });
+) =>
+  validateSession(authHeader, targetOrgId, {
+    db: makeFakeDb([ORG_A, ORG_B], targetOrgId),
+  });
 
-// Stub global fetch for the Gatekeeper userinfo call (Bearer valid-token -> sub)
+// Stub global fetch for the Gatekeeper userinfo call
 const originalFetch = globalThis.fetch;
 
 globalThis.fetch = (async (
@@ -72,8 +108,9 @@ globalThis.fetch = (async (
   const headers = (init?.headers as Record<string, string>) ?? {};
 
   if (url.includes("/oauth2/userinfo")) {
-    return headers.Authorization === "Bearer valid-token"
-      ? new Response(JSON.stringify({ sub: TEST_IDP_ID }), { status: 200 })
+    const userinfo = USERINFO[headers.Authorization ?? ""];
+    return userinfo
+      ? new Response(JSON.stringify(userinfo), { status: 200 })
       : new Response("Unauthorized", { status: 401 });
   }
 
@@ -106,6 +143,45 @@ describe("validateSession targetOrgId", () => {
     expect(result).not.toBeNull();
     expect(result!.organizationId).toBe(ORG_A);
     expect(result!.userId).toBe(TEST_USER_ID);
+  });
+});
+
+describe("validateSession membership source", () => {
+  test("the claim decides, even when the copy still lists a workspace the user left", async () => {
+    // the removal never reached Vortex, so its copy still has ORG_REMOVED
+    const db = makeFakeDb([ORG_REMOVED, ORG_A], ORG_REMOVED);
+
+    expect(
+      await validateSession("Bearer org-a-only-token", ORG_REMOVED, { db }),
+    ).toBeNull();
+  });
+
+  test("the first workspace comes from the claim, not the copy", async () => {
+    const db = makeFakeDb([ORG_REMOVED, ORG_A]);
+
+    const result = await validateSession("Bearer org-a-only-token", undefined, {
+      db,
+    });
+
+    expect(result?.organizationId).toBe(ORG_A);
+  });
+
+  test("without the claim, the copy's fresh rows decide", async () => {
+    const db = makeFakeDb([ORG_B], ORG_B);
+
+    const result = await validateSession("Bearer no-claims-token", ORG_B, {
+      db,
+    });
+
+    expect(result?.organizationId).toBe(ORG_B);
+  });
+
+  test("without the claim and no fresh copied rows, there is no session", async () => {
+    const db = makeFakeDb([]);
+
+    expect(
+      await validateSession("Bearer no-claims-token", undefined, { db }),
+    ).toBeNull();
   });
 });
 

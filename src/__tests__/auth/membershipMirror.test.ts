@@ -1,0 +1,162 @@
+/**
+ * Live membership resolution tests.
+ *
+ * A signed-in request may act only in the workspaces Gatekeeper's live claims
+ * list. Vortex's copy of memberships (`user_organization`) is written back from
+ * those claims and pruned of every workspace they no longer list, and it only
+ * stands in when the claims are absent, then only through rows confirmed within
+ * the freshness bound. Before, the copy was read with no bound at all, so a
+ * removal that never reached Vortex kept its access indefinitely.
+ *
+ * The database is a recording fake: inserts and conflict updates are captured
+ * as values, and WHERE clauses are rendered to SQL with drizzle's dialect
+ */
+
+import { describe, expect, it } from "bun:test";
+
+import { PgDialect } from "drizzle-orm/pg-core";
+
+import {
+  MEMBERSHIP_FRESHNESS_MS,
+  resolveMemberships,
+} from "lib/auth/membershipMirror";
+
+import type { SQL } from "drizzle-orm";
+
+const USER = "local-alice";
+const NOW = Date.parse("2026-12-15T12:00:00.000Z");
+
+const recordingDb = (copy: string[] = []) => {
+  const dialect = new PgDialect({ casing: "snake_case" });
+  const upserts: Array<{ values: unknown; set: unknown }> = [];
+  const statements: Array<{ kind: string; sql: string; params: unknown[] }> =
+    [];
+
+  const render = (kind: string, where: SQL) => {
+    const { sql, params } = dialect.sqlToQuery(where);
+    statements.push({ kind, sql, params });
+  };
+
+  const db = {
+    insert: () => ({
+      values: (values: unknown) => ({
+        onConflictDoUpdate: async ({ set }: { set: unknown }) => {
+          upserts.push({ values, set });
+        },
+      }),
+    }),
+    delete: () => ({
+      where: async (where: SQL) => render("delete", where),
+    }),
+    select: () => ({
+      from: () => ({
+        where: async (where: SQL) => {
+          render("select", where);
+          return copy.map((organizationId) => ({ organizationId }));
+        },
+      }),
+    }),
+  };
+
+  return { db: db as never, upserts, statements };
+};
+
+describe("resolveMemberships with the organizations claim", () => {
+  it("authorizes the claimed workspaces, writes them back fresh, and prunes the rest", async () => {
+    const { db, upserts, statements } = recordingDb(["org-gone"]);
+
+    const result = await resolveMemberships(
+      db,
+      USER,
+      [
+        { id: "org-a", slug: "a", name: "A", type: "team", roles: ["admin"] },
+        { id: "org-p", slug: "p", type: "personal", roles: ["owner"] },
+        // malformed entries grant nothing
+        null,
+        { slug: "no-id" },
+      ],
+      NOW,
+    );
+
+    expect(result).toEqual({
+      organizationIds: ["org-a", "org-p"],
+      fromClaims: true,
+    });
+
+    const syncedAt = new Date(NOW).toISOString();
+    expect(upserts.map((u) => u.values)).toEqual([
+      {
+        userId: USER,
+        organizationId: "org-a",
+        slug: "a",
+        name: "A",
+        type: "team",
+        role: "admin",
+        syncedAt,
+      },
+      {
+        userId: USER,
+        organizationId: "org-p",
+        slug: "p",
+        name: undefined,
+        type: "personal",
+        role: "owner",
+        syncedAt,
+      },
+    ]);
+    expect(upserts[0]?.set).toMatchObject({ role: "admin", syncedAt });
+
+    // the copy itself never decides when the claim is present
+    expect(statements.map((s) => s.kind)).toEqual(["delete"]);
+    const [prune] = statements;
+    expect(prune?.sql).toContain('"user_id" = $1');
+    expect(prune?.sql).toContain('"organization_id" not in ($2, $3)');
+    expect(prune?.params).toEqual([USER, "org-a", "org-p"]);
+  });
+
+  it("an empty claim drops every copied membership and authorizes none", async () => {
+    const { db, upserts, statements } = recordingDb(["org-gone"]);
+
+    const result = await resolveMemberships(db, USER, [], NOW);
+
+    expect(result).toEqual({ organizationIds: [], fromClaims: true });
+    expect(upserts).toEqual([]);
+    expect(statements).toEqual([
+      {
+        kind: "delete",
+        sql: '"user_organization"."user_id" = $1',
+        params: [USER],
+      },
+    ]);
+  });
+});
+
+describe("resolveMemberships without the organizations claim", () => {
+  it("counts only copied rows confirmed within the freshness bound, and writes nothing", async () => {
+    const { db, upserts, statements } = recordingDb(["org-a"]);
+
+    const result = await resolveMemberships(db, USER, undefined, NOW);
+
+    expect(result).toEqual({ organizationIds: ["org-a"], fromClaims: false });
+    expect(upserts).toEqual([]);
+
+    const [read] = statements;
+    expect(statements).toHaveLength(1);
+    expect(read?.kind).toBe("select");
+    expect(read?.sql).toContain('"user_id" = $1');
+    expect(read?.sql).toContain('"synced_at" >= $2');
+    expect(read?.params).toEqual([
+      USER,
+      new Date(NOW - MEMBERSHIP_FRESHNESS_MS).toISOString(),
+    ]);
+  });
+
+  it("a claim that is not a list is treated as absent", async () => {
+    const { db, statements } = recordingDb([]);
+
+    const result = await resolveMemberships(db, USER, { id: "org-a" }, NOW);
+
+    expect(result).toEqual({ organizationIds: [], fromClaims: false });
+    expect(statements.map((s) => s.kind)).toEqual(["select"]);
+  });
+});
