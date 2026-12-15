@@ -4,14 +4,24 @@
  *
  * Gatekeeper's userinfo answer is the live truth. When it carries the
  * organizations claim, the request is authorized from that claim and the copy
- * is brought in line with it: every claimed membership is written back with a
- * fresh `syncedAt`, and every other one of the user's rows is dropped. The REST
- * API and GraphQL both go through here, so a request on either prunes a
- * membership Gatekeeper no longer lists.
+ * is brought in line with it: every claimed membership is written back with
+ * `syncedAt` set to when Gatekeeper was asked for the claims, and every other
+ * one of the user's rows is dropped. The REST API and GraphQL both go through
+ * here, so a request on either prunes a membership Gatekeeper no longer lists.
+ *
+ * Membership events are ordered against `syncedAt` (a `member.removed` older
+ * than the copy is taken as superseded), and claims can be written back well
+ * after they were answered (GraphQL serves a token's claims from a cache for
+ * 30 seconds, longer through an identity provider outage). So the stamp is
+ * when the claims were checked, never the write time, and claims never
+ * overwrite or prune a row something confirmed after they were checked (a
+ * membership event, or fresher claims): stale claims would otherwise look
+ * newer than a removal made after them and keep the membership alive.
  *
  * The claim can be absent: a token issued without the `organization` scope,
- * a user Gatekeeper lists no workspace for (it omits the claim rather than
- * sending an empty list), or a claims error on its side. Only then is the copy
+ * a user Gatekeeper lists no workspace for (releases before the empty list
+ * omitted the claim; an empty list prunes every row like any other claim), or
+ * a claims error on its side. Only then is the copy
  * consulted, and only rows something confirmed within
  * {@link MEMBERSHIP_FRESHNESS_MS}: a claims-bearing request, a membership event
  * from Gatekeeper, or a role change. A row nothing has touched for longer may
@@ -24,7 +34,7 @@
  * event never reached from granting anything
  */
 
-import { and, eq, gte, notInArray } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, notInArray, or } from "drizzle-orm";
 
 import { userOrganizationTable } from "lib/db/schema";
 
@@ -76,17 +86,28 @@ const roleOf = (roles: string[] | undefined): MemberRole =>
  * @param db - Database holding the copy
  * @param userId - Local Vortex user id
  * @param organizationClaims - The userinfo answer's organizations claim, as received
- * @param now - Current time in milliseconds, injectable for tests
+ * @param options.now - Current time in milliseconds, injectable for tests
+ * @param options.claimsCheckedAt - When Gatekeeper was asked for the claims, in
+ *   milliseconds; the copy is stamped with it. Defaults to `now`
  */
 export const resolveMemberships = async (
   db: Db,
   userId: string,
   organizationClaims: unknown,
-  now: number = Date.now(),
+  {
+    now = Date.now(),
+    claimsCheckedAt = now,
+  }: { now?: number; claimsCheckedAt?: number } = {},
 ): Promise<{ organizationIds: string[]; fromClaims: boolean }> => {
   if (Array.isArray(organizationClaims)) {
     const claims = organizationClaims.filter(isOrganizationClaim);
-    const syncedAt = new Date(now).toISOString();
+    const syncedAt = new Date(claimsCheckedAt).toISOString();
+    // only a row last confirmed before the claims were checked is theirs to
+    // change; one confirmed since reflects a later state
+    const confirmedBefore = or(
+      isNull(userOrganizationTable.syncedAt),
+      lt(userOrganizationTable.syncedAt, syncedAt),
+    );
 
     for (const org of claims) {
       const membership: Omit<
@@ -108,7 +129,8 @@ export const resolveMemberships = async (
             userOrganizationTable.userId,
             userOrganizationTable.organizationId,
           ],
-          set: { ...membership, updatedAt: syncedAt },
+          set: { ...membership, updatedAt: new Date(now).toISOString() },
+          setWhere: confirmedBefore,
         });
     }
 
@@ -124,6 +146,7 @@ export const resolveMemberships = async (
           organizationIds.length > 0
             ? notInArray(userOrganizationTable.organizationId, organizationIds)
             : undefined,
+          confirmedBefore,
         ),
       );
 

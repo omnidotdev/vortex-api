@@ -132,7 +132,9 @@ const validateClaims = (claims: UserInfoClaims): void => {
  * Validate user session and resolve user if successful.
  * @see https://the-guild.dev/graphql/envelop/plugins/use-generic-auth#getting-started
  */
-const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
+export const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (
+  ctx,
+) => {
   try {
     // Self-host single-owner mode: there is no external Gatekeeper to validate
     // a token against, so resolve every request to the fixed owner. Ensure the
@@ -214,10 +216,12 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
     // and provides the authoritative user identity claims. fetchQuery honors
     // staleTime (ensureQueryData would serve the cached claims however stale,
     // and a server never garbage collects them by default, so a revoked token
-    // kept resolving until a restart)
-    const claims = await fetchWithOutageGrace(queryClient, {
+    // kept resolving until a restart). Each answer is kept with when it was
+    // asked for, which the membership copy is stamped with
+    const checked = await fetchWithOutageGrace(queryClient, {
       queryKey: ["UserInfo", { accessToken }],
       queryFn: async () => {
+        const checkedAt = Date.now();
         const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
           headers: {
             Authorization: `Bearer ${accessToken}`,
@@ -234,11 +238,12 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
 
         const userInfoClaims: UserInfoClaims = await response.json();
 
-        return userInfoClaims;
+        return { claims: userInfoClaims, checkedAt };
       },
     });
 
-    if (!claims) return null;
+    if (!checked?.claims) return null;
+    const { claims } = checked;
 
     if (!claims.email)
       throw new AuthenticationError(
@@ -273,6 +278,7 @@ const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (ctx) => {
       ctx.db,
       user.id,
       claims[OMNI_CLAIMS_ORGANIZATIONS],
+      { claimsCheckedAt: checked.checkedAt },
     );
 
     // Inject pgSettings for Postgres RLS organization scoping

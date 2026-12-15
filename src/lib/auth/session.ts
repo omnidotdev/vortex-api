@@ -51,7 +51,9 @@ const validateSession = async (
   const token = authHeader.slice(7);
   if (!token) return null;
 
-  // Validate access token via Gatekeeper's OIDC userinfo endpoint
+  // Validate access token via Gatekeeper's OIDC userinfo endpoint. The copy
+  // is stamped with when Gatekeeper was asked, not when it answered
+  const claimsCheckedAt = now();
   let userinfo: UserinfoResponse;
   try {
     const res = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
@@ -82,7 +84,7 @@ const validateSession = async (
     db,
     user.id,
     userinfo[OMNI_CLAIMS_ORGANIZATIONS],
-    now(),
+    { now: now(), claimsCheckedAt },
   );
 
   // When a target org is specified, verify the user has membership in it

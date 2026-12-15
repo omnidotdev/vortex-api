@@ -28,7 +28,11 @@ const NOW = Date.parse("2026-12-15T12:00:00.000Z");
 
 const recordingDb = (copy: string[] = []) => {
   const dialect = new PgDialect({ casing: "snake_case" });
-  const upserts: Array<{ values: unknown; set: unknown }> = [];
+  const upserts: Array<{
+    values: unknown;
+    set: unknown;
+    setWhere?: { sql: string; params: unknown[] };
+  }> = [];
   const statements: Array<{ kind: string; sql: string; params: unknown[] }> =
     [];
 
@@ -40,8 +44,18 @@ const recordingDb = (copy: string[] = []) => {
   const db = {
     insert: () => ({
       values: (values: unknown) => ({
-        onConflictDoUpdate: async ({ set }: { set: unknown }) => {
-          upserts.push({ values, set });
+        onConflictDoUpdate: async ({
+          set,
+          setWhere,
+        }: {
+          set: unknown;
+          setWhere?: SQL;
+        }) => {
+          upserts.push({
+            values,
+            set,
+            setWhere: setWhere && dialect.sqlToQuery(setWhere),
+          });
         },
       }),
     }),
@@ -75,7 +89,7 @@ describe("resolveMemberships with the organizations claim", () => {
         null,
         { slug: "no-id" },
       ],
-      NOW,
+      { now: NOW },
     );
 
     expect(result).toEqual({
@@ -111,23 +125,47 @@ describe("resolveMemberships with the organizations claim", () => {
     const [prune] = statements;
     expect(prune?.sql).toContain('"user_id" = $1');
     expect(prune?.sql).toContain('"organization_id" not in ($2, $3)');
-    expect(prune?.params).toEqual([USER, "org-a", "org-p"]);
+    expect(prune?.params).toEqual([USER, "org-a", "org-p", syncedAt]);
+  });
+
+  it("stamps the copy with when the claims were checked, not when they are written back", async () => {
+    // claims Gatekeeper answered 25 seconds ago, served from the claims cache
+    const checkedAt = NOW - 25_000;
+    const { db, upserts, statements } = recordingDb();
+
+    await resolveMemberships(
+      db,
+      USER,
+      [{ id: "org-a", slug: "a", type: "team", roles: ["member"] }],
+      { now: NOW, claimsCheckedAt: checkedAt },
+    );
+
+    const stamp = new Date(checkedAt).toISOString();
+    expect(upserts[0]?.values).toMatchObject({ syncedAt: stamp });
+    expect(upserts[0]?.set).toMatchObject({ syncedAt: stamp });
+
+    // a membership event applied since (a removal then a rejoin, a role
+    // change) is newer than the claims, so they neither overwrite nor prune it
+    expect(upserts[0]?.setWhere?.sql).toContain('"synced_at" is null');
+    expect(upserts[0]?.setWhere?.sql).toContain('"synced_at" < $1');
+    expect(upserts[0]?.setWhere?.params).toEqual([stamp]);
+
+    const [prune] = statements;
+    expect(prune?.sql).toContain('"synced_at" < $3');
+    expect(prune?.params).toEqual([USER, "org-a", stamp]);
   });
 
   it("an empty claim drops every copied membership and authorizes none", async () => {
     const { db, upserts, statements } = recordingDb(["org-gone"]);
 
-    const result = await resolveMemberships(db, USER, [], NOW);
+    const result = await resolveMemberships(db, USER, [], { now: NOW });
 
     expect(result).toEqual({ organizationIds: [], fromClaims: true });
     expect(upserts).toEqual([]);
-    expect(statements).toEqual([
-      {
-        kind: "delete",
-        sql: '"user_organization"."user_id" = $1',
-        params: [USER],
-      },
-    ]);
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.kind).toBe("delete");
+    expect(statements[0]?.sql).toContain('"user_organization"."user_id" = $1');
+    expect(statements[0]?.params).toEqual([USER, new Date(NOW).toISOString()]);
   });
 });
 
@@ -135,7 +173,7 @@ describe("resolveMemberships without the organizations claim", () => {
   it("counts only copied rows confirmed within the freshness bound, and writes nothing", async () => {
     const { db, upserts, statements } = recordingDb(["org-a"]);
 
-    const result = await resolveMemberships(db, USER, undefined, NOW);
+    const result = await resolveMemberships(db, USER, undefined, { now: NOW });
 
     expect(result).toEqual({ organizationIds: ["org-a"], fromClaims: false });
     expect(upserts).toEqual([]);
@@ -154,7 +192,14 @@ describe("resolveMemberships without the organizations claim", () => {
   it("a claim that is not a list is treated as absent", async () => {
     const { db, statements } = recordingDb([]);
 
-    const result = await resolveMemberships(db, USER, { id: "org-a" }, NOW);
+    const result = await resolveMemberships(
+      db,
+      USER,
+      { id: "org-a" },
+      {
+        now: NOW,
+      },
+    );
 
     expect(result).toEqual({ organizationIds: [], fromClaims: false });
     expect(statements.map((s) => s.kind)).toEqual(["select"]);
