@@ -57,12 +57,11 @@ import {
   startCronScheduler,
   startPollingScheduler,
   startStaleRunReaper,
-  startWardenSyncPoller,
   stopCronScheduler,
   stopPollingScheduler,
   stopStaleRunReaper,
-  stopWardenSyncPoller,
 } from "lib/triggers";
+import { retireWardenSyncQueue } from "lib/warden/retireSyncQueue";
 
 // Fail fast on missing/invalid environment before standing up the server
 validateEnv();
@@ -264,6 +263,19 @@ logger.info("GraphQL Yoga API running", {
 // Initialize cache for distributed locking (if configured)
 await initCache();
 
+// Close out the retired Warden sync queue, so a rollback has nothing to replay
+retireWardenSyncQueue(dbPool)
+  .then((closed) => {
+    if (closed > 0) {
+      logger.info("Closed out retired Warden sync queue rows", { closed });
+    }
+  })
+  .catch((err) =>
+    logger.error("Failed to close out the retired Warden sync queue", {
+      error: String(err),
+    }),
+  );
+
 // Seed integration definitions and event schemas (idempotent upsert on every startup)
 seedIntegrationDefinitions(dbPool).catch((err) =>
   logger.error("Failed to seed integration definitions", {
@@ -337,9 +349,6 @@ startStaleRunReaper();
 // Start event log retention sweep to bound unbounded event_log growth
 startEventLogRetention();
 
-// Start Warden sync poller for retrying failed authorization tuple writes
-startWardenSyncPoller();
-
 /**
  * Graceful shutdown handler.
  */
@@ -360,9 +369,6 @@ const shutdown = async (signal: string) => {
 
   // Stop event log retention sweep
   stopEventLogRetention();
-
-  // Stop Warden sync poller
-  stopWardenSyncPoller();
 
   // Close events client
   eventsClient?.close();

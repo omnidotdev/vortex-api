@@ -24,7 +24,7 @@ const knipConfig: KnipConfig = {
     "src/instrumentation.ts",
     // Events client (not yet wired into app entrypoint)
     "src/lib/events/**",
-    // Warden barrel re-exports public API surface consumed by IDP webhooks and authorize
+    // Warden barrel re-exports public API surface consumed by authorize
     "src/lib/warden/index.ts",
     // Consumed by CLI script and internal API route
     "src/lib/integrations/catalogSync.ts",

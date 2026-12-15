@@ -30,6 +30,7 @@ import {
   HALO_IDP_WEBHOOK_SECRET,
   HERALD_API_URL,
   HERALD_IDP_WEBHOOK_SECRET,
+  IDP_WEBHOOK_SECRET,
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
@@ -42,6 +43,7 @@ import {
   OMNI_API_URL,
   RUNA_API_URL,
   RUNA_BILLING_WEBHOOK_SECRET,
+  RUNA_IDP_WEBHOOK_SECRET,
   SIGNET_API_URL,
   SIGNET_IDP_WEBHOOK_SECRET,
   SYNAPSE_API_URL,
@@ -585,8 +587,10 @@ export async function seedEntitlementSubscriptions(
  * `gatekeeper.` prefix (`organization.created`, `organization.updated`,
  * `organization.deleted`, `member.removed`, `user.deleted`);
  * `organizationType` (`personal` or `team`) is carried by
- * `organization.created` and `organization.updated`. Fields the event does
- * not carry are omitted
+ * `organization.created` and `organization.updated`. `timestamp` is when the
+ * change happened: a `member.removed`'s `removedAt` (when Gatekeeper confirmed
+ * the membership ended; a retried delivery is sent later than that), else the
+ * event time. Fields the event does not carry are omitted
  */
 export const IDP_EVENT_TRANSFORM = [
   "{",
@@ -594,7 +598,29 @@ export const IDP_EVENT_TRANSFORM = [
   '  "organizationId": data.organizationId,',
   '  "organizationType": data.organizationType,',
   '  "userId": data.userId,',
-  '  "timestamp": time',
+  '  "timestamp": $exists(data.removedAt) ? data.removedAt : time',
+  "}",
+].join("\n");
+
+/**
+ * JSONata transform: a Gatekeeper membership event envelope
+ * (`gatekeeper.member.added`, `.removed`, `.role_changed`) to the flat shape
+ * the `/webhooks/idp` receivers dispatch on. Unlike {@link IDP_EVENT_TRANSFORM}
+ * it carries the roles the event names: `role` on an addition, `oldRole` and
+ * `newRole` on a role change. `timestamp` is when the change happened (a
+ * `member.removed`'s `removedAt`, else the event time), which a receiver that
+ * orders membership events (Vortex's own) compares with its copy. Fields the
+ * event does not carry are omitted
+ */
+export const MEMBER_EVENT_TRANSFORM = [
+  "{",
+  '  "eventType": $substringAfter(type, "gatekeeper."),',
+  '  "organizationId": data.organizationId,',
+  '  "userId": data.userId,',
+  '  "role": data.role,',
+  '  "oldRole": data.oldRole,',
+  '  "newRole": data.newRole,',
+  '  "timestamp": $exists(data.removedAt) ? data.removedAt : time',
   "}",
 ].join("\n");
 
@@ -750,6 +776,74 @@ export const arborSubscriptions = ({
       {
         type: "gatekeeper.user.deleted",
         purpose: "delete the account's Arbor user",
+      },
+    ],
+  });
+
+/**
+ * Vortex itself: its copy of a member's workspace membership, and their
+ * per-workflow grants there, follow Gatekeeper's removals and role changes as
+ * they happen rather than at the member's next sign-in. Delivered to Vortex's
+ * own `/webhooks/idp` (at VORTEX_PUBLIC_URL), signed with the IDP_WEBHOOK_SECRET
+ * that receiver verifies. Its handlers apply each event only when it is newer
+ * than the membership they hold, so a late or redelivered event cannot undo a
+ * later change
+ */
+export const vortexSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "vortex",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.member.removed",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose:
+          "drop the departed member's mirrored membership and workflow grants",
+      },
+      {
+        type: "gatekeeper.member.role_changed",
+        name: "vortex-idp-member-role-changed",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose: "keep the member's mirrored role current",
+      },
+    ],
+  });
+
+/**
+ * Runa: every membership change in a workspace, as it happens. A member who
+ * joins counts against the workspace's member limit and a promotion against
+ * its admin limit, and a member who leaves loses the API tokens they created
+ * there; each also clears the member's cached permissions. One subscription
+ * for all of `gatekeeper.member.*`, under the name scripts/seedSubscriptions.ts
+ * registered by hand, so the boot seed updates that row in place (id and
+ * delivery history stay attached) and its `timestamp` becomes the event time
+ * rather than the delivery time. The secret is runa-api's IDP_WEBHOOK_SECRET
+ */
+export const runaSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "runa",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.member.*",
+        name: "runa-idp-member-events",
+        transform: MEMBER_EVENT_TRANSFORM,
+        purpose:
+          "apply its member and admin limits, refresh the member's permissions, and revoke a departed member's API tokens",
       },
     ],
   });
@@ -1236,6 +1330,32 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "ARBOR_API_URL / ARBOR_IDP_WEBHOOK_SECRET not set, Arbor workspace-deletion, member-departure, and account-deletion delivery disabled",
+    );
+  }
+
+  if (RUNA_API_URL && RUNA_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...runaSubscriptions({
+        apiUrl: RUNA_API_URL,
+        secret: RUNA_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "RUNA_API_URL / RUNA_IDP_WEBHOOK_SECRET not set, Runa membership event delivery disabled",
+    );
+  }
+
+  if (VORTEX_PUBLIC_URL && IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...vortexSubscriptions({
+        apiUrl: VORTEX_PUBLIC_URL,
+        secret: IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "VORTEX_PUBLIC_URL / IDP_WEBHOOK_SECRET not set, delivery of member removals and role changes to Vortex's own membership copy disabled",
     );
   }
 

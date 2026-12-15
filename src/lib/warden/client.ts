@@ -41,38 +41,6 @@ export {
 export { AUTHZ_API_URL };
 
 /**
- * Write tuples to the authorization store.
- * Exported for graphile-export EXPORTABLE compatibility.
- */
-export const writeTuples = async (
-  _providerUrl: string,
-  tuples: Array<{ user: string; relation: string; object: string }>,
-): Promise<void> => {
-  if (!authz?.writeTuples) return;
-
-  const result = await authz.writeTuples(tuples);
-  if (!result.success) {
-    throw new Error(`AuthZ write tuples failed: ${result.error}`);
-  }
-};
-
-/**
- * Delete tuples from the authorization store.
- * Exported for graphile-export EXPORTABLE compatibility.
- */
-export const deleteTuples = async (
-  _providerUrl: string,
-  tuples: Array<{ user: string; relation: string; object: string }>,
-): Promise<void> => {
-  if (!authz?.deleteTuples) return;
-
-  const result = await authz.deleteTuples(tuples);
-  if (!result.success) {
-    throw new Error(`AuthZ delete tuples failed: ${result.error}`);
-  }
-};
-
-/**
  * Check if a user has permission on a resource.
  * Exported for graphile-export EXPORTABLE compatibility.
  *

@@ -56,7 +56,7 @@ const createMockDb = (overrides?: {
     membershipResult: {
       userId: fakeObserver.id,
       organizationId: baseInput.organizationId,
-    },
+    } as unknown,
     routingRulesResult: [] as unknown[],
     workflowResult: null as unknown,
   };
@@ -114,6 +114,40 @@ const stubWfRunTable = {
 // -- Tests --
 
 describe("executePublishEvent error handling", () => {
+  describe("workspace access", () => {
+    it("rejects a workspace the request's live memberships leave out, even with a copied membership", async () => {
+      // Vortex's copy still lists the membership (a removal that never
+      // reached it), but authentication resolved none for this request
+      const db = createMockDb();
+
+      try {
+        await executePublishEvent(
+          baseInput,
+          fakeObserver as never,
+          [],
+          db as never,
+          true,
+          mock(async () => {}) as never,
+          randomUUID,
+          matchGlobPattern,
+          and,
+          eq,
+          desc,
+          stubEventTable as never,
+          stubWfTable as never,
+          stubWfRunTable as never,
+        );
+        expect(true).toBe(false);
+      } catch (err) {
+        expect(err).toBeInstanceOf(GraphQLError);
+        expect((err as GraphQLError).message).toBe(
+          "Not a member of this workspace",
+        );
+      }
+      expect(db.query.userOrganizationTable.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
   describe("EVENT_PUBLISHING_UNAVAILABLE", () => {
     it("throws with code EVENT_PUBLISHING_UNAVAILABLE when no backend is configured", async () => {
       const db = createMockDb();
@@ -122,6 +156,7 @@ describe("executePublishEvent error handling", () => {
         await executePublishEvent(
           baseInput,
           fakeObserver as never,
+          [baseInput.organizationId],
           db as never,
           false, // hatchetConfigured = false
           mock(async () => {}) as never,
@@ -154,6 +189,7 @@ describe("executePublishEvent error handling", () => {
         await executePublishEvent(
           baseInput,
           fakeObserver as never,
+          [baseInput.organizationId],
           db as never,
           true, // hatchetConfigured = true
           mock(async () => {}) as never,
@@ -208,6 +244,7 @@ describe("executePublishEvent error handling", () => {
         await executePublishEvent(
           baseInput,
           fakeObserver as never,
+          [baseInput.organizationId],
           db as never,
           true, // hatchetConfigured = true (but push will throw)
           failingPush as never,
@@ -240,6 +277,7 @@ describe("executePublishEvent error handling", () => {
       const result = await executePublishEvent(
         baseInput,
         fakeObserver as never,
+        [baseInput.organizationId],
         db as never,
         true,
         mock(async () => {}) as never,

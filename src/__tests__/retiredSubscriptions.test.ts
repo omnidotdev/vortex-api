@@ -7,6 +7,8 @@ import seedEventSubscriptions, {
   arborSubscriptions,
   fractalSubscriptions,
   keystoneSubscriptions,
+  runaSubscriptions,
+  vortexSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
 
 describe("retired event subscriptions", () => {
@@ -20,6 +22,8 @@ describe("retired event subscriptions", () => {
       ...keystoneSubscriptions({ apiUrl: "https://k", secret: "s" }),
       ...fractalSubscriptions({ apiUrl: "https://f", secret: "s" }),
       ...arborSubscriptions({ apiUrl: "https://ar", secret: "s" }),
+      ...runaSubscriptions({ apiUrl: "https://r", secret: "s" }),
+      ...vortexSubscriptions({ apiUrl: "https://v", secret: "s" }),
     ].map((sub) => sub.name);
 
     for (const name of RETIRED_SUBSCRIPTIONS) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   IDP_EVENT_TRANSFORM,
+  MEMBER_EVENT_TRANSFORM,
   ORG_DELETED_TRANSFORM,
   ORG_IDENTITY_TRANSFORM,
   aetherSubscriptions,
@@ -12,6 +13,8 @@ import {
   fractalSubscriptions,
   heraldMemberSubscriptions,
   keystoneSubscriptions,
+  runaSubscriptions,
+  vortexSubscriptions,
   workspaceDeletionReceivers,
   workspaceDeletionSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
@@ -77,8 +80,8 @@ describe("Keystone and Fractal identity subscriptions", () => {
       ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
     ]);
     for (const sub of subs) {
-      // fractal-api orders a member change against token creation by the
-      // event time, so every delivery carries the flat shape with it
+      // fractal-api orders a member change against token creation by when it
+      // happened, so every delivery carries the flat shape with that time
       expect(sub).toMatchObject({
         sourcePattern: "omni.gatekeeper",
         targetUrl: "https://api.fractal.omni.dev/webhooks/idp",
@@ -88,7 +91,10 @@ describe("Keystone and Fractal identity subscriptions", () => {
         transform: IDP_EVENT_TRANSFORM,
       });
     }
-    expect(IDP_EVENT_TRANSFORM).toContain('"timestamp": time');
+    // a removal's time is when the membership ended, not when it was sent
+    expect(IDP_EVENT_TRANSFORM).toContain(
+      '"timestamp": $exists(data.removedAt) ? data.removedAt : time',
+    );
   });
 
   test("Beacon's gateway gets account deletions only, under /api", () => {
@@ -276,6 +282,103 @@ describe("Arbor identity subscriptions", () => {
       for (const other of others)
         expect(matchGlobPattern(pattern, other)).toBe(false);
     }
+  });
+});
+
+describe("Vortex's own identity subscriptions", () => {
+  const subs = vortexSubscriptions({
+    apiUrl: "https://api.vortex.omni.dev/",
+    secret: "vortex-idp-secret",
+  });
+
+  test("Vortex gets member removals and role changes at its own /webhooks/idp", () => {
+    expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["vortex-idp-member-removed", "gatekeeper.member.removed"],
+      ["vortex-idp-member-role-changed", "gatekeeper.member.role_changed"],
+    ]);
+    for (const sub of subs) {
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.gatekeeper",
+        targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
+        hmacSecret: "vortex-idp-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: MEMBER_EVENT_TRANSFORM,
+      });
+    }
+  });
+
+  test("the membership transform carries what the handlers read, with the event time", () => {
+    // member.removed reads the workspace, the member, and the time it happened;
+    // member.role_changed the new role; member.added the role
+    for (const field of [
+      '"eventType": $substringAfter(type, "gatekeeper.")',
+      '"organizationId": data.organizationId',
+      '"userId": data.userId',
+      '"role": data.role',
+      '"oldRole": data.oldRole',
+      '"newRole": data.newRole',
+      // when it happened, not when it was delivered, so late deliveries are
+      // ordered (lib/idp/eventTransforms.test.ts evaluates it)
+      '"timestamp": $exists(data.removedAt) ? data.removedAt : time',
+    ]) {
+      expect(MEMBER_EVENT_TRANSFORM).toContain(field);
+    }
+    expect(MEMBER_EVENT_TRANSFORM).not.toContain("$now()");
+  });
+
+  test("each matches its own event type and nothing broader", () => {
+    const removed = subs[0]?.typePattern ?? "";
+    const roleChanged = subs[1]?.typePattern ?? "";
+
+    expect(matchGlobPattern(removed, "gatekeeper.member.removed")).toBe(true);
+    expect(matchGlobPattern(removed, "gatekeeper.member.added")).toBe(false);
+    expect(
+      matchGlobPattern(roleChanged, "gatekeeper.member.role_changed"),
+    ).toBe(true);
+    expect(matchGlobPattern(roleChanged, "gatekeeper.member.removed")).toBe(
+      false,
+    );
+  });
+});
+
+describe("Runa membership subscriptions", () => {
+  const subs = runaSubscriptions({
+    apiUrl: "https://api.runa.omni.dev/",
+    secret: "runa-idp-secret",
+  });
+
+  test("Runa gets every membership event at its /webhooks/idp, in one row", () => {
+    expect(subs).toEqual([
+      {
+        // the hand-registered name, so the boot seed updates that row in place
+        name: "runa-idp-member-events",
+        description: expect.stringContaining("gatekeeper.member.*"),
+        sourcePattern: "omni.gatekeeper",
+        typePattern: "gatekeeper.member.*",
+        targetUrl: "https://api.runa.omni.dev/webhooks/idp",
+        hmacSecret: "runa-idp-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: MEMBER_EVENT_TRANSFORM,
+      },
+    ]);
+  });
+
+  test("matches each membership event runa-api handles, and nothing else", () => {
+    const pattern = subs[0]?.typePattern ?? "";
+
+    for (const type of [
+      "gatekeeper.member.added",
+      "gatekeeper.member.removed",
+      "gatekeeper.member.role_changed",
+    ])
+      expect(matchGlobPattern(pattern, type)).toBe(true);
+    for (const type of [
+      "gatekeeper.organization.deleted",
+      "gatekeeper.user.deleted",
+    ])
+      expect(matchGlobPattern(pattern, type)).toBe(false);
   });
 });
 
