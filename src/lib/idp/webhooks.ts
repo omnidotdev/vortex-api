@@ -259,23 +259,24 @@ export async function handleOrganizationDeleted(
  * Reconciles the cached org identity (name, slug) on every membership row for
  * the org. Gatekeeper owns org identity and these are snapshots, so a rename
  * would otherwise leave them stale (slug was only ever stub-filled with the org
- * id and name left null until this event).
+ * id and name left null until this event). A rename confirms no membership, so
+ * when each was last confirmed (`syncedAt`) is left as it is
  */
-async function handleOrganizationUpdated(
+export async function handleOrganizationUpdated(
   payload: OrganizationUpdatedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
   const { organizationId, name, slug } = payload;
 
   try {
-    const result = await dbPool
-      .update(userOrganizationTable)
-      .set({ name, slug, syncedAt: new Date().toISOString() })
-      .where(eq(userOrganizationTable.organizationId, organizationId))
-      .returning({ userId: userOrganizationTable.userId });
+    const rows = await deps.store.renameOrganization(organizationId, {
+      name,
+      slug,
+    });
 
     logger.info("Reconciled cached org identity from IDP", {
       organizationId,
-      rows: result.length,
+      rows,
     });
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {

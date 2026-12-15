@@ -53,6 +53,14 @@ export interface MembershipStore {
     organizationId: string,
     options?: { syncedBefore?: Date },
   ): Promise<MembershipOutcome>;
+  /**
+   * Refresh the organization's cached name and slug on its memberships,
+   * leaving when each was confirmed as is. Answers how many it touched
+   */
+  renameOrganization(
+    organizationId: string,
+    identity: { name?: string | null; slug: string },
+  ): Promise<number>;
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
 }
@@ -178,6 +186,15 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
       );
 
     return removed.length > 0 ? "applied" : "absent";
+  },
+
+  renameOrganization: async (organizationId, { name, slug }) => {
+    const rows = await db
+      .update(userOrganizationTable)
+      .set({ name, slug, updatedAt: new Date().toISOString() })
+      .where(eq(userOrganizationTable.organizationId, organizationId))
+      .returning({ id: userOrganizationTable.id });
+    return rows.length;
   },
 
   deleteOrganizationData: async (organizationId) => {

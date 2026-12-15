@@ -28,6 +28,7 @@ import {
   handleMemberRemoved,
   handleMemberRoleChanged,
   handleOrganizationDeleted,
+  handleOrganizationUpdated,
 } from "lib/idp/webhooks";
 
 import type { SQL } from "drizzle-orm";
@@ -64,6 +65,11 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
     rows: [...rows],
     grants: [...grants],
     deletedOrgs: [] as string[],
+    renamed: [] as Array<{
+      organizationId: string;
+      name?: string | null;
+      slug: string;
+    }>,
   };
 
   const store: MembershipStore = {
@@ -102,6 +108,11 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
           !(g.userId === userId && g.workflowOrganizationId === organizationId),
       );
       return row ? "applied" : "absent";
+    },
+    renameOrganization: async (organizationId, identity) => {
+      state.renamed.push({ organizationId, ...identity });
+      return state.rows.filter((r) => r.organizationId === organizationId)
+        .length;
     },
     deleteOrganizationData: async (organizationId) => {
       state.deletedOrgs.push(organizationId);
@@ -413,6 +424,42 @@ describe("organization.deleted clears Vortex's own data only", () => {
     expect(state.rows).toEqual([
       { userId: bob.id, organizationId: ORG_B, role: "member" },
     ]);
+  });
+});
+
+describe("organization.updated refreshes the workspace's name and slug only", () => {
+  it("renames the workspace on its memberships through the store", async () => {
+    const { store, state } = fakeStore([alice], []);
+
+    await handleOrganizationUpdated(
+      {
+        eventType: "organization.updated",
+        organizationId: ORG_A,
+        name: "Acme",
+        slug: "acme",
+      } as never,
+      { store },
+    );
+
+    expect(state.renamed).toEqual([
+      { organizationId: ORG_A, name: "Acme", slug: "acme" },
+    ]);
+  });
+
+  it("never restamps when the memberships were confirmed", async () => {
+    // syncedAt orders removals and bounds the claims fallback; a rename
+    // confirms no membership
+    const { db, sets, statements } = recordingDb();
+    const store = createMembershipStore(db as never);
+
+    await store.renameOrganization(ORG_A, { name: "Acme", slug: "acme" });
+
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toMatchObject({ name: "Acme", slug: "acme" });
+    expect(sets[0]).not.toHaveProperty("syncedAt");
+    expect(sets[0]).toHaveProperty("updatedAt");
+    expect(statements[0]?.table).toBe("user_organization");
+    expect(statements[0]?.params).toEqual([ORG_A]);
   });
 });
 
