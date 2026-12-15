@@ -451,6 +451,21 @@ const privateEvents: Omit<
       ["organizationId", "userId"],
     ),
   },
+  {
+    name: "gatekeeper.member.role_changed",
+    source: "omni.gatekeeper",
+    description: "Member's role in an organization changed",
+    // Mirrors what Gatekeeper's emitMemberRoleChanged sends
+    payloadSchema: schema(
+      {
+        organizationId: str("Organization the member belongs to"),
+        userId: str("Member's user ID"),
+        oldRole: str("Role before the change"),
+        newRole: str("Role after the change"),
+      },
+      ["organizationId", "userId"],
+    ),
+  },
   // Gatekeeper account-security events (audit/fan-out; the user-facing alert is
   // sent directly by Gatekeeper, so these are NOT routed to the email workflow)
   {
