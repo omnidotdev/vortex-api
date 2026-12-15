@@ -849,6 +849,45 @@ export const runaSubscriptions = ({
   });
 
 /**
+ * Keystone: a site's blog posts are entries in its workspace's Halo store,
+ * which members can also change in Halo. An entry change marks the site's live
+ * blog behind until it is published again, and a deleted content type a site's
+ * blog used turns that blog off. Keystone ignores entries of content types
+ * that are no site's blog. payloadMode "envelope" so Keystone reads the
+ * CloudEvents type/source/time/data directly. The secret is keystone-api's
+ * AUTH_WEBHOOK_SECRET, the same one its identity deliveries use
+ */
+export const keystoneHaloSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  [
+    {
+      name: "keystone-halo-entries",
+      description:
+        "Deliver halo.entry.* to Keystone to mark a site's live blog behind",
+      typePattern: "halo.entry.*",
+    },
+    {
+      name: "keystone-halo-content-type-deleted",
+      description:
+        "Deliver halo.content_type.deleted to Keystone to turn off a blog whose posts are gone",
+      typePattern: "halo.content_type.deleted",
+    },
+  ].map((subscription) => ({
+    ...subscription,
+    sourcePattern: "omni.halo",
+    targetUrl: `${apiUrl}/webhooks/halo`,
+    hmacSecret: secret,
+    signatureHeader: "x-vortex-signature",
+    payloadMode: "envelope",
+    transform: null,
+  }));
+
+/**
  * Herald: a workspace's Team audience follows its members, so a member who
  * joins is added and one who leaves is removed straight away (Herald also
  * re-syncs hourly as a backstop). The Omni marketing audience follows each
@@ -1313,10 +1352,14 @@ const buildSubscriptions = () => {
         apiUrl: KEYSTONE_API_URL,
         secret: KEYSTONE_IDP_WEBHOOK_SECRET,
       }),
+      ...keystoneHaloSubscriptions({
+        apiUrl: KEYSTONE_API_URL,
+        secret: KEYSTONE_IDP_WEBHOOK_SECRET,
+      }),
     );
   } else {
     console.warn(
-      "KEYSTONE_API_URL / KEYSTONE_IDP_WEBHOOK_SECRET not set, Keystone workspace-deletion and member-departure delivery disabled",
+      "KEYSTONE_API_URL / KEYSTONE_IDP_WEBHOOK_SECRET not set, Keystone workspace-deletion, member-departure, and blog-change delivery disabled",
     );
   }
 

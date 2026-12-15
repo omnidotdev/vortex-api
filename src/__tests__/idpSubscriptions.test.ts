@@ -12,6 +12,7 @@ import {
   eyrieSubscriptions,
   fractalSubscriptions,
   heraldMemberSubscriptions,
+  keystoneHaloSubscriptions,
   keystoneSubscriptions,
   runaSubscriptions,
   vortexSubscriptions,
@@ -42,6 +43,41 @@ describe("Keystone and Fractal identity subscriptions", () => {
         transform: IDP_EVENT_TRANSFORM,
       });
     }
+  });
+
+  test("Keystone gets Halo's blog changes: entry changes and deleted content types", () => {
+    const subs = keystoneHaloSubscriptions({
+      apiUrl: "https://api.keystone.omni.dev",
+      secret: "k-secret",
+    });
+
+    expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["keystone-halo-entries", "halo.entry.*"],
+      ["keystone-halo-content-type-deleted", "halo.content_type.deleted"],
+    ]);
+    for (const sub of subs) {
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.halo",
+        targetUrl: "https://api.keystone.omni.dev/webhooks/halo",
+        hmacSecret: "k-secret",
+        signatureHeader: "x-vortex-signature",
+        payloadMode: "envelope",
+        transform: null,
+      });
+    }
+
+    const [entries] = subs;
+
+    for (const type of [
+      "halo.entry.created",
+      "halo.entry.updated",
+      "halo.entry.deleted",
+    ]) {
+      expect(matchGlobPattern(entries?.typePattern ?? "", type)).toBe(true);
+    }
+    expect(
+      matchGlobPattern(entries?.typePattern ?? "", "halo.media.created"),
+    ).toBe(false);
   });
 
   test("Aether gets workspace creations, updates, and account and workspace deletions", () => {
