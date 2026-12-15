@@ -80,8 +80,8 @@ describe("Keystone and Fractal identity subscriptions", () => {
       ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
     ]);
     for (const sub of subs) {
-      // fractal-api orders a member change against token creation by the
-      // event time, so every delivery carries the flat shape with it
+      // fractal-api orders a member change against token creation by when it
+      // happened, so every delivery carries the flat shape with that time
       expect(sub).toMatchObject({
         sourcePattern: "omni.gatekeeper",
         targetUrl: "https://api.fractal.omni.dev/webhooks/idp",
@@ -91,7 +91,10 @@ describe("Keystone and Fractal identity subscriptions", () => {
         transform: IDP_EVENT_TRANSFORM,
       });
     }
-    expect(IDP_EVENT_TRANSFORM).toContain('"timestamp": time');
+    // a removal's time is when the membership ended, not when it was sent
+    expect(IDP_EVENT_TRANSFORM).toContain(
+      '"timestamp": $exists(data.removedAt) ? data.removedAt : time',
+    );
   });
 
   test("Beacon's gateway gets account deletions only, under /api", () => {
@@ -315,8 +318,9 @@ describe("Vortex's own identity subscriptions", () => {
       '"role": data.role',
       '"oldRole": data.oldRole',
       '"newRole": data.newRole',
-      // the event time, not the delivery time, so late deliveries are ordered
-      '"timestamp": time',
+      // when it happened, not when it was delivered, so late deliveries are
+      // ordered (lib/idp/eventTransforms.test.ts evaluates it)
+      '"timestamp": $exists(data.removedAt) ? data.removedAt : time',
     ]) {
       expect(MEMBER_EVENT_TRANSFORM).toContain(field);
     }

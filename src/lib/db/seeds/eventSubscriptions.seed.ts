@@ -587,8 +587,10 @@ export async function seedEntitlementSubscriptions(
  * `gatekeeper.` prefix (`organization.created`, `organization.updated`,
  * `organization.deleted`, `member.removed`, `user.deleted`);
  * `organizationType` (`personal` or `team`) is carried by
- * `organization.created` and `organization.updated`. Fields the event does
- * not carry are omitted
+ * `organization.created` and `organization.updated`. `timestamp` is when the
+ * change happened: a `member.removed`'s `removedAt` (when Gatekeeper confirmed
+ * the membership ended; a retried delivery is sent later than that), else the
+ * event time. Fields the event does not carry are omitted
  */
 export const IDP_EVENT_TRANSFORM = [
   "{",
@@ -596,7 +598,7 @@ export const IDP_EVENT_TRANSFORM = [
   '  "organizationId": data.organizationId,',
   '  "organizationType": data.organizationType,',
   '  "userId": data.userId,',
-  '  "timestamp": time',
+  '  "timestamp": $exists(data.removedAt) ? data.removedAt : time',
   "}",
 ].join("\n");
 
@@ -605,9 +607,10 @@ export const IDP_EVENT_TRANSFORM = [
  * (`gatekeeper.member.added`, `.removed`, `.role_changed`) to the flat shape
  * the `/webhooks/idp` receivers dispatch on. Unlike {@link IDP_EVENT_TRANSFORM}
  * it carries the roles the event names: `role` on an addition, `oldRole` and
- * `newRole` on a role change. `timestamp` is the event time, which a receiver
- * that orders membership events (Vortex's own) compares with its copy. Fields
- * the event does not carry are omitted
+ * `newRole` on a role change. `timestamp` is when the change happened (a
+ * `member.removed`'s `removedAt`, else the event time), which a receiver that
+ * orders membership events (Vortex's own) compares with its copy. Fields the
+ * event does not carry are omitted
  */
 export const MEMBER_EVENT_TRANSFORM = [
   "{",
@@ -617,7 +620,7 @@ export const MEMBER_EVENT_TRANSFORM = [
   '  "role": data.role,',
   '  "oldRole": data.oldRole,',
   '  "newRole": data.newRole,',
-  '  "timestamp": time',
+  '  "timestamp": $exists(data.removedAt) ? data.removedAt : time',
   "}",
 ].join("\n");
 
