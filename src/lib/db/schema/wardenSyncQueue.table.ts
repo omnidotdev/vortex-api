@@ -14,8 +14,10 @@ import { generateDefaultDate, generateDefaultId } from "lib/db/util";
  * the IDP webhook handlers for background retry; those tuples are
  * Gatekeeper's since 2026-12 (see lib/idp/webhooks.ts), so nothing queues or
  * replays a row any more, and a queued row is a stale intent that must never
- * be replayed. The table stays, unread, until a later migration drops it, so
- * an image from before the retirement can still be rolled back to
+ * be replayed: every boot marks any left pending or retrying superseded
+ * (lib/warden/retireSyncQueue.ts), so a rolled-back image finds nothing to
+ * replay. The table stays until a later migration drops it, so an image from
+ * before the retirement can still be rolled back to
  * @knipignore
  */
 export const wardenSyncQueueTable = pgTable(
