@@ -52,8 +52,6 @@ export interface MembershipStore {
     organizationId: string,
     options?: { syncedBefore?: Date },
   ): Promise<MembershipOutcome>;
-  /** Gatekeeper ids of every member vortex mirrors for the organization */
-  listMemberIdpIds(organizationId: string): Promise<string[]>;
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
 }
@@ -144,15 +142,6 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
       );
 
     return removed.length > 0 ? "applied" : "absent";
-  },
-
-  listMemberIdpIds: async (organizationId) => {
-    const members = await db
-      .select({ idpUserId: userTable.identityProviderId })
-      .from(userOrganizationTable)
-      .innerJoin(userTable, eq(userOrganizationTable.userId, userTable.id))
-      .where(eq(userOrganizationTable.organizationId, organizationId));
-    return members.map((m) => m.idpUserId);
   },
 
   deleteOrganizationData: async (organizationId) => {

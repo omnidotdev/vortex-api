@@ -57,11 +57,9 @@ import {
   startCronScheduler,
   startPollingScheduler,
   startStaleRunReaper,
-  startWardenSyncPoller,
   stopCronScheduler,
   stopPollingScheduler,
   stopStaleRunReaper,
-  stopWardenSyncPoller,
 } from "lib/triggers";
 
 // Fail fast on missing/invalid environment before standing up the server
@@ -337,9 +335,6 @@ startStaleRunReaper();
 // Start event log retention sweep to bound unbounded event_log growth
 startEventLogRetention();
 
-// Start Warden sync poller for retrying failed authorization tuple writes
-startWardenSyncPoller();
-
 /**
  * Graceful shutdown handler.
  */
@@ -360,9 +355,6 @@ const shutdown = async (signal: string) => {
 
   // Stop event log retention sweep
   stopEventLogRetention();
-
-  // Stop Warden sync poller
-  stopWardenSyncPoller();
 
   // Close events client
   eventsClient?.close();

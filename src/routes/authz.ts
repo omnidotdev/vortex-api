@@ -6,7 +6,6 @@ import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
-import { deleteTuples, writeTuples } from "lib/warden/client";
 
 /**
  * Validate the internal service key with a timing-safe comparison.
@@ -31,9 +30,6 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Max tuples per page when reading from PDP */
 const PDP_PAGE_SIZE = 100;
-
-/** Max tuples per write batch */
-const BATCH_SIZE = 100;
 
 /**
  * Build expected user-organization membership tuples from the DB.
@@ -123,10 +119,15 @@ function computeDrift(
 }
 
 /**
- * Authorization drift detection and reconciliation routes.
+ * Authorization drift reporting routes.
  *
- * Used by Hatchet cron workflows and manual ops to detect and repair
- * user-organization membership tuple drift between the DB and PDP (Warden).
+ * Compare Vortex's copy of memberships with the workspace role tuples in
+ * Warden. Those tuples are Gatekeeper's: it writes and revokes them and
+ * reconciles them against its own member table every 15 minutes, so these
+ * routes only report and never write or delete one. Vortex's copy lags
+ * Gatekeeper (a member who never signed in to Vortex has no row, a removal
+ * may still be on its way), so repairing Warden from it would restore access
+ * Gatekeeper revoked
  */
 const authzRoutes = new Elysia({ prefix: "/authz" })
   /**
@@ -195,12 +196,16 @@ const authzRoutes = new Elysia({ prefix: "/authz" })
   )
 
   /**
-   * Write missing tuples and optionally delete orphaned ones.
+   * Report drift between Vortex's copy and Warden, changing nothing.
    * POST /api/v1/authz/reconcile
+   *
+   * Kept for the vortex-worker `authz-reconcile` cron, which reads `success`
+   * and the counts. `deleteOrphans` and `dryRun` are accepted and ignored:
+   * every call is a dry run
    */
   .post(
     "/reconcile",
-    async ({ headers, body, set }) => {
+    async ({ headers, set }) => {
       const serviceKey = headers["x-service-key"];
       if (!isValidServiceKey(serviceKey)) {
         set.status = 401;
@@ -212,80 +217,28 @@ const authzRoutes = new Elysia({ prefix: "/authz" })
         return { error: "AuthZ is disabled or not configured" };
       }
 
-      const deleteOrphans = body?.deleteOrphans ?? false;
-      const dryRun = body?.dryRun ?? false;
-
-      // Build expected tuples from DB
       const expectedTuples = await buildExpectedTuples();
-
-      // Fetch actual tuples from PDP
       const actualTuples = await fetchOrgTuplesFromPDP();
-
-      // Compute drift
       const { missing, orphaned } = computeDrift(expectedTuples, actualTuples);
 
-      const results = {
+      logger.info("Authz drift report (Gatekeeper owns the tuples)", {
+        expected: expectedTuples.length,
+        actual: actualTuples.length,
+        missing: missing.length,
+        orphaned: orphaned.length,
+      });
+
+      return {
+        success: true,
+        reportOnly: true,
+        expected: expectedTuples.length,
+        actual: actualTuples.length,
+        missing: missing.length,
+        orphaned: orphaned.length,
         written: 0,
         deleted: 0,
         errors: [] as string[],
       };
-
-      if (dryRun) {
-        return {
-          ...results,
-          written: missing.length,
-          deleted: deleteOrphans ? orphaned.length : 0,
-          dryRun: true,
-        };
-      }
-
-      // Write missing tuples in batches
-      if (missing.length > 0) {
-        for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-          const batch = missing.slice(i, i + BATCH_SIZE);
-          try {
-            await writeTuples(AUTHZ_API_URL, batch);
-            results.written += batch.length;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            results.errors.push(
-              `Write batch ${Math.floor(i / BATCH_SIZE) + 1} failed: ${msg}`,
-            );
-            logger.error("Authz reconcile write failed", {
-              batch: Math.floor(i / BATCH_SIZE) + 1,
-              error: msg,
-            });
-          }
-        }
-      }
-
-      // Delete orphaned tuples if requested
-      if (deleteOrphans && orphaned.length > 0) {
-        for (let i = 0; i < orphaned.length; i += BATCH_SIZE) {
-          const batch = orphaned.slice(i, i + BATCH_SIZE);
-          try {
-            await deleteTuples(AUTHZ_API_URL, batch);
-            results.deleted += batch.length;
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            results.errors.push(
-              `Delete batch ${Math.floor(i / BATCH_SIZE) + 1} failed: ${msg}`,
-            );
-            logger.error("Authz reconcile delete failed", {
-              batch: Math.floor(i / BATCH_SIZE) + 1,
-              error: msg,
-            });
-          }
-        }
-      }
-
-      logger.info("Authz reconciliation completed", {
-        written: results.written,
-        deleted: results.deleted,
-        errors: results.errors.length,
-      });
-
-      return results;
     },
     {
       headers: t.Object({

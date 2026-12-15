@@ -2,22 +2,23 @@
  * IDP membership webhook scoping tests.
  *
  * Every membership event names one organization, so it must only touch that
- * organization: the mirrored `user_organization` row for that (user, org) pair
- * and the Warden tuples on that organization. These tests drive the handlers
- * through their injected store and Warden seams (no database, no Warden):
+ * organization's mirrored `user_organization` row for that (user, org) pair.
+ * These tests drive the handlers through their injected store (no database):
  *
  *  - a role change in one org must not rewrite the user's role in their other
  *    orgs (the old handler filtered on the user only, so a promotion in an org
  *    the user controls became a promotion everywhere they are a member)
- *  - a removal from one org must not drop the user's other memberships, and must
- *    revoke every role tuple the user could hold there, not just the stored one
- *  - an org deletion must revoke on the Gatekeeper user id Warden keys tuples
- *    on, never vortex's local uuid
- *  - a live Warden success supersedes older queued retries for the same tuples,
- *    and a failure is queued for retry
+ *  - a removal from one org must not drop the user's other memberships
+ *  - the workspace role tuples in the shared Warden are Gatekeeper's: it
+ *    grants and revokes them on every membership change and reconciles them
+ *    every 15 minutes, so the handlers update only Vortex's own copy. When
+ *    Vortex wrote them too, a late or replayed event rewrote access Gatekeeper
+ *    had since changed, for every product reading the shared store
  */
 
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { drizzle } from "drizzle-orm/node-postgres";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -32,8 +33,6 @@ import {
 import type { SQL } from "drizzle-orm";
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
 import type { MembershipStore } from "lib/idp/membershipStore";
-import type { IdpWebhookDeps } from "lib/idp/webhooks";
-import type { TupleOperation, WardenTuple } from "lib/warden/syncQueue";
 
 const ORG_A = "org-a";
 const ORG_B = "org-b";
@@ -104,11 +103,6 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
       );
       return row ? "applied" : "absent";
     },
-    listMemberIdpIds: async (organizationId) =>
-      state.rows
-        .filter((r) => r.organizationId === organizationId)
-        .map((r) => users.find((u) => u.id === r.userId)?.idpUserId)
-        .filter((id): id is string => !!id),
     deleteOrganizationData: async (organizationId) => {
       state.deletedOrgs.push(organizationId);
       state.rows = state.rows.filter(
@@ -119,40 +113,6 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
 
   return { store, state };
 };
-
-/** Warden and sync-queue fakes recording every op in order */
-const fakeWarden = ({ failWrites = false } = {}) => {
-  const ops: Array<{ op: string; tuples: WardenTuple[] }> = [];
-  const queued: Array<{ operation: TupleOperation; tuples: WardenTuple[] }> =
-    [];
-  const superseded: WardenTuple[][] = [];
-
-  const deps: Omit<IdpWebhookDeps, "store"> = {
-    warden: {
-      enabled: true,
-      writeTuples: async (tuples) => {
-        if (failWrites) throw new Error("Warden unreachable");
-        ops.push({ op: "write", tuples });
-      },
-      deleteTuples: async (tuples) => {
-        ops.push({ op: "delete", tuples });
-      },
-    },
-    queue: {
-      enqueue: async (operation, tuples) => {
-        queued.push({ operation, tuples });
-      },
-      supersede: async (tuples) => {
-        superseded.push(tuples);
-      },
-    },
-  };
-
-  return { deps, ops, queued, superseded };
-};
-
-const tupleStrings = (tuples: WardenTuple[]) =>
-  tuples.map((t) => `${t.user}#${t.relation}@${t.object}`).sort();
 
 const alice: User = { id: "local-alice", idpUserId: "idp-alice" };
 const bob: User = { id: "local-bob", idpUserId: "idp-bob" };
@@ -166,7 +126,6 @@ describe("member.role_changed is scoped to the event's organization", () => {
         { userId: alice.id, organizationId: ORG_B, role: "member" },
       ],
     );
-    const warden = fakeWarden();
 
     await handleMemberRoleChanged(
       {
@@ -177,25 +136,20 @@ describe("member.role_changed is scoped to the event's organization", () => {
         newRole: "admin",
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
     expect(state.rows).toEqual([
       { userId: alice.id, organizationId: ORG_A, role: "admin" },
       { userId: alice.id, organizationId: ORG_B, role: "member" },
     ]);
-
-    // Every Warden op targets the event's org only
-    const touched = warden.ops.flatMap((o) => o.tuples.map((t) => t.object));
-    expect(new Set(touched)).toEqual(new Set([`organization:${ORG_A}`]));
   });
 
-  it("revokes every other role on the org, then grants the new one", async () => {
-    const { store } = fakeStore(
+  it("updates only Vortex's copy, leaving the role tuples to Gatekeeper", async () => {
+    const { store, state } = fakeStore(
       [alice],
       [{ userId: alice.id, organizationId: ORG_A, role: "owner" }],
     );
-    const warden = fakeWarden();
 
     await handleMemberRoleChanged(
       {
@@ -206,16 +160,11 @@ describe("member.role_changed is scoped to the event's organization", () => {
         newRole: "member",
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
-    expect(warden.ops.map((o) => o.op)).toEqual(["delete", "write"]);
-    expect(tupleStrings(warden.ops[0]?.tuples ?? [])).toEqual([
-      "user:idp-alice#admin@organization:org-a",
-      "user:idp-alice#owner@organization:org-a",
-    ]);
-    expect(tupleStrings(warden.ops[1]?.tuples ?? [])).toEqual([
-      "user:idp-alice#member@organization:org-a",
+    expect(state.rows).toEqual([
+      { userId: alice.id, organizationId: ORG_A, role: "member" },
     ]);
   });
 });
@@ -229,7 +178,6 @@ describe("member.role_changed grants without taking ownership from anyone", () =
         { userId: bob.id, organizationId: ORG_A, role: "member" },
       ],
     );
-    const warden = fakeWarden();
 
     await handleMemberRoleChanged(
       {
@@ -240,19 +188,12 @@ describe("member.role_changed grants without taking ownership from anyone", () =
         newRole: "owner",
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
     expect(state.rows).toEqual([
       { userId: alice.id, organizationId: ORG_A, role: "owner" },
       { userId: bob.id, organizationId: ORG_A, role: "owner" },
-    ]);
-    // only bob's tuples are touched: his other roles revoked, owner granted
-    const touched = warden.ops.flatMap((o) => o.tuples.map((t) => t.user));
-    expect(new Set(touched)).toEqual(new Set([`user:${bob.idpUserId}`]));
-    expect(warden.ops.map((o) => o.op)).toEqual(["delete", "write"]);
-    expect(tupleStrings(warden.ops[1]?.tuples ?? [])).toEqual([
-      "user:idp-bob#owner@organization:org-a",
     ]);
   });
 });
@@ -280,16 +221,17 @@ describe("member.role_changed applies events in the order they happened", () => 
         },
       ],
     );
-    const warden = fakeWarden();
 
     // a promotion made at 10:00, delivered after a 10:05 sync saw her demoted
     await handleMemberRoleChanged(
       roleChange("admin", "2026-12-15T10:00:00.000Z"),
-      { store, ...warden.deps },
+      { store },
     );
 
-    expect(state.rows[0]?.role).toBe("member");
-    expect(warden.ops).toEqual([]);
+    expect(state.rows[0]).toMatchObject({
+      role: "member",
+      syncedAt: "2026-12-15T10:05:00.000Z",
+    });
   });
 
   it("a newer event applies and stamps the membership with its own time", async () => {
@@ -304,23 +246,21 @@ describe("member.role_changed applies events in the order they happened", () => 
         },
       ],
     );
-    const warden = fakeWarden();
 
     await handleMemberRoleChanged(
       roleChange("admin", "2026-12-15T10:00:00.000Z"),
-      { store, ...warden.deps },
+      { store },
     );
     // the older event, delivered late, then changes nothing
     await handleMemberRoleChanged(
       roleChange("owner", "2026-12-15T09:58:00.000Z"),
-      { store, ...warden.deps },
+      { store },
     );
 
     expect(state.rows[0]).toMatchObject({
       role: "admin",
       syncedAt: "2026-12-15T10:00:00.000Z",
     });
-    expect(warden.ops.map((o) => o.op)).toEqual(["delete", "write"]);
   });
 });
 
@@ -337,7 +277,6 @@ describe("member.removed is scoped to the event's organization", () => {
         { userId: alice.id, workflowOrganizationId: ORG_B },
       ],
     );
-    const warden = fakeWarden();
 
     await handleMemberRemoved(
       {
@@ -346,7 +285,7 @@ describe("member.removed is scoped to the event's organization", () => {
         userId: alice.idpUserId,
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
     expect(state.rows).toEqual([
@@ -357,34 +296,11 @@ describe("member.removed is scoped to the event's organization", () => {
     ]);
   });
 
-  it("revokes every role tuple on the org, not just the stored role", async () => {
-    const { store } = fakeStore(
+  it("a user Vortex never mirrored changes nothing", async () => {
+    const { store, state } = fakeStore(
       [alice],
       [{ userId: alice.id, organizationId: ORG_A, role: "member" }],
     );
-    const warden = fakeWarden();
-
-    await handleMemberRemoved(
-      {
-        eventType: "member.removed",
-        organizationId: ORG_A,
-        userId: alice.idpUserId,
-        timestamp: new Date().toISOString(),
-      },
-      { store, ...warden.deps },
-    );
-
-    expect(warden.ops.map((o) => o.op)).toEqual(["delete"]);
-    expect(tupleStrings(warden.ops[0]?.tuples ?? [])).toEqual([
-      "user:idp-alice#admin@organization:org-a",
-      "user:idp-alice#member@organization:org-a",
-      "user:idp-alice#owner@organization:org-a",
-    ]);
-  });
-
-  it("still revokes the Warden tuples when vortex never mirrored the user", async () => {
-    const { store } = fakeStore([], []);
-    const warden = fakeWarden();
 
     await handleMemberRemoved(
       {
@@ -393,14 +309,10 @@ describe("member.removed is scoped to the event's organization", () => {
         userId: "idp-never-signed-in",
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
-    expect(tupleStrings(warden.ops[0]?.tuples ?? [])).toEqual([
-      "user:idp-never-signed-in#admin@organization:org-a",
-      "user:idp-never-signed-in#member@organization:org-a",
-      "user:idp-never-signed-in#owner@organization:org-a",
-    ]);
+    expect(state.rows).toHaveLength(1);
   });
 });
 
@@ -414,7 +326,7 @@ describe("member.removed never undoes a membership re-confirmed after it", () =>
       timestamp,
     }) as const;
 
-  it("a removal older than the membership vortex holds keeps it, its grants, and its access", async () => {
+  it("a removal older than the membership vortex holds keeps it and its grants", async () => {
     // alice signed in (or rejoined and was synced) after the removal
     const { store, state } = fakeStore(
       [alice],
@@ -428,16 +340,14 @@ describe("member.removed never undoes a membership re-confirmed after it", () =>
       ],
       [{ userId: alice.id, workflowOrganizationId: ORG_A }],
     );
-    const warden = fakeWarden();
 
-    await handleMemberRemoved(removal(removedAt), { store, ...warden.deps });
+    await handleMemberRemoved(removal(removedAt), { store });
 
     expect(state.rows).toHaveLength(1);
     expect(state.grants).toHaveLength(1);
-    expect(warden.ops).toEqual([]);
   });
 
-  it("a removal newer than the membership drops it and revokes its access", async () => {
+  it("a removal newer than the membership drops it and its grants", async () => {
     const { store, state } = fakeStore(
       [alice],
       [
@@ -450,13 +360,11 @@ describe("member.removed never undoes a membership re-confirmed after it", () =>
       ],
       [{ userId: alice.id, workflowOrganizationId: ORG_A }],
     );
-    const warden = fakeWarden();
 
-    await handleMemberRemoved(removal(removedAt), { store, ...warden.deps });
+    await handleMemberRemoved(removal(removedAt), { store });
 
     expect(state.rows).toEqual([]);
     expect(state.grants).toEqual([]);
-    expect(warden.ops.map((o) => o.op)).toEqual(["delete"]);
   });
 
   it("an event without a usable timestamp removes whatever is there", async () => {
@@ -472,18 +380,16 @@ describe("member.removed never undoes a membership re-confirmed after it", () =>
           },
         ],
       );
-      const warden = fakeWarden();
 
-      await handleMemberRemoved(removal(timestamp), { store, ...warden.deps });
+      await handleMemberRemoved(removal(timestamp), { store });
 
       expect(state.rows).toEqual([]);
-      expect(warden.ops.map((o) => o.op)).toEqual(["delete"]);
     }
   });
 });
 
-describe("organization.deleted revokes on the Warden subject id", () => {
-  it("revokes every member's role tuples keyed on the Gatekeeper user id", async () => {
+describe("organization.deleted clears Vortex's own data only", () => {
+  it("drops the organization's memberships, leaving other organizations alone", async () => {
     const { store, state } = fakeStore(
       [alice, bob],
       [
@@ -492,7 +398,6 @@ describe("organization.deleted revokes on the Warden subject id", () => {
         { userId: bob.id, organizationId: ORG_B, role: "member" },
       ],
     );
-    const warden = fakeWarden();
 
     await handleOrganizationDeleted(
       {
@@ -501,84 +406,33 @@ describe("organization.deleted revokes on the Warden subject id", () => {
         deletedAt: new Date().toISOString(),
         timestamp: new Date().toISOString(),
       },
-      { store, ...warden.deps },
+      { store },
     );
 
     expect(state.deletedOrgs).toEqual([ORG_A]);
-
-    const revoked = tupleStrings(
-      warden.ops.filter((o) => o.op === "delete").flatMap((o) => o.tuples),
-    );
-    expect(revoked).toEqual([
-      "user:idp-alice#admin@organization:org-a",
-      "user:idp-alice#member@organization:org-a",
-      "user:idp-alice#owner@organization:org-a",
-      "user:idp-bob#admin@organization:org-a",
-      "user:idp-bob#member@organization:org-a",
-      "user:idp-bob#owner@organization:org-a",
+    expect(state.rows).toEqual([
+      { userId: bob.id, organizationId: ORG_B, role: "member" },
     ]);
-    // Never the local uuid, which matches no Warden subject
-    expect(revoked.some((t) => t.includes("local-"))).toBe(false);
   });
 });
 
-describe("Warden sync keeps the latest intent", () => {
-  it("supersedes older queued retries for the tuples after a live success", async () => {
-    const { store } = fakeStore(
-      [alice],
-      [{ userId: alice.id, organizationId: ORG_A, role: "member" }],
-    );
-    const warden = fakeWarden();
+describe("workspace role tuples are Gatekeeper's", () => {
+  const source = (relativePath: string) =>
+    readFileSync(join(import.meta.dirname, "..", "..", relativePath), "utf-8");
 
-    await handleMemberRemoved(
-      {
-        eventType: "member.removed",
-        organizationId: ORG_A,
-        userId: alice.idpUserId,
-        timestamp: new Date().toISOString(),
-      },
-      { store, ...warden.deps },
-    );
+  it("the IdP handlers never write or delete a Warden tuple", () => {
+    const handlers = source("lib/idp/webhooks.ts");
 
-    expect(warden.queued).toEqual([]);
-    expect(tupleStrings(warden.superseded.flat())).toEqual([
-      "user:idp-alice#admin@organization:org-a",
-      "user:idp-alice#member@organization:org-a",
-      "user:idp-alice#owner@organization:org-a",
-    ]);
+    expect(handlers).not.toContain("lib/warden");
+    expect(handlers).not.toContain("writeTuples");
+    expect(handlers).not.toContain("deleteTuples");
   });
 
-  it("queues a failed op for retry instead of dropping it", async () => {
-    const { store } = fakeStore(
-      [alice],
-      [{ userId: alice.id, organizationId: ORG_A, role: "member" }],
-    );
-    const warden = fakeWarden({ failWrites: true });
+  it("the authz reconcile route reports drift and changes nothing", () => {
+    const route = source("routes/authz.ts");
 
-    await handleMemberRoleChanged(
-      {
-        eventType: "member.role_changed",
-        organizationId: ORG_A,
-        userId: alice.idpUserId,
-        oldRole: "member",
-        newRole: "admin",
-        timestamp: new Date().toISOString(),
-      },
-      { store, ...warden.deps },
-    );
-
-    expect(warden.queued).toEqual([
-      {
-        operation: "write",
-        tuples: [
-          {
-            user: "user:idp-alice",
-            relation: "admin",
-            object: "organization:org-a",
-          },
-        ],
-      },
-    ]);
+    expect(route).not.toContain("writeTuples");
+    expect(route).not.toContain("deleteTuples");
   });
 });
 

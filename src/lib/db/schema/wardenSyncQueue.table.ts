@@ -10,12 +10,13 @@ import {
 import { generateDefaultDate, generateDefaultId } from "lib/db/util";
 
 /**
- * Warden sync queue for retrying failed authorization tuple writes.
- *
- * When a Warden (OpenFGA) tuple write fails during IDP webhook processing,
- * the operation is enqueued here for background retry with exponential backoff.
- * Prevents users from being permanently locked out due to transient Warden
- * unavailability during organization creation or membership changes.
+ * Retired Warden sync queue. It held failed workspace role tuple writes from
+ * the IDP webhook handlers for background retry; those tuples are
+ * Gatekeeper's since 2026-12 (see lib/idp/webhooks.ts), so nothing queues or
+ * replays a row any more, and a queued row is a stale intent that must never
+ * be replayed. The table stays, unread, until a later migration drops it, so
+ * an image from before the retirement can still be rolled back to
+ * @knipignore
  */
 export const wardenSyncQueueTable = pgTable(
   "warden_sync_queue",

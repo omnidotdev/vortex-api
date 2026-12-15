@@ -1,8 +1,14 @@
 /**
  * IDP (Identity Provider) webhook handler.
  *
- * Receives organization lifecycle events from the IDP (Gatekeeper).
- * Handles cleanup of organization data when organizations are deleted.
+ * Receives organization lifecycle events from the IDP (Gatekeeper) and keeps
+ * Vortex's own copy of memberships (`user_organization`) and per-workflow
+ * grants in line with them. Workspace role tuples in the shared Warden
+ * (`user:<id>#<role>@organization:<id>`) are Gatekeeper's: it grants and
+ * revokes them on every membership change and reconciles them every 15
+ * minutes, so nothing here writes or deletes one. When Vortex wrote them too,
+ * a late, replayed, or out-of-order event rewrote access Gatekeeper had since
+ * changed, for every product reading the shared store
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -10,11 +16,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
-import {
-  AUTHZ_API_URL,
-  IDP_WEBHOOK_SECRET,
-  isAuthzEnabled,
-} from "lib/config/env.config";
+import { IDP_WEBHOOK_SECRET } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
@@ -24,12 +26,8 @@ import {
 } from "lib/entitlements/enforce";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
-import { deleteTuples, writeTuples } from "lib/warden/client";
-import { enqueueTupleOps, supersedeQueuedTuples } from "lib/warden/syncQueue";
 
-import type { MemberRole } from "lib/db/schema/userOrganization.table";
 import type { MembershipStore } from "lib/idp/membershipStore";
-import type { TupleOperation, WardenTuple } from "lib/warden/syncQueue";
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -182,7 +180,8 @@ const idpWebhook = new Elysia().post(
 
       switch (body.eventType) {
         case "organization.created":
-          await handleOrganizationCreated(body);
+          // Gatekeeper grants the creator; Vortex keeps nothing for a new
+          // workspace until a member signs in
           break;
         case "organization.deleted":
           await handleOrganizationDeleted(body);
@@ -221,151 +220,22 @@ const idpWebhook = new Elysia().post(
   },
 );
 
-/** Every role a user can hold on an organization */
-const ORGANIZATION_ROLES: readonly MemberRole[] = ["owner", "admin", "member"];
-
-/** OpenFGA caps a write transaction at 100 tuples */
-const WARDEN_BATCH_SIZE = 100;
-
-/** An organization-membership tuple, keyed on the Gatekeeper user id */
-const orgTuple = (
-  idpUserId: string,
-  relation: MemberRole,
-  organizationId: string,
-): WardenTuple => ({
-  user: `user:${idpUserId}`,
-  relation,
-  object: `organization:${organizationId}`,
-});
-
-/** Every role tuple the user could hold on the organization, minus `keep` */
-const orgRoleTuples = (
-  idpUserId: string,
-  organizationId: string,
-  keep?: MemberRole,
-): WardenTuple[] =>
-  ORGANIZATION_ROLES.filter((role) => role !== keep).map((role) =>
-    orgTuple(idpUserId, role, organizationId),
-  );
-
 /**
  * Collaborators for the membership handlers. Each defaults to the real
- * implementation; tests inject fakes to drive a handler without a database or
- * Warden.
+ * implementation; tests inject fakes to drive a handler without a database
  */
 export interface IdpWebhookDeps {
   store: MembershipStore;
-  warden: {
-    enabled: boolean;
-    writeTuples: (tuples: WardenTuple[]) => Promise<void>;
-    deleteTuples: (tuples: WardenTuple[]) => Promise<void>;
-  };
-  queue: {
-    enqueue: (
-      operation: TupleOperation,
-      tuples: WardenTuple[],
-      description: string,
-    ) => Promise<void>;
-    supersede: (tuples: WardenTuple[], before: Date) => Promise<void>;
-  };
 }
 
 const defaultDeps = (): IdpWebhookDeps => ({
   store: createMembershipStore(),
-  warden: {
-    enabled: isAuthzEnabled && !!AUTHZ_API_URL,
-    writeTuples: (tuples) => writeTuples(AUTHZ_API_URL as string, tuples),
-    deleteTuples: (tuples) => deleteTuples(AUTHZ_API_URL as string, tuples),
-  },
-  queue: {
-    enqueue: (operation, tuples, description) =>
-      enqueueTupleOps(operation, tuples, description),
-    supersede: (tuples, before) => supersedeQueuedTuples(tuples, { before }),
-  },
 });
 
 /**
- * Queue a failed tuple op for background retry instead of dropping it
- */
-async function enqueueRetry(
-  deps: IdpWebhookDeps,
-  operation: TupleOperation,
-  tuples: WardenTuple[],
-  description: string,
-): Promise<void> {
-  try {
-    await deps.queue.enqueue(operation, tuples, description);
-  } catch (enqueueErr) {
-    logger.error(`Failed to enqueue Warden sync retry: ${description}`, {
-      error:
-        enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
-    });
-  }
-}
-
-/**
- * Apply a Warden tuple op now. On failure it is queued for background retry;
- * on success, retries queued for the same tuples before it started are
- * superseded, so the poller never replays a stale intent over this one
- */
-async function syncWardenBestEffort(
-  deps: IdpWebhookDeps,
-  operation: TupleOperation,
-  tuples: WardenTuple[],
-  description: string,
-): Promise<void> {
-  if (!deps.warden.enabled) return;
-
-  for (let i = 0; i < tuples.length; i += WARDEN_BATCH_SIZE) {
-    const batch = tuples.slice(i, i + WARDEN_BATCH_SIZE);
-    const startedAt = new Date();
-
-    try {
-      await (operation === "write"
-        ? deps.warden.writeTuples(batch)
-        : deps.warden.deleteTuples(batch));
-    } catch (err) {
-      logger.warn(
-        `Warden tuple sync failed, enqueuing for retry: ${description}`,
-        { error: err instanceof Error ? err.message : String(err) },
-      );
-      await enqueueRetry(deps, operation, batch, description);
-      continue;
-    }
-
-    try {
-      await deps.queue.supersede(batch, startedAt);
-    } catch (err) {
-      logger.warn(`Failed to supersede queued Warden retries: ${description}`, {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-}
-
-/**
- * Handle organization created event.
- * Grants the creator the owner role in Warden
- */
-async function handleOrganizationCreated(
-  payload: OrganizationCreatedPayload,
-  deps: IdpWebhookDeps = defaultDeps(),
-): Promise<void> {
-  const { organizationId, creatorUserId } = payload;
-
-  await syncWardenBestEffort(
-    deps,
-    "write",
-    [orgTuple(creatorUserId, "owner", organizationId)],
-    `grant org creation org=${organizationId} user=${creatorUserId}`,
-  );
-}
-
-/**
  * Handle organization deleted event.
- * Cleans up all organization-related data and revokes every role tuple its
- * members could hold, keyed on the Gatekeeper user id Warden tuples use (the
- * local membership uuid never matches a Warden subject).
+ * Cleans up everything Vortex keeps for the organization. Its members' role
+ * tuples are Gatekeeper's to revoke (see the module doc)
  */
 export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,
@@ -374,19 +244,7 @@ export async function handleOrganizationDeleted(
   const { organizationId } = payload;
 
   try {
-    // Read the members before their rows go so their tuples can be revoked
-    const memberIdpUserIds = await deps.store.listMemberIdpIds(organizationId);
-
     await deps.store.deleteOrganizationData(organizationId);
-
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      memberIdpUserIds.flatMap((idpUserId) =>
-        orgRoleTuples(idpUserId, organizationId),
-      ),
-      `revoke org access org=${organizationId} members=${memberIdpUserIds.length}`,
-    );
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
@@ -505,13 +363,6 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
           syncedAt: new Date().toISOString(),
         },
       });
-
-    await syncWardenBestEffort(
-      defaultDeps(),
-      "write",
-      [orgTuple(idpUserId, role, organizationId)],
-      `grant role org=${organizationId} user=${idpUserId} role=${role}`,
-    );
   } catch (err) {
     logger.error("Failed to add member to organization", {
       idpUserId,
@@ -535,16 +386,15 @@ const eventTime = (timestamp: unknown): Date | undefined => {
 /**
  * Handle member removed event.
  * Removes the membership in that organization only (the user keeps their other
- * memberships), with their per-workflow grants there, and revokes every role
- * tuple they could hold on it, whatever role vortex last mirrored. The revoke
- * keys on the Gatekeeper user id from the payload, so it runs even when vortex
- * never mirrored the user.
+ * memberships), with their per-workflow grants there. Their role tuples are
+ * Gatekeeper's to revoke (see the module doc).
  *
  * A removal older than the membership vortex holds changes nothing: a
  * membership synced after the event (the user signed in, or rejoined and was
  * synced, since) was re-confirmed by Gatekeeper after the removal, so a late
- * or redelivered event must not undo it. An event without a usable timestamp
- * removes whatever is there.
+ * or redelivered event must not undo it. The event's `timestamp` is when the
+ * membership ended (Gatekeeper's `removedAt`), not when it was delivered. An
+ * event without a usable timestamp removes whatever is there.
  */
 export async function handleMemberRemoved(
   payload: MemberRemovedPayload,
@@ -555,32 +405,25 @@ export async function handleMemberRemoved(
   try {
     const vortexUserId = await deps.store.findUserIdByIdpId(idpUserId);
 
-    if (vortexUserId) {
-      const outcome = await deps.store.removeMembership(
-        vortexUserId,
-        organizationId,
-        { syncedBefore: eventTime(payload.timestamp) },
-      );
-
-      if (outcome === "kept-newer") {
-        logger.info(
-          "Membership re-confirmed after the removal event, keeping it",
-          { idpUserId, organizationId, eventTimestamp: payload.timestamp },
-        );
-        return;
-      }
-    } else {
-      logger.warn("User not found in Vortex, revoking Warden tuples only", {
+    if (!vortexUserId) {
+      logger.info("User not found in Vortex, nothing to remove", {
         idpUserId,
       });
+      return;
     }
 
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      orgRoleTuples(idpUserId, organizationId),
-      `revoke roles org=${organizationId} user=${idpUserId}`,
+    const outcome = await deps.store.removeMembership(
+      vortexUserId,
+      organizationId,
+      { syncedBefore: eventTime(payload.timestamp) },
     );
+
+    if (outcome === "kept-newer") {
+      logger.info(
+        "Membership re-confirmed after the removal event, keeping it",
+        { idpUserId, organizationId, eventTimestamp: payload.timestamp },
+      );
+    }
   } catch (err) {
     logger.error("Failed to remove member from organization", {
       idpUserId,
@@ -595,13 +438,12 @@ export async function handleMemberRemoved(
  * Handle member role changed event.
  * Updates the role in that organization only: the event names one
  * organization, and the user's role in their other organizations is unrelated.
- * Revokes every other role tuple the user could hold on it, then grants the new
- * role.
+ * The role tuples are Gatekeeper's (see the module doc).
  *
- * A promotion to owner only grants: a workspace can have several owners (a
- * collaborator made a co-owner keeps the workspace's own owner), and Gatekeeper
- * announces any demotion as its own role change, so nothing here takes the
- * owner role from anyone else.
+ * A promotion to owner changes only that member: a workspace can have several
+ * owners (a collaborator made a co-owner keeps the workspace's own owner), and
+ * Gatekeeper announces any demotion as its own role change, so nothing here
+ * takes the owner role from anyone else.
  *
  * Events apply in the order they happened: the membership is stamped with the
  * event's time, and an event older than the membership vortex holds (a later
@@ -639,22 +481,7 @@ export async function handleMemberRoleChanged(
         organizationId,
         eventTimestamp: payload.timestamp,
       });
-      return;
     }
-
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      orgRoleTuples(idpUserId, organizationId, newRole),
-      `revoke other roles org=${organizationId} user=${idpUserId} role=${newRole}`,
-    );
-
-    await syncWardenBestEffort(
-      deps,
-      "write",
-      [orgTuple(idpUserId, newRole, organizationId)],
-      `grant new role org=${organizationId} user=${idpUserId} role=${newRole}`,
-    );
   } catch (err) {
     logger.error("Failed to update member role in organization", {
       idpUserId,
