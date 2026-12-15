@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import {
   IDP_EVENT_TRANSFORM,
+  ORG_DELETED_TRANSFORM,
   ORG_IDENTITY_TRANSFORM,
   aetherSubscriptions,
+  arborSubscriptions,
   beaconSubscriptions,
   crystalOrgUpdatedSubscription,
   eyrieSubscriptions,
@@ -178,6 +180,91 @@ describe("Keystone and Fractal identity subscriptions", () => {
         "gatekeeper.organization.updated",
       ),
     ).toBe(false);
+  });
+});
+
+describe("Arbor identity subscriptions", () => {
+  const subs = arborSubscriptions({
+    apiUrl: "https://api.arbor.omni.dev/",
+    secret: "arbor-secret",
+  });
+  const byType = (type: string) => subs.find((s) => s.typePattern === type);
+
+  test("Arbor gets workspace deletions, member departures, and account deletions at its /webhooks/idp", () => {
+    expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["arbor-idp-org-deleted", "gatekeeper.organization.deleted"],
+      ["arbor-idp-member-removed", "gatekeeper.member.removed"],
+      ["arbor-idp-user-deleted", "gatekeeper.user.deleted"],
+    ]);
+    for (const sub of subs) {
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.gatekeeper",
+        targetUrl: "https://api.arbor.omni.dev/webhooks/idp",
+        hmacSecret: "arbor-secret",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+      });
+    }
+  });
+
+  test("keeps the hand-registered names, so the boot seed updates those rows in place", () => {
+    const names = subs.map((s) => s.name);
+
+    expect(names).toContain("arbor-idp-org-deleted");
+    expect(names).toContain("arbor-idp-user-deleted");
+  });
+
+  test("a workspace deletion carries the deletedAt arbor-api stamps on the workspace", () => {
+    // arbor-api soft-deletes with new Date(deletedAt), which fails without
+    // one, and Gatekeeper's event carries none, so it comes from the event time
+    expect(byType("gatekeeper.organization.deleted")?.transform).toBe(
+      ORG_DELETED_TRANSFORM,
+    );
+    expect(ORG_DELETED_TRANSFORM).toContain(
+      '"eventType": "organization.deleted"',
+    );
+    expect(ORG_DELETED_TRANSFORM).toContain(
+      '"organizationId": data.organizationId',
+    );
+    expect(ORG_DELETED_TRANSFORM).toContain('"deletedAt": time');
+    expect(IDP_EVENT_TRANSFORM).not.toContain("deletedAt");
+  });
+
+  test("a member removal and an account deletion carry the ids arbor-api acts on", () => {
+    // member.removed needs the workspace and the member; user.deleted the account
+    expect(byType("gatekeeper.member.removed")?.transform).toBe(
+      IDP_EVENT_TRANSFORM,
+    );
+    expect(byType("gatekeeper.user.deleted")?.transform).toBe(
+      IDP_EVENT_TRANSFORM,
+    );
+  });
+
+  test("each matches its own event type and nothing broader", () => {
+    const cases: [string, string[]][] = [
+      [
+        "gatekeeper.organization.deleted",
+        [
+          "gatekeeper.organization.deletion_scheduled",
+          "gatekeeper.organization.updated",
+        ],
+      ],
+      [
+        "gatekeeper.member.removed",
+        ["gatekeeper.member.added", "gatekeeper.member.role_changed"],
+      ],
+      [
+        "gatekeeper.user.deleted",
+        ["gatekeeper.user.created", "gatekeeper.user.updated"],
+      ],
+    ];
+
+    for (const [type, others] of cases) {
+      const pattern = byType(type)?.typePattern ?? "";
+      expect(matchGlobPattern(pattern, type)).toBe(true);
+      for (const other of others)
+        expect(matchGlobPattern(pattern, other)).toBe(false);
+    }
   });
 });
 

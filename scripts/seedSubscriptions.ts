@@ -23,7 +23,6 @@ const {
   // Consumer webhook secrets (each must match the target service's own webhook
   // secret). Sourced from env rather than hardcoded; a subscription whose secret
   // is unset is skipped, so a local run without prod secrets is a no-op
-  ARBOR_IDP_WEBHOOK_SECRET,
   RUNA_IDP_WEBHOOK_SECRET,
   SYNAPSE_IDP_WEBHOOK_SECRET,
   BACKFEED_IDP_WEBHOOK_SECRET,
@@ -111,22 +110,11 @@ const rawSubscriptions: Array<
   // eventType their receivers dispatch on
 
   // IDP subscriptions (Gatekeeper → consumers)
-  {
-    name: "arbor-idp-org-deleted",
-    typePattern: "gatekeeper.organization.deleted",
-    targetUrl: "https://api.arbor.omni.dev/webhooks/idp",
-    signatureHeader: "x-idp-signature",
-    hmacSecret: ARBOR_IDP_WEBHOOK_SECRET,
-    transform: idpTransform,
-  },
-  {
-    name: "arbor-idp-user-deleted",
-    typePattern: "gatekeeper.user.deleted",
-    targetUrl: "https://api.arbor.omni.dev/webhooks/idp",
-    signatureHeader: "x-idp-signature",
-    hmacSecret: ARBOR_IDP_WEBHOOK_SECRET,
-    transform: idpTransform,
-  },
+
+  // Arbor IDP subscriptions (arbor-idp-org-deleted, arbor-idp-member-removed,
+  // arbor-idp-user-deleted) are seeded at boot by vortex-api
+  // (arborSubscriptions in src/lib/db/seeds/eventSubscriptions.seed.ts)
+
   // Runa IDP subscriptions
   {
     name: "runa-idp-org-deleted",
