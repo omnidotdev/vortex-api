@@ -438,6 +438,19 @@ const privateEvents: Omit<
       ["organizationId"],
     ),
   },
+  {
+    name: "gatekeeper.member.removed",
+    source: "omni.gatekeeper",
+    description: "Member removed from an organization",
+    // Mirrors what Gatekeeper's emitMemberRemoved sends
+    payloadSchema: schema(
+      {
+        organizationId: str("Organization the member left"),
+        userId: str("Removed member's user ID"),
+      },
+      ["organizationId", "userId"],
+    ),
+  },
   // Gatekeeper account-security events (audit/fan-out; the user-facing alert is
   // sent directly by Gatekeeper, so these are NOT routed to the email workflow)
   {

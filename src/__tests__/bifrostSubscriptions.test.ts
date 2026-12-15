@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   AETHER_ENTITLEMENT_TRANSFORM,
-  BIFROST_ORG_DELETED_TRANSFORM,
+  ORG_DELETED_TRANSFORM,
   bifrostSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
@@ -33,7 +33,7 @@ describe("Bifrost subscriptions", () => {
       hmacSecret: "idp-secret",
       signatureHeader: "x-idp-signature",
       payloadMode: "envelope",
-      transform: BIFROST_ORG_DELETED_TRANSFORM,
+      transform: ORG_DELETED_TRANSFORM,
     });
   });
 
@@ -82,10 +82,10 @@ describe("Bifrost subscriptions", () => {
       '"eventType": $substringAfter(type, "aether.")',
     );
     expect(AETHER_ENTITLEMENT_TRANSFORM).toContain('"productId": data.appId');
-    expect(BIFROST_ORG_DELETED_TRANSFORM).toContain(
+    expect(ORG_DELETED_TRANSFORM).toContain(
       '"eventType": "organization.deleted"',
     );
-    expect(BIFROST_ORG_DELETED_TRANSFORM).toContain(
+    expect(ORG_DELETED_TRANSFORM).toContain(
       '"organizationId": data.organizationId',
     );
   });

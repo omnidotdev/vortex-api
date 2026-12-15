@@ -4,6 +4,7 @@ import { eventSubscriptionTable } from "lib/db/schema";
 import seedEventSubscriptions, {
   RETIRED_SUBSCRIPTIONS,
   aetherSubscriptions,
+  arborSubscriptions,
   fractalSubscriptions,
   keystoneSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
@@ -18,6 +19,7 @@ describe("retired event subscriptions", () => {
       ...aetherSubscriptions({ apiUrl: "https://a", secret: "s" }),
       ...keystoneSubscriptions({ apiUrl: "https://k", secret: "s" }),
       ...fractalSubscriptions({ apiUrl: "https://f", secret: "s" }),
+      ...arborSubscriptions({ apiUrl: "https://ar", secret: "s" }),
     ].map((sub) => sub.name);
 
     for (const name of RETIRED_SUBSCRIPTIONS) {

@@ -124,6 +124,12 @@ const VORTEX_BILLING_WEBHOOK_SECRET = process.env.VORTEX_BILLING_WEBHOOK_SECRET;
 // keystone-api's AUTH_WEBHOOK_SECRET; seeded only when both are set
 const KEYSTONE_API_URL = process.env.KEYSTONE_API_URL;
 const KEYSTONE_IDP_WEBHOOK_SECRET = process.env.KEYSTONE_IDP_WEBHOOK_SECRET;
+// Arbor workspace teardown and repository access: Vortex delivers
+// gatekeeper.organization.deleted, gatekeeper.member.removed, and
+// gatekeeper.user.deleted to arbor-api's /webhooks/idp (at ARBOR_API_URL,
+// declared above). The secret must equal arbor-api's IDP_WEBHOOK_SECRET;
+// seeded only when both are set
+const ARBOR_IDP_WEBHOOK_SECRET = process.env.ARBOR_IDP_WEBHOOK_SECRET;
 // Fractal workspace teardown: Vortex delivers gatekeeper.organization.deleted
 // to fractal-api's /webhooks/idp, which deletes the workspace's projects. The
 // secret must equal fractal-api's IDP_WEBHOOK_SECRET; seeded only when both are
@@ -359,6 +365,8 @@ export {
   // Hand-registered entitlement receivers
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
+  // Arbor identity delivery (workspace and account deletions, member removals)
+  ARBOR_IDP_WEBHOOK_SECRET,
   // Audit log webhook
   AUDIT_WEBHOOK_SECRET,
   AUTHZ_API_URL,

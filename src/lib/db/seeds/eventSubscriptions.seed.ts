@@ -4,6 +4,7 @@ import {
   AETHER_IDP_WEBHOOK_SECRET,
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
+  ARBOR_IDP_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
   BEACON_GATEWAY_URL,
@@ -334,9 +335,12 @@ export const AETHER_ENTITLEMENT_TRANSFORM = [
 
 /**
  * JSONata transform: Gatekeeper organization.deleted envelope to the flat shape
- * Bifrost's /webhooks/idp dispatches on (`eventType`, `organizationId`)
+ * Bifrost's and Arbor's /webhooks/idp dispatch on (`eventType`,
+ * `organizationId`). `deletedAt` is the event time: Gatekeeper's event carries
+ * none, and Arbor stamps it on the deleted workspace, failing a delivery
+ * without one
  */
-export const BIFROST_ORG_DELETED_TRANSFORM = [
+export const ORG_DELETED_TRANSFORM = [
   "{",
   '  "eventType": "organization.deleted",',
   '  "organizationId": data.organizationId,',
@@ -391,7 +395,7 @@ export const bifrostSubscriptions = ({
           hmacSecret: idpSecret,
           signatureHeader: "x-idp-signature",
           payloadMode: "envelope",
-          transform: BIFROST_ORG_DELETED_TRANSFORM,
+          transform: ORG_DELETED_TRANSFORM,
         },
       ]
     : []),
@@ -644,7 +648,9 @@ export const crystalOrgUpdatedSubscription = ({
 /**
  * Deliver Gatekeeper identity events to a product's `/webhooks/idp`, one
  * subscription per event type, signed `x-idp-signature` with the product's
- * secret
+ * secret. An event may keep a hand-registered row's `name` (so that row is
+ * updated in place) and swap {@link IDP_EVENT_TRANSFORM} for a `transform` its
+ * receiver needs
  */
 const idpSubscriptions = ({
   product,
@@ -655,10 +661,17 @@ const idpSubscriptions = ({
   product: string;
   apiUrl: string;
   secret: string;
-  events: { type: string; purpose: string }[];
+  events: {
+    type: string;
+    purpose: string;
+    name?: string;
+    transform?: string;
+  }[];
 }) =>
-  events.map(({ type, purpose }) => ({
-    name: `${product}-idp-${type.replace(/^gatekeeper\./, "").replace(/\./g, "-")}`,
+  events.map(({ type, purpose, name, transform }) => ({
+    name:
+      name ??
+      `${product}-idp-${type.replace(/^gatekeeper\./, "").replace(/\./g, "-")}`,
     description: `Deliver ${type} to ${product} to ${purpose}`,
     sourcePattern: "omni.gatekeeper",
     typePattern: type,
@@ -666,7 +679,7 @@ const idpSubscriptions = ({
     hmacSecret: secret,
     signatureHeader: "x-idp-signature",
     payloadMode: "envelope",
-    transform: IDP_EVENT_TRANSFORM,
+    transform: transform ?? IDP_EVENT_TRANSFORM,
   }));
 
 /**
@@ -697,6 +710,46 @@ export const keystoneSubscriptions = ({
       {
         type: "gatekeeper.user.deleted",
         purpose: "stop form emails to a deleted account",
+      },
+    ],
+  });
+
+/**
+ * Arbor: a deleted workspace is marked deleted, a member who leaves a
+ * workspace loses access to its private repositories at once rather than at
+ * their next sign-in, and a deleted account's Arbor user is deleted. The
+ * workspace and account deletions keep the names scripts/seedSubscriptions.ts
+ * registered by hand, so the boot seed updates those rows in place (ids and
+ * delivery history stay attached). Workspace deletion uses
+ * {@link ORG_DELETED_TRANSFORM}, since arbor-api needs its `deletedAt`. The
+ * secret is arbor-api's IDP_WEBHOOK_SECRET
+ */
+export const arborSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "arbor",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.organization.deleted",
+        name: "arbor-idp-org-deleted",
+        transform: ORG_DELETED_TRANSFORM,
+        purpose: "mark the workspace deleted",
+      },
+      {
+        type: "gatekeeper.member.removed",
+        purpose:
+          "drop a departed member's access to the workspace's repositories",
+      },
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete the account's Arbor user",
       },
     ],
   });
@@ -1155,6 +1208,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "KEYSTONE_API_URL / KEYSTONE_IDP_WEBHOOK_SECRET not set, Keystone workspace-deletion and member-departure delivery disabled",
+    );
+  }
+
+  if (ARBOR_API_URL && ARBOR_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...arborSubscriptions({
+        apiUrl: ARBOR_API_URL,
+        secret: ARBOR_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "ARBOR_API_URL / ARBOR_IDP_WEBHOOK_SECRET not set, Arbor workspace-deletion, member-departure, and account-deletion delivery disabled",
     );
   }
 
