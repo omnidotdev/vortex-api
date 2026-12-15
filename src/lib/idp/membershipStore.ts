@@ -7,7 +7,7 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
-import { and, eq, inArray, lt, ne } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
@@ -23,20 +23,25 @@ import {
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
 
 /**
- * What a removal did: dropped the membership, kept one synced after the
- * removal (re-confirmed since), or found none to drop
+ * What a removal or role change did: applied it, kept a membership synced
+ * after the event (re-confirmed since), or found no membership
  */
-type RemovalOutcome = "removed" | "kept-newer" | "absent";
+type MembershipOutcome = "applied" | "kept-newer" | "absent";
 
 export interface MembershipStore {
   /** Local vortex user id for a Gatekeeper (IDP) user id */
   findUserIdByIdpId(idpUserId: string): Promise<string | null>;
-  /** Set the user's role in one organization */
+  /**
+   * Set the user's role in one organization, stamping the membership synced at
+   * `at` (the event's time). With `at`, a membership synced at or after it is
+   * kept as is: it already reflects a later state than the event
+   */
   setRole(
     userId: string,
     organizationId: string,
     role: MemberRole,
-  ): Promise<void>;
+    options?: { at?: Date },
+  ): Promise<MembershipOutcome>;
   /**
    * Drop the user's membership and per-workflow grants in one organization.
    * With `syncedBefore`, a membership synced at or after it is kept, grants
@@ -46,12 +51,7 @@ export interface MembershipStore {
     userId: string,
     organizationId: string,
     options?: { syncedBefore?: Date },
-  ): Promise<RemovalOutcome>;
-  /** Gatekeeper id of an owner of the organization other than this user */
-  findOtherOwnerIdpId(
-    organizationId: string,
-    excludeIdpUserId: string,
-  ): Promise<string | null>;
+  ): Promise<MembershipOutcome>;
   /** Gatekeeper ids of every member vortex mirrors for the organization */
   listMemberIdpIds(organizationId: string): Promise<string[]>;
   /** Delete everything vortex keeps for the organization */
@@ -72,16 +72,32 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
     return user?.id ?? null;
   },
 
-  setRole: async (userId, organizationId, role) => {
-    await db
+  setRole: async (userId, organizationId, role, { at } = {}) => {
+    const membership = and(
+      eq(userOrganizationTable.userId, userId),
+      eq(userOrganizationTable.organizationId, organizationId),
+    );
+
+    // One statement, so a sync landing meanwhile is either seen or kept
+    const updated = await db
       .update(userOrganizationTable)
-      .set({ role, syncedAt: new Date().toISOString() })
+      .set({ role, syncedAt: (at ?? new Date()).toISOString() })
       .where(
         and(
-          eq(userOrganizationTable.userId, userId),
-          eq(userOrganizationTable.organizationId, organizationId),
+          membership,
+          at ? lt(userOrganizationTable.syncedAt, at.toISOString()) : undefined,
         ),
-      );
+      )
+      .returning({ id: userOrganizationTable.id });
+
+    if (updated.length > 0) return "applied";
+    if (!at) return "absent";
+
+    const kept = await db.query.userOrganizationTable.findFirst({
+      where: membership,
+      columns: { id: true },
+    });
+    return kept ? "kept-newer" : "absent";
   },
 
   removeMembership: async (userId, organizationId, { syncedBefore } = {}) => {
@@ -127,23 +143,7 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
         ),
       );
 
-    return removed.length > 0 ? "removed" : "absent";
-  },
-
-  findOtherOwnerIdpId: async (organizationId, excludeIdpUserId) => {
-    const [owner] = await db
-      .select({ idpUserId: userTable.identityProviderId })
-      .from(userOrganizationTable)
-      .innerJoin(userTable, eq(userOrganizationTable.userId, userTable.id))
-      .where(
-        and(
-          eq(userOrganizationTable.organizationId, organizationId),
-          eq(userOrganizationTable.role, "owner"),
-          ne(userTable.identityProviderId, excludeIdpUserId),
-        ),
-      )
-      .limit(1);
-    return owner?.idpUserId ?? null;
+    return removed.length > 0 ? "applied" : "absent";
   },
 
   listMemberIdpIds: async (organizationId) => {

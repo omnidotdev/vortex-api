@@ -70,12 +70,20 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
   const store: MembershipStore = {
     findUserIdByIdpId: async (idpUserId) =>
       users.find((u) => u.idpUserId === idpUserId)?.id ?? null,
-    setRole: async (userId, organizationId, role) => {
-      for (const row of state.rows) {
-        if (row.userId === userId && row.organizationId === organizationId) {
-          row.role = role;
-        }
+    setRole: async (userId, organizationId, role, options = {}) => {
+      const row = state.rows.find(
+        (r) => r.userId === userId && r.organizationId === organizationId,
+      );
+      if (!row) return "absent";
+      if (options.at && row.syncedAt && new Date(row.syncedAt) >= options.at) {
+        return "kept-newer";
       }
+      row.role = role;
+      // only rows a test gave a sync time track it
+      if (row.syncedAt !== undefined) {
+        row.syncedAt = (options.at ?? new Date()).toISOString();
+      }
+      return "applied";
     },
     removeMembership: async (userId, organizationId, options = {}) => {
       const row = state.rows.find(
@@ -94,18 +102,7 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
         (g) =>
           !(g.userId === userId && g.workflowOrganizationId === organizationId),
       );
-      return row ? "removed" : "absent";
-    },
-    findOtherOwnerIdpId: async (organizationId, excludeIdpUserId) => {
-      const owner = state.rows.find(
-        (r) =>
-          r.organizationId === organizationId &&
-          r.role === "owner" &&
-          users.find((u) => u.id === r.userId)?.idpUserId !== excludeIdpUserId,
-      );
-      return owner
-        ? (users.find((u) => u.id === owner.userId)?.idpUserId ?? null)
-        : null;
+      return row ? "applied" : "absent";
     },
     listMemberIdpIds: async (organizationId) =>
       state.rows
@@ -139,23 +136,6 @@ const fakeWarden = ({ failWrites = false } = {}) => {
       },
       deleteTuples: async (tuples) => {
         ops.push({ op: "delete", tuples });
-      },
-      transferOwnership: async (organizationId, previousOwner, newOwner) => {
-        ops.push({
-          op: "transfer",
-          tuples: [
-            {
-              user: `user:${newOwner}`,
-              relation: "owner",
-              object: `organization:${organizationId}`,
-            },
-            {
-              user: `user:${previousOwner}`,
-              relation: "owner",
-              object: `organization:${organizationId}`,
-            },
-          ],
-        });
       },
     },
     queue: {
@@ -237,6 +217,110 @@ describe("member.role_changed is scoped to the event's organization", () => {
     expect(tupleStrings(warden.ops[1]?.tuples ?? [])).toEqual([
       "user:idp-alice#member@organization:org-a",
     ]);
+  });
+});
+
+describe("member.role_changed grants without taking ownership from anyone", () => {
+  it("promoting a co-owner leaves the existing owner's role and access alone", async () => {
+    const { store, state } = fakeStore(
+      [alice, bob],
+      [
+        { userId: alice.id, organizationId: ORG_A, role: "owner" },
+        { userId: bob.id, organizationId: ORG_A, role: "member" },
+      ],
+    );
+    const warden = fakeWarden();
+
+    await handleMemberRoleChanged(
+      {
+        eventType: "member.role_changed",
+        organizationId: ORG_A,
+        userId: bob.idpUserId,
+        oldRole: "member",
+        newRole: "owner",
+        timestamp: new Date().toISOString(),
+      },
+      { store, ...warden.deps },
+    );
+
+    expect(state.rows).toEqual([
+      { userId: alice.id, organizationId: ORG_A, role: "owner" },
+      { userId: bob.id, organizationId: ORG_A, role: "owner" },
+    ]);
+    // only bob's tuples are touched: his other roles revoked, owner granted
+    const touched = warden.ops.flatMap((o) => o.tuples.map((t) => t.user));
+    expect(new Set(touched)).toEqual(new Set([`user:${bob.idpUserId}`]));
+    expect(warden.ops.map((o) => o.op)).toEqual(["delete", "write"]);
+    expect(tupleStrings(warden.ops[1]?.tuples ?? [])).toEqual([
+      "user:idp-bob#owner@organization:org-a",
+    ]);
+  });
+});
+
+describe("member.role_changed applies events in the order they happened", () => {
+  const roleChange = (newRole: MemberRole, timestamp: string) =>
+    ({
+      eventType: "member.role_changed",
+      organizationId: ORG_A,
+      userId: alice.idpUserId,
+      oldRole: "member",
+      newRole,
+      timestamp,
+    }) as const;
+
+  it("an event older than the membership vortex holds changes nothing", async () => {
+    const { store, state } = fakeStore(
+      [alice],
+      [
+        {
+          userId: alice.id,
+          organizationId: ORG_A,
+          role: "member",
+          syncedAt: "2026-12-15T10:05:00.000Z",
+        },
+      ],
+    );
+    const warden = fakeWarden();
+
+    // a promotion made at 10:00, delivered after a 10:05 sync saw her demoted
+    await handleMemberRoleChanged(
+      roleChange("admin", "2026-12-15T10:00:00.000Z"),
+      { store, ...warden.deps },
+    );
+
+    expect(state.rows[0]?.role).toBe("member");
+    expect(warden.ops).toEqual([]);
+  });
+
+  it("a newer event applies and stamps the membership with its own time", async () => {
+    const { store, state } = fakeStore(
+      [alice],
+      [
+        {
+          userId: alice.id,
+          organizationId: ORG_A,
+          role: "member",
+          syncedAt: "2026-12-15T09:55:00.000Z",
+        },
+      ],
+    );
+    const warden = fakeWarden();
+
+    await handleMemberRoleChanged(
+      roleChange("admin", "2026-12-15T10:00:00.000Z"),
+      { store, ...warden.deps },
+    );
+    // the older event, delivered late, then changes nothing
+    await handleMemberRoleChanged(
+      roleChange("owner", "2026-12-15T09:58:00.000Z"),
+      { store, ...warden.deps },
+    );
+
+    expect(state.rows[0]).toMatchObject({
+      role: "admin",
+      syncedAt: "2026-12-15T10:00:00.000Z",
+    });
+    expect(warden.ops.map((o) => o.op)).toEqual(["delete", "write"]);
   });
 });
 
@@ -513,6 +597,8 @@ const recordingDb = ({ existing }: { existing?: { id: string } } = {}) => {
     params: unknown[];
   }> = [];
 
+  const sets: Record<string, unknown>[] = [];
+
   const tableName = (table: unknown) =>
     (table as Record<symbol, string>)[Symbol.for("drizzle:Name")] ?? "?";
 
@@ -535,15 +621,33 @@ const recordingDb = ({ existing }: { existing?: { id: string } } = {}) => {
     },
     select: builder.select.bind(builder),
     update: (table: unknown) => ({
-      set: () => ({ where: capture("update", table) }),
+      set: (values: Record<string, unknown>) => {
+        sets.push(values);
+        return { where: capture("update", table) };
+      },
     }),
     delete: (table: unknown) => ({ where: capture("delete", table) }),
   };
 
-  return { db, statements };
+  return { db, statements, sets };
 };
 
 describe("drizzle membership store scoping", () => {
+  it("setRole with an event time updates only a membership synced before it, and stamps that time", async () => {
+    const { db, statements, sets } = recordingDb({ existing: { id: "row-1" } });
+    const store = createMembershipStore(db as never);
+    const at = new Date("2026-12-15T10:00:00.000Z");
+
+    const outcome = await store.setRole("local-alice", ORG_A, "admin", { at });
+
+    expect(sets).toEqual([{ role: "admin", syncedAt: at.toISOString() }]);
+    const [update] = statements;
+    expect(update?.kind).toBe("update");
+    expect(update?.sql).toContain('"synced_at" <');
+    expect(update?.params).toEqual(expect.arrayContaining([at.toISOString()]));
+    expect(outcome).toBe("kept-newer");
+  });
+
   it("setRole filters on both the user and the organization", async () => {
     const { db, statements } = recordingDb();
     const store = createMembershipStore(db as never);

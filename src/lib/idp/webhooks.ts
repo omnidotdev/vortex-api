@@ -25,7 +25,6 @@ import {
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
 import { deleteTuples, writeTuples } from "lib/warden/client";
-import { transferOrganizationOwnership } from "lib/warden/organization";
 import { enqueueTupleOps, supersedeQueuedTuples } from "lib/warden/syncQueue";
 
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
@@ -260,11 +259,6 @@ export interface IdpWebhookDeps {
     enabled: boolean;
     writeTuples: (tuples: WardenTuple[]) => Promise<void>;
     deleteTuples: (tuples: WardenTuple[]) => Promise<void>;
-    transferOwnership: (
-      organizationId: string,
-      previousOwnerIdpUserId: string,
-      newOwnerIdpUserId: string,
-    ) => Promise<void>;
   };
   queue: {
     enqueue: (
@@ -282,7 +276,6 @@ const defaultDeps = (): IdpWebhookDeps => ({
     enabled: isAuthzEnabled && !!AUTHZ_API_URL,
     writeTuples: (tuples) => writeTuples(AUTHZ_API_URL as string, tuples),
     deleteTuples: (tuples) => deleteTuples(AUTHZ_API_URL as string, tuples),
-    transferOwnership: transferOrganizationOwnership,
   },
   queue: {
     enqueue: (operation, tuples, description) =>
@@ -347,67 +340,6 @@ async function syncWardenBestEffort(
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }
-}
-
-/**
- * Atomically move the single `owner` tuple from the previous owner to the new
- * owner via {@link transferOrganizationOwnership} (write new, then delete old).
- *
- * On failure the two constituent tuple ops are enqueued for background retry so
- * a transient Warden outage is not silently dropped. The redundant write on the
- * retry path is idempotent.
- */
-async function syncOwnershipTransferBestEffort(
-  deps: IdpWebhookDeps,
-  organizationId: string,
-  previousOwnerIdpUserId: string,
-  newOwnerIdpUserId: string,
-): Promise<void> {
-  if (!deps.warden.enabled) return;
-
-  const newOwner = orgTuple(newOwnerIdpUserId, "owner", organizationId);
-  const previousOwner = orgTuple(
-    previousOwnerIdpUserId,
-    "owner",
-    organizationId,
-  );
-  const startedAt = new Date();
-
-  try {
-    await deps.warden.transferOwnership(
-      organizationId,
-      previousOwnerIdpUserId,
-      newOwnerIdpUserId,
-    );
-  } catch (err) {
-    logger.warn("Warden ownership transfer failed, enqueuing for retry", {
-      organizationId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-
-    await enqueueRetry(
-      deps,
-      "write",
-      [newOwner],
-      `transfer ownership (write new owner) org=${organizationId} user=${newOwnerIdpUserId}`,
-    );
-    await enqueueRetry(
-      deps,
-      "delete",
-      [previousOwner],
-      `transfer ownership (delete old owner) org=${organizationId} user=${previousOwnerIdpUserId}`,
-    );
-    return;
-  }
-
-  try {
-    await deps.queue.supersede([newOwner, previousOwner], startedAt);
-  } catch (err) {
-    logger.warn("Failed to supersede queued Warden retries after transfer", {
-      organizationId,
-      error: err instanceof Error ? err.message : String(err),
-    });
   }
 }
 
@@ -664,7 +596,16 @@ export async function handleMemberRemoved(
  * Updates the role in that organization only: the event names one
  * organization, and the user's role in their other organizations is unrelated.
  * Revokes every other role tuple the user could hold on it, then grants the new
- * role (or moves the single owner tuple on a transfer).
+ * role.
+ *
+ * A promotion to owner only grants: a workspace can have several owners (a
+ * collaborator made a co-owner keeps the workspace's own owner), and Gatekeeper
+ * announces any demotion as its own role change, so nothing here takes the
+ * owner role from anyone else.
+ *
+ * Events apply in the order they happened: the membership is stamped with the
+ * event's time, and an event older than the membership vortex holds (a later
+ * role change, or a sign-in, already synced it) changes nothing.
  */
 export async function handleMemberRoleChanged(
   payload: MemberRoleChangedPayload,
@@ -685,7 +626,21 @@ export async function handleMemberRoleChanged(
       return;
     }
 
-    await deps.store.setRole(vortexUserId, organizationId, newRole);
+    const outcome = await deps.store.setRole(
+      vortexUserId,
+      organizationId,
+      newRole,
+      { at: eventTime(payload.timestamp) },
+    );
+
+    if (outcome === "kept-newer") {
+      logger.info("Membership synced after the role change event, keeping it", {
+        idpUserId,
+        organizationId,
+        eventTimestamp: payload.timestamp,
+      });
+      return;
+    }
 
     await syncWardenBestEffort(
       deps,
@@ -693,27 +648,6 @@ export async function handleMemberRoleChanged(
       orgRoleTuples(idpUserId, organizationId, newRole),
       `revoke other roles org=${organizationId} user=${idpUserId} role=${newRole}`,
     );
-
-    // A role change to `owner` is an ownership-transfer signal. An org has
-    // exactly one `owner` tuple, so rather than a plain grant we atomically move
-    // it off the previous owner. The previous owner's local role is corrected by
-    // the separate role_changed webhook Gatekeeper emits for their demotion.
-    if (newRole === "owner") {
-      const previousOwnerIdpUserId = await deps.store.findOtherOwnerIdpId(
-        organizationId,
-        idpUserId,
-      );
-
-      if (previousOwnerIdpUserId) {
-        await syncOwnershipTransferBestEffort(
-          deps,
-          organizationId,
-          previousOwnerIdpUserId,
-          idpUserId,
-        );
-        return;
-      }
-    }
 
     await syncWardenBestEffort(
       deps,
