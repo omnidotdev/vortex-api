@@ -17,6 +17,9 @@
  * overwrite or prune a row something confirmed after they were checked (a
  * membership event, or fresher claims): stale claims would otherwise look
  * newer than a removal made after them and keep the membership alive.
+ * A removal deletes the row, leaving nothing to compare with, so it leaves a
+ * record (`membership_removal`), and claims checked before it neither write
+ * the workspace back nor authorize it.
  *
  * The claim can be absent: a token issued without the `organization` scope,
  * a user Gatekeeper lists no workspace for (releases before the empty list
@@ -34,9 +37,19 @@
  * event never reached from granting anything
  */
 
-import { and, eq, gte, isNull, lt, notInArray, or } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  or,
+} from "drizzle-orm";
 
-import { userOrganizationTable } from "lib/db/schema";
+import { membershipRemovalTable, userOrganizationTable } from "lib/db/schema";
 
 import type { dbPool } from "lib/db/db";
 import type { InsertUserOrganization } from "lib/db/schema";
@@ -100,8 +113,30 @@ export const resolveMemberships = async (
   }: { now?: number; claimsCheckedAt?: number } = {},
 ): Promise<{ organizationIds: string[]; fromClaims: boolean }> => {
   if (Array.isArray(organizationClaims)) {
-    const claims = organizationClaims.filter(isOrganizationClaim);
+    const claimed = organizationClaims.filter(isOrganizationClaim);
     const syncedAt = new Date(claimsCheckedAt).toISOString();
+
+    // A membership removed after the claims were checked is not theirs to
+    // bring back: the removal deleted the row, so no `syncedAt` is left to
+    // order the stale claims against, and the removal record stands in
+    const removedSince =
+      claimed.length > 0
+        ? await db
+            .select({ organizationId: membershipRemovalTable.organizationId })
+            .from(membershipRemovalTable)
+            .where(
+              and(
+                eq(membershipRemovalTable.userId, userId),
+                inArray(
+                  membershipRemovalTable.organizationId,
+                  claimed.map((org) => org.id),
+                ),
+                gt(membershipRemovalTable.removedAt, syncedAt),
+              ),
+            )
+        : [];
+    const removed = new Set(removedSince.map((row) => row.organizationId));
+    const claims = claimed.filter((org) => !removed.has(org.id));
     // only a row last confirmed before the claims were checked is theirs to
     // change; one confirmed since reflects a later state
     const confirmedBefore = or(

@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 
 import resolveAuth from "lib/auth/resolveAuth";
 import validateSession from "lib/auth/session";
+import { membershipRemovalTable } from "lib/db/schema";
 
 import type { dbPool } from "lib/db/db";
 
@@ -82,8 +83,12 @@ const makeFakeDb = (copy: string[], targetOrgId?: string) =>
     }),
     delete: () => ({ where: async () => {} }),
     select: () => ({
-      from: () => ({
-        where: async () => copy.map((organizationId) => ({ organizationId })),
+      from: (table: unknown) => ({
+        // no membership removal is newer than the claims
+        where: async () =>
+          table === membershipRemovalTable
+            ? []
+            : copy.map((organizationId) => ({ organizationId })),
       }),
     }),
   }) as unknown as typeof dbPool;

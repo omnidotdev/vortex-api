@@ -26,7 +26,14 @@ import type { SQL } from "drizzle-orm";
 const USER = "local-alice";
 const NOW = Date.parse("2026-12-15T12:00:00.000Z");
 
-const recordingDb = (copy: string[] = []) => {
+const tableName = (table: unknown) =>
+  (table as Record<symbol, string>)[Symbol.for("drizzle:Name")] ?? "?";
+
+/**
+ * `copy` answers a read of the membership copy, `removed` a read of the
+ * removal records (the workspaces whose removal is newer than the claims)
+ */
+const recordingDb = (copy: string[] = [], removed: string[] = []) => {
   const dialect = new PgDialect({ casing: "snake_case" });
   const upserts: Array<{
     values: unknown;
@@ -63,8 +70,12 @@ const recordingDb = (copy: string[] = []) => {
       where: async (where: SQL) => render("delete", where),
     }),
     select: () => ({
-      from: () => ({
+      from: (table: unknown) => ({
         where: async (where: SQL) => {
+          if (tableName(table) === "membership_removal") {
+            render("removals", where);
+            return removed.map((organizationId) => ({ organizationId }));
+          }
           render("select", where);
           return copy.map((organizationId) => ({ organizationId }));
         },
@@ -121,8 +132,10 @@ describe("resolveMemberships with the organizations claim", () => {
     expect(upserts[0]?.set).toMatchObject({ role: "admin", syncedAt });
 
     // the copy itself never decides when the claim is present
-    expect(statements.map((s) => s.kind)).toEqual(["delete"]);
-    const [prune] = statements;
+    expect(statements.map((s) => s.kind)).toEqual(["removals", "delete"]);
+    const [removals, prune] = statements;
+    expect(removals?.sql).toContain('"removed_at" > $4');
+    expect(removals?.params).toEqual([USER, "org-a", "org-p", syncedAt]);
     expect(prune?.sql).toContain('"user_id" = $1');
     expect(prune?.sql).toContain('"organization_id" not in ($2, $3)');
     expect(prune?.params).toEqual([USER, "org-a", "org-p", syncedAt]);
@@ -150,7 +163,7 @@ describe("resolveMemberships with the organizations claim", () => {
     expect(upserts[0]?.setWhere?.sql).toContain('"synced_at" < $1');
     expect(upserts[0]?.setWhere?.params).toEqual([stamp]);
 
-    const [prune] = statements;
+    const prune = statements.find((s) => s.kind === "delete");
     expect(prune?.sql).toContain('"synced_at" < $3');
     expect(prune?.params).toEqual([USER, "org-a", stamp]);
   });
@@ -166,6 +179,30 @@ describe("resolveMemberships with the organizations claim", () => {
     expect(statements[0]?.kind).toBe("delete");
     expect(statements[0]?.sql).toContain('"user_organization"."user_id" = $1');
     expect(statements[0]?.params).toEqual([USER, new Date(NOW).toISOString()]);
+  });
+});
+
+describe("resolveMemberships against a removal newer than the claims", () => {
+  it("neither writes back nor authorizes a workspace removed after the claims were checked", async () => {
+    // cached claims checked before the member was removed still list org-a
+    const { db, upserts } = recordingDb([], ["org-a"]);
+
+    const result = await resolveMemberships(
+      db,
+      USER,
+      [
+        { id: "org-a", slug: "a", type: "team", roles: ["member"] },
+        { id: "org-b", slug: "b", type: "team", roles: ["member"] },
+      ],
+      { now: NOW, claimsCheckedAt: NOW - 20_000 },
+    );
+
+    expect(result).toEqual({ organizationIds: ["org-b"], fromClaims: true });
+    expect(
+      upserts.map(
+        (u) => (u.values as { organizationId: string }).organizationId,
+      ),
+    ).toEqual(["org-b"]);
   });
 });
 

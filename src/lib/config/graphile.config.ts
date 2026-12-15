@@ -147,6 +147,13 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     match: "public.workflow_permission",
     tags: { behavior: ["-*"] },
   },
+  // Membership removal records only order Vortex's own membership copy
+  // against cached claims (lib/auth/membershipMirror.ts)
+  {
+    kind: "class",
+    match: "public.membership_removal",
+    tags: { behavior: ["-*"] },
+  },
   // Usage counters are billing plumbing written only by the run/invocation
   // admission path through the direct pool, never by a GraphQL caller
   {

@@ -85,6 +85,8 @@ const recordingDb = () => {
       }),
     }),
     delete: () => ({ where: async () => {} }),
+    // no removal is newer than the claims
+    select: () => ({ from: () => ({ where: async () => [] }) }),
   };
 
   return { db, stamps };

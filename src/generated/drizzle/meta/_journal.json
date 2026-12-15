@@ -50,6 +50,13 @@
       "when": 1797035651312,
       "tag": "0006_bizarre_nextwave",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797362135928,
+      "tag": "0007_giant_ma_gnuci",
+      "breakpoints": true
     }
   ]
 }

@@ -452,6 +452,11 @@ const recordingDb = ({ existing }: { existing?: { id: string } } = {}) => {
   }> = [];
 
   const sets: Record<string, unknown>[] = [];
+  const inserts: Array<{
+    table: string;
+    values: Record<string, unknown>;
+    set?: Record<string, unknown>;
+  }> = [];
 
   const tableName = (table: unknown) =>
     (table as Record<symbol, string>)[Symbol.for("drizzle:Name")] ?? "?";
@@ -481,9 +486,20 @@ const recordingDb = ({ existing }: { existing?: { id: string } } = {}) => {
       },
     }),
     delete: (table: unknown) => ({ where: capture("delete", table) }),
+    insert: (table: unknown) => ({
+      values: (values: Record<string, unknown>) => ({
+        onConflictDoUpdate: async ({
+          set,
+        }: {
+          set: Record<string, unknown>;
+        }) => {
+          inserts.push({ table: tableName(table), values, set });
+        },
+      }),
+    }),
   };
 
-  return { db, statements, sets };
+  return { db, statements, sets, inserts };
 };
 
 describe("drizzle membership store scoping", () => {
@@ -559,8 +575,35 @@ describe("drizzle membership store scoping", () => {
     expect(outcome).toBe("absent");
   });
 
+  it("removeMembership records when the membership ended, for claims cached before it", async () => {
+    const { db, inserts, statements } = recordingDb();
+    const store = createMembershipStore(db as never);
+    const at = new Date("2026-12-15T10:00:00.000Z");
+
+    await store.removeMembership("local-alice", ORG_A, { syncedBefore: at });
+
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]).toMatchObject({
+      table: "membership_removal",
+      values: {
+        userId: "local-alice",
+        organizationId: ORG_A,
+        removedAt: at.toISOString(),
+      },
+    });
+    // a redelivered older removal never moves the record back
+    expect(Object.keys(inserts[0]?.set ?? {})).toEqual(["removedAt"]);
+    // records older than any cached claims are pruned
+    const prune = statements.find(
+      (s) => s.table === "membership_removal" && s.kind === "delete",
+    );
+    expect(prune?.sql).toContain('"removed_at" <');
+  });
+
   it("removeMembership keeps a membership synced since, grants included", async () => {
-    const { db, statements } = recordingDb({ existing: { id: "row-1" } });
+    const { db, statements, inserts } = recordingDb({
+      existing: { id: "row-1" },
+    });
     const store = createMembershipStore(db as never);
 
     const outcome = await store.removeMembership("local-alice", ORG_A, {
@@ -569,5 +612,6 @@ describe("drizzle membership store scoping", () => {
 
     expect(outcome).toBe("kept-newer");
     expect(statements.map((s) => s.table)).toEqual(["user_organization"]);
+    expect(inserts).toEqual([]);
   });
 });

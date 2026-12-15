@@ -7,12 +7,13 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
   integrationTable,
   mcpServerTable,
+  membershipRemovalTable,
   pluginTable,
   userOrganizationTable,
   userTable,
@@ -56,7 +57,17 @@ export interface MembershipStore {
   deleteOrganizationData(organizationId: string): Promise<void>;
 }
 
-type Db = Pick<typeof dbPool, "query" | "select" | "update" | "delete">;
+type Db = Pick<
+  typeof dbPool,
+  "query" | "select" | "update" | "delete" | "insert"
+>;
+
+/**
+ * How long a removal record is kept: far longer than any claims are cached
+ * (seconds, a minute or so through an identity provider outage), after which
+ * no claims checked before the removal can still be written back
+ */
+const REMOVAL_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Drizzle-backed membership store.
@@ -124,6 +135,31 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
       });
       if (kept) return "kept-newer";
     }
+
+    // Claims checked before the removal can still be written back (they are
+    // cached), and the deleted row leaves nothing to order them against
+    const removedAt = (syncedBefore ?? new Date()).toISOString();
+    await db
+      .insert(membershipRemovalTable)
+      .values({ userId, organizationId, removedAt })
+      .onConflictDoUpdate({
+        target: [
+          membershipRemovalTable.userId,
+          membershipRemovalTable.organizationId,
+        ],
+        // the later removal wins, so a redelivered older one changes nothing
+        set: {
+          removedAt: sql`greatest(${membershipRemovalTable.removedAt}, excluded.removed_at)`,
+        },
+      });
+    await db
+      .delete(membershipRemovalTable)
+      .where(
+        lt(
+          membershipRemovalTable.removedAt,
+          new Date(Date.now() - REMOVAL_RECORD_TTL_MS).toISOString(),
+        ),
+      );
 
     // A per-workflow grant only meant something while the user was a member
     await db

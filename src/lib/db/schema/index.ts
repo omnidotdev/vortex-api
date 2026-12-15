@@ -20,6 +20,8 @@ export * from "./integration.table";
 export * from "./integrationDefinition.table";
 // MCP Servers (Model Context Protocol)
 export * from "./mcpServer.table";
+// Membership removals (orders the membership copy against cached claims)
+export * from "./membershipRemoval.table";
 // OAuth tables
 export * from "./oauthState.table";
 export * from "./oauthToken.table";
