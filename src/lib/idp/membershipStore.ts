@@ -7,7 +7,7 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, lt, ne } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
@@ -22,6 +22,12 @@ import {
 
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
 
+/**
+ * What a removal did: dropped the membership, kept one synced after the
+ * removal (re-confirmed since), or found none to drop
+ */
+type RemovalOutcome = "removed" | "kept-newer" | "absent";
+
 export interface MembershipStore {
   /** Local vortex user id for a Gatekeeper (IDP) user id */
   findUserIdByIdpId(idpUserId: string): Promise<string | null>;
@@ -31,8 +37,16 @@ export interface MembershipStore {
     organizationId: string,
     role: MemberRole,
   ): Promise<void>;
-  /** Drop the user's membership and per-workflow grants in one organization */
-  removeMembership(userId: string, organizationId: string): Promise<void>;
+  /**
+   * Drop the user's membership and per-workflow grants in one organization.
+   * With `syncedBefore`, a membership synced at or after it is kept, grants
+   * included: a sign-in or a later event re-confirmed it after the removal
+   */
+  removeMembership(
+    userId: string,
+    organizationId: string,
+    options?: { syncedBefore?: Date },
+  ): Promise<RemovalOutcome>;
   /** Gatekeeper id of an owner of the organization other than this user */
   findOtherOwnerIdpId(
     organizationId: string,
@@ -70,15 +84,32 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
       );
   },
 
-  removeMembership: async (userId, organizationId) => {
-    await db
+  removeMembership: async (userId, organizationId, { syncedBefore } = {}) => {
+    const membership = and(
+      eq(userOrganizationTable.userId, userId),
+      eq(userOrganizationTable.organizationId, organizationId),
+    );
+
+    // One statement, so a sync landing meanwhile is either seen or kept
+    const removed = await db
       .delete(userOrganizationTable)
       .where(
         and(
-          eq(userOrganizationTable.userId, userId),
-          eq(userOrganizationTable.organizationId, organizationId),
+          membership,
+          syncedBefore
+            ? lt(userOrganizationTable.syncedAt, syncedBefore.toISOString())
+            : undefined,
         ),
-      );
+      )
+      .returning({ id: userOrganizationTable.id });
+
+    if (removed.length === 0 && syncedBefore) {
+      const kept = await db.query.userOrganizationTable.findFirst({
+        where: membership,
+        columns: { id: true },
+      });
+      if (kept) return "kept-newer";
+    }
 
     // A per-workflow grant only meant something while the user was a member
     await db
@@ -95,6 +126,8 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
           ),
         ),
       );
+
+    return removed.length > 0 ? "removed" : "absent";
   },
 
   findOtherOwnerIdpId: async (organizationId, excludeIdpUserId) => {

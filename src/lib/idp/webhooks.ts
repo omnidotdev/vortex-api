@@ -591,12 +591,28 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
 }
 
 /**
+ * When an event happened, from its `timestamp` (the CloudEvent time), or
+ * undefined when it carries none that parses
+ */
+const eventTime = (timestamp: unknown): Date | undefined => {
+  if (typeof timestamp !== "string" || !timestamp) return undefined;
+  const at = new Date(timestamp);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+};
+
+/**
  * Handle member removed event.
  * Removes the membership in that organization only (the user keeps their other
  * memberships), with their per-workflow grants there, and revokes every role
  * tuple they could hold on it, whatever role vortex last mirrored. The revoke
  * keys on the Gatekeeper user id from the payload, so it runs even when vortex
  * never mirrored the user.
+ *
+ * A removal older than the membership vortex holds changes nothing: a
+ * membership synced after the event (the user signed in, or rejoined and was
+ * synced, since) was re-confirmed by Gatekeeper after the removal, so a late
+ * or redelivered event must not undo it. An event without a usable timestamp
+ * removes whatever is there.
  */
 export async function handleMemberRemoved(
   payload: MemberRemovedPayload,
@@ -608,7 +624,19 @@ export async function handleMemberRemoved(
     const vortexUserId = await deps.store.findUserIdByIdpId(idpUserId);
 
     if (vortexUserId) {
-      await deps.store.removeMembership(vortexUserId, organizationId);
+      const outcome = await deps.store.removeMembership(
+        vortexUserId,
+        organizationId,
+        { syncedBefore: eventTime(payload.timestamp) },
+      );
+
+      if (outcome === "kept-newer") {
+        logger.info(
+          "Membership re-confirmed after the removal event, keeping it",
+          { idpUserId, organizationId, eventTimestamp: payload.timestamp },
+        );
+        return;
+      }
     } else {
       logger.warn("User not found in Vortex, revoking Warden tuples only", {
         idpUserId,

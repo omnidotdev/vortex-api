@@ -47,6 +47,8 @@ interface Row {
   userId: string;
   organizationId: string;
   role: MemberRole;
+  /** When the row was last synced from Gatekeeper (ISO), if the test cares */
+  syncedAt?: string;
 }
 
 interface Grant {
@@ -75,14 +77,24 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
         }
       }
     },
-    removeMembership: async (userId, organizationId) => {
-      state.rows = state.rows.filter(
-        (r) => !(r.userId === userId && r.organizationId === organizationId),
+    removeMembership: async (userId, organizationId, options = {}) => {
+      const row = state.rows.find(
+        (r) => r.userId === userId && r.organizationId === organizationId,
       );
+      if (
+        row &&
+        options.syncedBefore &&
+        row.syncedAt &&
+        new Date(row.syncedAt) >= options.syncedBefore
+      ) {
+        return "kept-newer";
+      }
+      state.rows = state.rows.filter((r) => r !== row);
       state.grants = state.grants.filter(
         (g) =>
           !(g.userId === userId && g.workflowOrganizationId === organizationId),
       );
+      return row ? "removed" : "absent";
     },
     findOtherOwnerIdpId: async (organizationId, excludeIdpUserId) => {
       const owner = state.rows.find(
@@ -308,6 +320,84 @@ describe("member.removed is scoped to the event's organization", () => {
   });
 });
 
+describe("member.removed never undoes a membership re-confirmed after it", () => {
+  const removedAt = "2026-12-15T10:00:00.000Z";
+  const removal = (timestamp: string) =>
+    ({
+      eventType: "member.removed",
+      organizationId: ORG_A,
+      userId: alice.idpUserId,
+      timestamp,
+    }) as const;
+
+  it("a removal older than the membership vortex holds keeps it, its grants, and its access", async () => {
+    // alice signed in (or rejoined and was synced) after the removal
+    const { store, state } = fakeStore(
+      [alice],
+      [
+        {
+          userId: alice.id,
+          organizationId: ORG_A,
+          role: "member",
+          syncedAt: "2026-12-15T10:05:00.000Z",
+        },
+      ],
+      [{ userId: alice.id, workflowOrganizationId: ORG_A }],
+    );
+    const warden = fakeWarden();
+
+    await handleMemberRemoved(removal(removedAt), { store, ...warden.deps });
+
+    expect(state.rows).toHaveLength(1);
+    expect(state.grants).toHaveLength(1);
+    expect(warden.ops).toEqual([]);
+  });
+
+  it("a removal newer than the membership drops it and revokes its access", async () => {
+    const { store, state } = fakeStore(
+      [alice],
+      [
+        {
+          userId: alice.id,
+          organizationId: ORG_A,
+          role: "member",
+          syncedAt: "2026-12-15T09:55:00.000Z",
+        },
+      ],
+      [{ userId: alice.id, workflowOrganizationId: ORG_A }],
+    );
+    const warden = fakeWarden();
+
+    await handleMemberRemoved(removal(removedAt), { store, ...warden.deps });
+
+    expect(state.rows).toEqual([]);
+    expect(state.grants).toEqual([]);
+    expect(warden.ops.map((o) => o.op)).toEqual(["delete"]);
+  });
+
+  it("an event without a usable timestamp removes whatever is there", async () => {
+    for (const timestamp of ["", "not a date"]) {
+      const { store, state } = fakeStore(
+        [alice],
+        [
+          {
+            userId: alice.id,
+            organizationId: ORG_A,
+            role: "member",
+            syncedAt: "2026-12-15T10:05:00.000Z",
+          },
+        ],
+      );
+      const warden = fakeWarden();
+
+      await handleMemberRemoved(removal(timestamp), { store, ...warden.deps });
+
+      expect(state.rows).toEqual([]);
+      expect(warden.ops.map((o) => o.op)).toEqual(["delete"]);
+    }
+  });
+});
+
 describe("organization.deleted revokes on the Warden subject id", () => {
   it("revokes every member's role tuples keyed on the Gatekeeper user id", async () => {
     const { store, state } = fakeStore(
@@ -413,7 +503,7 @@ describe("Warden sync keeps the latest intent", () => {
  * to SQL text and params, so the scoping of the real store is asserted without
  * a database. Subqueries are built (never run) by a connectionless drizzle
  */
-const recordingDb = () => {
+const recordingDb = ({ existing }: { existing?: { id: string } } = {}) => {
   const dialect = new PgDialect({ casing: "snake_case" });
   const builder = drizzle.mock({ casing: "snake_case" });
   const statements: Array<{
@@ -434,10 +524,15 @@ const recordingDb = () => {
       sql: rendered.sql,
       params: rendered.params,
     });
-    return Promise.resolve([]);
+    // nothing matches, so `.returning()` answers no rows either
+    const result = Promise.resolve([]);
+    return Object.assign(result, { returning: () => result });
   };
 
   const db = {
+    query: {
+      userOrganizationTable: { findFirst: async () => existing },
+    },
     select: builder.select.bind(builder),
     update: (table: unknown) => ({
       set: () => ({ where: capture("update", table) }),
@@ -486,5 +581,35 @@ describe("drizzle membership store scoping", () => {
     expect(grants?.params).toEqual(
       expect.arrayContaining(["local-alice", ORG_A]),
     );
+  });
+
+  it("removeMembership with syncedBefore deletes only a membership synced before it", async () => {
+    const { db, statements } = recordingDb();
+    const store = createMembershipStore(db as never);
+    const before = new Date("2026-12-15T10:00:00.000Z");
+
+    const outcome = await store.removeMembership("local-alice", ORG_A, {
+      syncedBefore: before,
+    });
+
+    const [membership] = statements;
+    expect(membership?.table).toBe("user_organization");
+    expect(membership?.sql).toContain('"synced_at" <');
+    expect(membership?.params).toEqual(
+      expect.arrayContaining([before.toISOString()]),
+    );
+    expect(outcome).toBe("absent");
+  });
+
+  it("removeMembership keeps a membership synced since, grants included", async () => {
+    const { db, statements } = recordingDb({ existing: { id: "row-1" } });
+    const store = createMembershipStore(db as never);
+
+    const outcome = await store.removeMembership("local-alice", ORG_A, {
+      syncedBefore: new Date("2026-12-15T10:00:00.000Z"),
+    });
+
+    expect(outcome).toBe("kept-newer");
+    expect(statements.map((s) => s.table)).toEqual(["user_organization"]);
   });
 });
