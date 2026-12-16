@@ -26,6 +26,8 @@ import {
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_URL,
+  HALCYON_API_URL,
+  HALCYON_IDP_WEBHOOK_SECRET,
   HALO_API_URL,
   HALO_IDP_WEBHOOK_SECRET,
   HERALD_API_URL,
@@ -1123,6 +1125,14 @@ export const workspaceDeletionReceivers = () => [
       "revoke the store ownership a removed member held as the stores' creator",
     accountPurpose:
       "cancel every store subscription the account pays for and unlink it from store customers",
+  },
+  {
+    product: "halcyon",
+    apiUrl: HALCYON_API_URL,
+    secret: HALCYON_IDP_WEBHOOK_SECRET,
+    receiverSecret: "IDP_WEBHOOK_SECRET",
+    purpose:
+      "delete the workspace's saved sites, audits, findings, fixes, and usage records",
   },
 ];
 
