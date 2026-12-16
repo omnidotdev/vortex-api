@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { eventWorkflows } from "lib/db/seeds/eventWorkflows.seed";
+import { HTML_RENDERER_SOURCE } from "lib/email/htmlRenderer";
 import submissionFailed from "../lib/db/seeds/haloFulfillmentSubmissionFailed.workflow.json";
 
 type Wf = {
@@ -16,7 +17,9 @@ const stepById = (id: string) =>
 
 const runBuild = (data: Record<string, unknown>) => {
   const step = stepById("build-emails") as { code: { source: string } };
-  return new Function("input", step.code.source)({ d: data }) as {
+  return new Function("input", `${HTML_RENDERER_SOURCE}\n${step.code.source}`)({
+    d: data,
+  }) as {
     ownerEmail: string;
     ownerSubject: string;
     ownerHtml: string;
@@ -50,6 +53,30 @@ describe("halo fulfillment submission failed workflow", () => {
     );
     expect(trigger.trigger.config.source).toBe("omni.halo");
     expect(wf.executor).toBe("hatchet");
+  });
+
+  it("is seeded with the HTML renderer, in the native sandbox", () => {
+    const seeded = eventWorkflows.find(
+      (w) => w.name === "halo-fulfillment-submission-failed",
+    );
+    if (!seeded) throw new Error("workflow not seeded");
+    const build = (
+      seeded.definition as {
+        steps: Array<{
+          id: string;
+          code?: { source: string; sandbox: string };
+        }>;
+      }
+    ).steps.find((s) => s.id === "build-emails");
+    expect(build?.code?.source.startsWith(HTML_RENDERER_SOURCE)).toBe(true);
+    expect(build?.code?.sandbox).toBe("native");
+  });
+
+  it("flattens the subject to one line", () => {
+    const out = runBuild({ ...failed, orderNumber: "#1\r\nBcc: x@evil.test" });
+    expect(out.ownerSubject).toBe(
+      "Action needed: order #1 Bcc: x@evil.test was not sent to your supplier",
+    );
   });
 
   it("is seeded with a route for the event", () => {
@@ -94,10 +121,17 @@ describe("halo fulfillment submission failed workflow", () => {
     });
   });
 
-  it("sends the built email to the built recipient", () => {
+  it("sends the built email to the built recipient, as trusted HTML", () => {
     const send = stepById("send-owner") as {
-      email: { to: string; subject: string; body: string; contentType: string };
+      email: {
+        to: string;
+        subject: string;
+        body: string;
+        contentType: string;
+        trustedHtml?: boolean;
+      };
     };
+    expect(send.email.trustedHtml).toBe(true);
     expect(send.email.to).toBe("{{steps['build-emails'].output.ownerEmail}}");
     expect(send.email.subject).toBe(
       "{{steps['build-emails'].output.ownerSubject}}",

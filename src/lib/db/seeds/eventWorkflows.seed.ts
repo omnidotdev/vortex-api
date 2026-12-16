@@ -1247,7 +1247,7 @@ export const eventWorkflows = [
     description:
       "Tell a Halo store owner when a paid order was not sent to the supplier or was put on hold",
     // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
-    definition: haloFulfillmentSubmissionFailed as any,
+    definition: withHtmlRenderer(haloFulfillmentSubmissionFailed) as any,
     routes: [
       {
         typePattern: "halo.fulfillment.submission_failed",
