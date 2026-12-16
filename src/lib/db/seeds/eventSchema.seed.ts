@@ -1139,6 +1139,86 @@ const privateEvents: Omit<
       ["repositoryId", "pullRequestId", "number", "targetBranch"],
     ),
   },
+  {
+    name: "arbor.product_grant.created",
+    source: "omni.arbor",
+    description:
+      "A repository admin granted a first-party product access to a repository",
+    payloadSchema: schema(
+      {
+        grantId: str("Product repository grant ID"),
+        repositoryId: str("Granted repository ID"),
+        organizationId: str(
+          "Organization (workspace) that owns the repository",
+        ),
+        serviceUserId: str("The product's service user ID"),
+        grantedById: str("User ID of the repository admin who granted access"),
+        refPatterns: {
+          type: "array",
+          items: { type: "string" },
+          description: "Refs the product may write, e.g. refs/heads/halcyon/**",
+        },
+        landWhenChecksPass: bool(
+          "Whether the product may land its changes once required checks pass",
+        ),
+        createdAt: iso("When the grant was created"),
+      },
+      ["grantId", "repositoryId", "organizationId", "serviceUserId"],
+    ),
+  },
+  {
+    name: "arbor.product_grant.revoked",
+    source: "omni.arbor",
+    description:
+      "A first-party product's access to a repository was revoked, by the product itself or a repository admin",
+    payloadSchema: schema(
+      {
+        grantId: str("Product repository grant ID"),
+        repositoryId: str("Repository the grant covered"),
+        organizationId: str(
+          "Organization (workspace) that owns the repository",
+        ),
+        serviceUserId: str("The product's service user ID"),
+        revokedById: {
+          type: ["string", "null"],
+          description:
+            "User ID of the repository admin who revoked access, null when the product revoked its own grant",
+        },
+        revokedAt: iso("When the grant was revoked"),
+      },
+      ["grantId", "repositoryId", "organizationId", "serviceUserId"],
+    ),
+  },
+  {
+    name: "arbor.verification_check.reported",
+    source: "omni.arbor",
+    description: "A verification check result was reported on a change",
+    payloadSchema: schema(
+      {
+        changeId: str("Change the check runs on"),
+        repositoryId: str("Repository the change belongs to"),
+        pullRequestId: {
+          type: ["string", "null"],
+          description: "Pull request the change is linked to, if any",
+        },
+        name: str("Check name, e.g. unit-tests, lint"),
+        status: {
+          type: "string",
+          enum: [
+            "pending",
+            "running",
+            "passed",
+            "failed",
+            "errored",
+            "skipped",
+          ],
+          description: "Check status",
+        },
+        required: bool("Whether the check blocks merge"),
+      },
+      ["changeId", "repositoryId", "name", "status", "required"],
+    ),
+  },
   // Trellis (knowledge garden)
   {
     name: "trellis.vault.synced",
