@@ -980,8 +980,9 @@ export const aetherSubscriptions = ({
  * tokens they made for it revoked, and a member whose role changes has the
  * workspace's admin rights taken off their tokens unless they still own or
  * administer it (fractal-api re-reads the role from Gatekeeper, so the event
- * only needs to say who and when). The secret is fractal-api's
- * IDP_WEBHOOK_SECRET
+ * only needs to say who and when). A renamed workspace's projects move to its
+ * new handle, so that delivery carries the identity ({@link
+ * ORG_IDENTITY_TRANSFORM}). The secret is fractal-api's IDP_WEBHOOK_SECRET
  */
 export const fractalSubscriptions = ({
   apiUrl,
@@ -1008,6 +1009,11 @@ export const fractalSubscriptions = ({
         name: "fractal-idp-member-role-changed",
         purpose:
           "take the workspace's admin rights off the member's API tokens unless they still hold them",
+      },
+      {
+        type: "gatekeeper.organization.updated",
+        purpose: "move the workspace's projects to its new handle",
+        transform: ORG_IDENTITY_TRANSFORM,
       },
     ],
   });
@@ -1443,7 +1449,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "FRACTAL_API_URL / FRACTAL_IDP_WEBHOOK_SECRET not set, Fractal workspace-deletion and member-change delivery disabled",
+      "FRACTAL_API_URL / FRACTAL_IDP_WEBHOOK_SECRET not set, Fractal workspace-deletion, workspace-rename, and member-change delivery disabled",
     );
   }
 
