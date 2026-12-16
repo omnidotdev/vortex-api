@@ -549,12 +549,12 @@ describe("workspace-deletion subscriptions", () => {
     ).toEqual(["signet", "crystal", "halo"]);
   });
 
-  test("Signet gets member removals so a departed member's API keys are revoked", () => {
+  test("Signet and Halo get member removals so a departed member's API keys and store ownership are revoked", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "memberPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["signet"]);
+    ).toEqual(["signet", "halo"]);
   });
 
   test("covers every product that deletes workspace data on this event", () => {

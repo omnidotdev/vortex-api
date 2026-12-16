@@ -1112,6 +1112,8 @@ export const workspaceDeletionReceivers = () => [
     secret: HALO_IDP_WEBHOOK_SECRET,
     receiverSecret: "AUTH_WEBHOOK_SECRET",
     purpose: "cancel the workspace's store subscriptions and delete its stores",
+    memberPurpose:
+      "revoke the store ownership a removed member held as the stores' creator",
     accountPurpose:
       "cancel every store subscription the account pays for and unlink it from store customers",
   },
