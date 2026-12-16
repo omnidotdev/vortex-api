@@ -15,6 +15,7 @@ import crystalSponsorshipCancelled from "./crystalSponsorshipCancelled.workflow.
 import crystalSponsorshipCreated from "./crystalSponsorshipCreated.workflow.json";
 import crystalSponsorshipPaymentFailed from "./crystalSponsorshipPaymentFailed.workflow.json";
 import crystalSponsorshipRenewed from "./crystalSponsorshipRenewed.workflow.json";
+import haloFulfillmentSubmissionFailed from "./haloFulfillmentSubmissionFailed.workflow.json";
 import haloOrderConfirmed from "./haloOrderConfirmed.workflow.json";
 import haloOrderShipped from "./haloOrderShipped.workflow.json";
 import haloSubscriptionCanceled from "./haloSubscriptionCanceled.workflow.json";
@@ -1235,6 +1236,21 @@ export const eventWorkflows = [
     routes: [
       {
         typePattern: "halo.fulfillment.shipped",
+        sourcePattern: "omni.halo",
+        priority: 10,
+        celCondition: null,
+      },
+    ],
+  },
+  {
+    name: "halo-fulfillment-submission-failed",
+    description:
+      "Tell a Halo store owner when a paid order was not sent to the supplier or was put on hold",
+    // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
+    definition: haloFulfillmentSubmissionFailed as any,
+    routes: [
+      {
+        typePattern: "halo.fulfillment.submission_failed",
         sourcePattern: "omni.halo",
         priority: 10,
         celCondition: null,
