@@ -572,6 +572,67 @@ describe("workspace-deletion subscriptions", () => {
       "crystal",
       "halo",
       "halcyon",
+      "chronicle",
+    ]);
+  });
+
+  test("Chronicle gets workspace deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
+    const chronicle = workspaceDeletionReceivers().find(
+      (r) => r.product === "chronicle",
+    );
+
+    expect(chronicle).toMatchObject({
+      receiverSecret: "IDP_WEBHOOK_SECRET",
+      purpose: "delete the workspace's audit log and activity events",
+    });
+    expect(chronicle).not.toHaveProperty("accountPurpose");
+
+    const subs = workspaceDeletionSubscriptions(
+      [
+        {
+          ...receiver(
+            "chronicle",
+            "https://api.chronicle.omni.dev/",
+            "ch-secret",
+          ),
+          purpose: chronicle?.purpose ?? "",
+        },
+      ],
+      () => {},
+    );
+
+    expect(
+      subs.map((s) => [
+        s.name,
+        s.sourcePattern,
+        s.typePattern,
+        s.targetUrl,
+        s.hmacSecret,
+        s.signatureHeader,
+      ]),
+    ).toEqual([
+      [
+        "chronicle-idp-organization-deleted",
+        "omni.gatekeeper",
+        "gatekeeper.organization.deleted",
+        "https://api.chronicle.omni.dev/webhooks/idp",
+        "ch-secret",
+        "x-idp-signature",
+      ],
+    ]);
+    expect(subs[0]?.transform).toBe(IDP_EVENT_TRANSFORM);
+  });
+
+  test("Chronicle is left out, with a warning, until its identity webhook secret is set", () => {
+    const warnings: string[] = [];
+    const subs = workspaceDeletionSubscriptions(
+      [receiver("chronicle", "https://api.chronicle.omni.dev", undefined)],
+      (message) => warnings.push(message),
+    );
+
+    expect(subs).toEqual([]);
+    expect(warnings).toEqual([
+      "CHRONICLE_API_URL / CHRONICLE_IDP_WEBHOOK_SECRET not set, chronicle workspace-deletion delivery disabled",
     ]);
   });
 

@@ -168,6 +168,9 @@ const HALO_API_URL = process.env.HALO_API_URL;
 const HALO_IDP_WEBHOOK_SECRET = process.env.HALO_IDP_WEBHOOK_SECRET;
 const HALCYON_API_URL = process.env.HALCYON_API_URL;
 const HALCYON_IDP_WEBHOOK_SECRET = process.env.HALCYON_IDP_WEBHOOK_SECRET;
+// Chronicle's identity webhook secret (its IDP_WEBHOOK_SECRET); its URL is
+// CHRONICLE_API_URL above
+const CHRONICLE_IDP_WEBHOOK_SECRET = process.env.CHRONICLE_IDP_WEBHOOK_SECRET;
 const SIGNET_API_URL = process.env.SIGNET_API_URL;
 const SIGNET_IDP_WEBHOOK_SECRET = process.env.SIGNET_IDP_WEBHOOK_SECRET;
 const MYFI_API_URL = process.env.MYFI_API_URL;
@@ -402,6 +405,7 @@ export {
   CACHE_URL,
   // Chronicle audit-log ingest
   CHRONICLE_API_URL,
+  CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
   // Facet consent erasure delivery
   // omni-api marketing consent source delivery

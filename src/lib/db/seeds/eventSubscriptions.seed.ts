@@ -14,6 +14,7 @@ import {
   BIFROST_IDP_WEBHOOK_SECRET,
   BILLING_BASE_URL,
   CHRONICLE_API_URL,
+  CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
   CONSENT_SOURCES_WEBHOOK_SECRET,
   CONSENT_WEBHOOK_SECRET,
@@ -1139,6 +1140,13 @@ export const workspaceDeletionReceivers = () => [
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose:
       "delete the workspace's saved sites, audits, findings, fixes, and usage records",
+  },
+  {
+    product: "chronicle",
+    apiUrl: CHRONICLE_API_URL,
+    secret: CHRONICLE_IDP_WEBHOOK_SECRET,
+    receiverSecret: "IDP_WEBHOOK_SECRET",
+    purpose: "delete the workspace's audit log and activity events",
   },
 ];
 
