@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { HTML_RENDERER_SOURCE } from "lib/email/htmlRenderer";
 import orderConfirmed from "../lib/db/seeds/haloOrderConfirmed.workflow.json";
 import orderShipped from "../lib/db/seeds/haloOrderShipped.workflow.json";
 import canceled from "../lib/db/seeds/haloSubscriptionCanceled.workflow.json";
@@ -19,7 +20,9 @@ const stepById = (wf: Wf, id: string) =>
 
 const runBuild = (wf: Wf, data: Record<string, unknown>) => {
   const step = stepById(wf, "build-emails") as { code: { source: string } };
-  return new Function("input", step.code.source)({ d: data }) as {
+  return new Function("input", `${HTML_RENDERER_SOURCE}\n${step.code.source}`)({
+    d: data,
+  }) as {
     buyerHtml: string;
     replyTo: string;
     sellerHtml?: string;
