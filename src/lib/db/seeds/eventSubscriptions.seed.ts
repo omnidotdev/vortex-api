@@ -28,6 +28,8 @@ import {
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_URL,
   HALCYON_API_URL,
+  HALCYON_ARBOR_EVENTS_SECRET,
+  HALCYON_FORGE_URL,
   HALCYON_IDP_WEBHOOK_SECRET,
   HALO_API_URL,
   HALO_IDP_WEBHOOK_SECRET,
@@ -1260,6 +1262,102 @@ export const myfiMantleSubscriptions = ({
     transform: MYFI_MANTLE_TRANSFORM,
   }));
 
+/**
+ * JSONata transform: an Arbor CloudEvent envelope to ids only. Arbor events are
+ * fleet-wide (a subscription has no per-repository filter), so Halcyon's forge
+ * gets just enough to look up the pull request, change, or grant it may hold,
+ * and re-reads everything else from Arbor before acting. `id` is the event id
+ * (stable across retries, unlike the per-attempt delivery id) for dedupe.
+ * `state` is the check status on `arbor.verification_check.reported`. Fields
+ * the event does not carry are omitted
+ */
+export const HALCYON_ARBOR_TRANSFORM = [
+  "{",
+  '  "id": id,',
+  '  "type": type,',
+  '  "repositoryId": data.repositoryId,',
+  '  "pullRequestId": data.pullRequestId,',
+  '  "changeId": data.changeId,',
+  '  "serviceUserId": data.serviceUserId,',
+  '  "sourceBranch": data.sourceBranch,',
+  '  "state": $exists(data.state) ? data.state : data.status',
+  "}",
+].join("\n");
+
+/**
+ * Arbor events Halcyon's forge tracks its pull requests with: pull request
+ * state changes, landed changes, check results, and revoked repository grants
+ */
+export const HALCYON_ARBOR_EVENTS = [
+  {
+    name: "halcyon-arbor-pull-requests",
+    typePattern: "arbor.pull_request.*",
+    purpose: "track the pull requests it opened",
+  },
+  {
+    name: "halcyon-arbor-changes-merged",
+    typePattern: "arbor.change.merged",
+    purpose: "start verifying fixes once they land",
+  },
+  {
+    name: "halcyon-arbor-verification-checks",
+    typePattern: "arbor.verification_check.reported",
+    purpose: "gate self-heal merges on check results",
+  },
+  {
+    name: "halcyon-arbor-grants-revoked",
+    typePattern: "arbor.product_grant.revoked",
+    purpose: "unlink repositories whose grant was revoked",
+  },
+] as const;
+
+/**
+ * Deliver Arbor events to Halcyon's forge at /webhooks/arbor, signed
+ * `x-vortex-signature` with HALCYON_ARBOR_EVENTS_SECRET. Envelope mode with
+ * {@link HALCYON_ARBOR_TRANSFORM}, so a fleet-wide event carries ids only;
+ * the forge drops events for repositories it holds no grant on without
+ * storing them
+ */
+export const halcyonArborSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  HALCYON_ARBOR_EVENTS.map(({ name, typePattern, purpose }) => ({
+    name,
+    description: `Deliver ${typePattern} to Halcyon's forge to ${purpose}`,
+    sourcePattern: "omni.arbor",
+    typePattern,
+    targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/arbor`,
+    hmacSecret: secret,
+    signatureHeader: "x-vortex-signature",
+    payloadMode: "envelope",
+    transform: HALCYON_ARBOR_TRANSFORM,
+  }));
+
+/**
+ * Seed {@link halcyonArborSubscriptions} when the forge URL and secret are
+ * set, else warn and seed none, so the subscriptions can ship before the forge
+ * host exists
+ */
+export const halcyonArborDelivery = (
+  { apiUrl, secret }: { apiUrl?: string; secret?: string } = {
+    apiUrl: HALCYON_FORGE_URL,
+    secret: HALCYON_ARBOR_EVENTS_SECRET,
+  },
+  warn: (message: string) => void = console.warn,
+) => {
+  if (!apiUrl || !secret) {
+    warn(
+      "HALCYON_FORGE_URL / HALCYON_ARBOR_EVENTS_SECRET not set, Arbor pull request delivery to Halcyon disabled",
+    );
+    return [];
+  }
+  return halcyonArborSubscriptions({ apiUrl, secret });
+};
+
 const buildSubscriptions = () => {
   const subscriptions = [];
 
@@ -1525,6 +1623,8 @@ const buildSubscriptions = () => {
     console.warn(
       "HERALD_API_URL / HERALD_IDP_WEBHOOK_SECRET not set, Herald team and marketing audience identity delivery disabled",
     );
+
+  subscriptions.push(...halcyonArborDelivery());
 
   return subscriptions;
 };

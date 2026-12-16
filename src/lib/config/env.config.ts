@@ -171,6 +171,10 @@ const HALCYON_IDP_WEBHOOK_SECRET = process.env.HALCYON_IDP_WEBHOOK_SECRET;
 // Chronicle's identity webhook secret (its IDP_WEBHOOK_SECRET); its URL is
 // CHRONICLE_API_URL above
 const CHRONICLE_IDP_WEBHOOK_SECRET = process.env.CHRONICLE_IDP_WEBHOOK_SECRET;
+/** Halcyon's forge worker, which tracks its pull requests in Arbor repositories */
+const HALCYON_FORGE_URL = process.env.HALCYON_FORGE_URL;
+/** Signs Arbor event deliveries to the forge, which verifies them with the same value */
+const HALCYON_ARBOR_EVENTS_SECRET = process.env.HALCYON_ARBOR_EVENTS_SECRET;
 const SIGNET_API_URL = process.env.SIGNET_API_URL;
 const SIGNET_IDP_WEBHOOK_SECRET = process.env.SIGNET_IDP_WEBHOOK_SECRET;
 const MYFI_API_URL = process.env.MYFI_API_URL;
@@ -439,6 +443,8 @@ export {
   GOOGLE_OAUTH_CLIENT_SECRET,
   GRAPHQL_MAX_COMPLEXITY_COST,
   HALCYON_API_URL,
+  HALCYON_ARBOR_EVENTS_SECRET,
+  HALCYON_FORGE_URL,
   HALCYON_IDP_WEBHOOK_SECRET,
   HALO_API_URL,
   HALO_IDP_WEBHOOK_SECRET,
