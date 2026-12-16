@@ -566,6 +566,57 @@ describe("workspace-deletion subscriptions", () => {
       "mantle",
       "crystal",
       "halo",
+      "halcyon",
+    ]);
+  });
+
+  test("Halcyon gets workspace deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
+    const halcyon = workspaceDeletionReceivers().find(
+      (r) => r.product === "halcyon",
+    );
+
+    expect(halcyon).toMatchObject({
+      receiverSecret: "IDP_WEBHOOK_SECRET",
+      purpose:
+        "delete the workspace's saved sites, audits, findings, fixes, and usage records",
+    });
+
+    const subs = workspaceDeletionSubscriptions(
+      [
+        {
+          ...receiver("halcyon", "https://api.halcyon.omni.dev", "hc-secret"),
+          purpose: halcyon?.purpose ?? "",
+        },
+      ],
+      () => {},
+    );
+
+    expect(
+      subs.map((s) => [s.name, s.typePattern, s.targetUrl, s.hmacSecret]),
+    ).toEqual([
+      [
+        "halcyon-idp-organization-deleted",
+        "gatekeeper.organization.deleted",
+        "https://api.halcyon.omni.dev/webhooks/idp",
+        "hc-secret",
+      ],
+    ]);
+  });
+
+  test("Halcyon is left out, with a warning, until its URL and secret are set", () => {
+    const warnings: string[] = [];
+    const subs = workspaceDeletionSubscriptions(
+      [
+        receiver("halcyon", undefined, undefined),
+        receiver("halcyon", "https://api.halcyon.omni.dev", undefined),
+      ],
+      (message) => warnings.push(message),
+    );
+
+    expect(subs).toEqual([]);
+    expect(warnings).toEqual([
+      "HALCYON_API_URL / HALCYON_IDP_WEBHOOK_SECRET not set, halcyon workspace-deletion delivery disabled",
+      "HALCYON_API_URL / HALCYON_IDP_WEBHOOK_SECRET not set, halcyon workspace-deletion delivery disabled",
     ]);
   });
 });
