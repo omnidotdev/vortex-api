@@ -136,9 +136,10 @@ const ARBOR_IDP_WEBHOOK_SECRET = process.env.ARBOR_IDP_WEBHOOK_SECRET;
 // are set
 const RUNA_IDP_WEBHOOK_SECRET = process.env.RUNA_IDP_WEBHOOK_SECRET;
 // Fractal workspace teardown: Vortex delivers gatekeeper.organization.deleted
-// to fractal-api's /webhooks/idp, which deletes the workspace's projects. The
-// secret must equal fractal-api's IDP_WEBHOOK_SECRET; seeded only when both are
-// set
+// to fractal-api's /webhooks/idp, which deletes the workspace's projects, and
+// gatekeeper.organization.updated, which moves a renamed workspace's projects to
+// its new handle. The secret must equal fractal-api's IDP_WEBHOOK_SECRET;
+// seeded only when both are set
 const FRACTAL_API_URL = process.env.FRACTAL_API_URL;
 const FRACTAL_IDP_WEBHOOK_SECRET = process.env.FRACTAL_IDP_WEBHOOK_SECRET;
 // Aether (BILLING_BASE_URL) /webhooks/idp secret: Aether's IDP_WEBHOOK_SECRET

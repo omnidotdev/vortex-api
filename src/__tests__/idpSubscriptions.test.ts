@@ -105,7 +105,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Fractal gets workspace deletions and member removals and role changes", () => {
+  test("Fractal gets workspace deletions and updates, and member removals and role changes", () => {
     const subs = fractalSubscriptions({
       apiUrl: "https://api.fractal.omni.dev",
       secret: "f-secret",
@@ -115,6 +115,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
       ["fractal-idp-organization-deleted", "gatekeeper.organization.deleted"],
       ["fractal-idp-member-removed", "gatekeeper.member.removed"],
       ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
+      ["fractal-idp-organization-updated", "gatekeeper.organization.updated"],
     ]);
     for (const sub of subs) {
       // fractal-api orders a member change against token creation by when it
@@ -125,7 +126,11 @@ describe("Keystone and Fractal identity subscriptions", () => {
         hmacSecret: "f-secret",
         signatureHeader: "x-idp-signature",
         payloadMode: "envelope",
-        transform: IDP_EVENT_TRANSFORM,
+        // a rename carries the workspace's new handle (slug)
+        transform:
+          sub.typePattern === "gatekeeper.organization.updated"
+            ? ORG_IDENTITY_TRANSFORM
+            : IDP_EVENT_TRANSFORM,
       });
     }
     // a removal's time is when the membership ended, not when it was sent
