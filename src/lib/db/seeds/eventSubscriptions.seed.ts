@@ -852,7 +852,8 @@ export const runaSubscriptions = ({
  * Keystone: a site's blog posts are entries in its workspace's Halo store,
  * which members can also change in Halo. An entry change marks the site's live
  * blog behind until it is published again, and a deleted content type a site's
- * blog used turns that blog off. Keystone ignores entries of content types
+ * blog used, or a deleted store it was kept in (Halo sends no content type
+ * event for a deleted store's types), turns that blog off. Keystone ignores entries of content types
  * that are no site's blog. payloadMode "envelope" so Keystone reads the
  * CloudEvents type/source/time/data directly. The secret is keystone-api's
  * AUTH_WEBHOOK_SECRET, the same one its identity deliveries use
@@ -876,6 +877,12 @@ export const keystoneHaloSubscriptions = ({
       description:
         "Deliver halo.content_type.deleted to Keystone to turn off a blog whose posts are gone",
       typePattern: "halo.content_type.deleted",
+    },
+    {
+      name: "keystone-halo-store-deleted",
+      description:
+        "Deliver halo.store.deleted to Keystone to turn off the blogs a deleted store held",
+      typePattern: "halo.store.deleted",
     },
   ].map((subscription) => ({
     ...subscription,

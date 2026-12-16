@@ -45,7 +45,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Keystone gets Halo's blog changes: entry changes and deleted content types", () => {
+  test("Keystone gets Halo's blog changes: entry changes, deleted content types, and deleted stores", () => {
     const subs = keystoneHaloSubscriptions({
       apiUrl: "https://api.keystone.omni.dev",
       secret: "k-secret",
@@ -54,6 +54,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
       ["keystone-halo-entries", "halo.entry.*"],
       ["keystone-halo-content-type-deleted", "halo.content_type.deleted"],
+      ["keystone-halo-store-deleted", "halo.store.deleted"],
     ]);
     for (const sub of subs) {
       expect(sub).toMatchObject({
