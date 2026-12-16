@@ -118,6 +118,7 @@ describe("seeded HTML emails", () => {
 
   it("build every Halo email with the renderer", () => {
     for (const name of [
+      "halo-fulfillment-submission-failed",
       "halo-order-confirmed",
       "halo-order-shipped",
       "halo-subscription-canceled",

@@ -1,0 +1,117 @@
+{
+  "edges": [
+    {
+      "source": "trigger",
+      "target": "build-emails"
+    },
+    {
+      "source": "build-emails",
+      "target": "check-owner"
+    },
+    {
+      "source": "check-owner",
+      "target": "send-owner",
+      "sourceHandle": "true"
+    },
+    {
+      "source": "check-owner",
+      "target": "end",
+      "sourceHandle": "false"
+    },
+    {
+      "source": "send-owner",
+      "target": "end"
+    }
+  ],
+  "steps": [
+    {
+      "id": "trigger",
+      "name": "Supplier Submission Failed",
+      "next": "build-emails",
+      "type": "trigger",
+      "trigger": {
+        "type": "event",
+        "config": {
+          "source": "omni.halo",
+          "pattern": "halo.fulfillment.submission_failed"
+        }
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "build-emails",
+      "code": {
+        "inputs": {
+          "d": "{{ steps['trigger'].output.event.data }}"
+        },
+        "source": "const d = input.d || {}; const okEmail = (s) => { const t = typeof s === 'string' ? s.trim() : ''; return t.length <= 254 && /^[^\\s@<>()[\\]\\\\,;:\"']+@[^\\s@<>()[\\]\\\\,;:\"']+\\.[^\\s@<>()[\\]\\\\,;:\"'.]{2,}$/.test(t) ? t : ''; }; const text = (s) => (typeof s === 'string' && s.trim() !== '' ? s.trim() : ''); const ownerEmail = okEmail(d.recipientEmail); const held = d.held === true; const orderNumber = line(text(d.orderNumber)); const storeName = line(text(d.storeName)); const message = text(d.message); const detail = text(d.detail); const store = storeName || 'your store'; const order = orderNumber ? html`order <strong>${orderNumber}</strong>` : 'an order'; const what = held ? html`<p>Halo put ${order} from ${store} on hold instead of sending it to your supplier, so it has not shipped.</p>` : html`<p>Halo could not send ${order} from ${store} to your supplier, so it has not shipped.</p>`; const guidance = message ? html`<p style='padding:12px 16px;background:#f6f6f6;border-radius:6px'>${message}</p>` : ''; const details = detail ? html`<p style='color:#555;font-size:14px'>Details: ${detail}</p>` : ''; const next = html`<p>Open the order in Halo admin, fix what is needed, then send it to the supplier again from the order page. The buyer has already paid.</p>`; const ownerHtml = html`<div style='max-width:560px;margin:0 auto;font-family:sans-serif;color:#111'><h2>${held ? 'An order is on hold' : 'An order was not sent to your supplier'}</h2>${what}${guidance}${details}${next}</div>`; const subjectOrder = orderNumber ? `order ${orderNumber}` : 'an order'; const ownerSubject = line(held ? `Action needed: ${subjectOrder} is on hold` : `Action needed: ${subjectOrder} was not sent to your supplier`); return { ownerEmail, ownerSubject, ownerHtml: String(ownerHtml), shouldSend: !!ownerEmail && d.trigger !== 'resend' };",
+        "sandbox": "native"
+      },
+      "name": "Build Store Owner Alert",
+      "next": "check-owner",
+      "type": "code",
+      "position": {
+        "x": 0,
+        "y": 100
+      }
+    },
+    {
+      "id": "check-owner",
+      "name": "Should Alert Owner?",
+      "type": "condition",
+      "position": {
+        "x": 0,
+        "y": 200
+      },
+      "condition": {
+        "expression": "{{steps['build-emails'].output.shouldSend}} === true",
+        "trueBranch": "send-owner",
+        "falseBranch": "end"
+      }
+    },
+    {
+      "id": "send-owner",
+      "name": "Email Store Owner",
+      "next": "end",
+      "type": "email",
+      "email": {
+        "to": "{{steps['build-emails'].output.ownerEmail}}",
+        "body": "{{steps['build-emails'].output.ownerHtml}}",
+        "subject": "{{steps['build-emails'].output.ownerSubject}}",
+        "contentType": "html",
+        "trustedHtml": true
+      },
+      "position": {
+        "x": 0,
+        "y": 300
+      }
+    },
+    {
+      "id": "end",
+      "name": "Workflow Complete",
+      "stop": {
+        "reason": "Halo supplier submission alert processed",
+        "status": "success"
+      },
+      "type": "stop",
+      "position": {
+        "x": 0,
+        "y": 400
+      }
+    }
+  ],
+  "version": "1.0",
+  "executor": "hatchet",
+  "settings": {
+    "timeout": "2m",
+    "retryPolicy": {
+      "maxAttempts": 3,
+      "maxInterval": "30s",
+      "initialInterval": "1s",
+      "backoffCoefficient": 2
+    }
+  }
+}
