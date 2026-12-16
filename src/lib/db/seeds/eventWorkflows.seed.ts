@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { eventRoutingRuleTable, workflowTable } from "lib/db/schema";
+import { withHtmlRenderer } from "lib/email/htmlRenderer";
 import {
   EMAIL_SUPPRESSION_LOOKUP_PATH,
   MAX_EMAIL_LENGTH,
@@ -1215,7 +1216,7 @@ export const eventWorkflows = [
     // inline literal entries above; the seed only reads `.edges`, `.steps`, and
     // `.executor` off it.
     // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
-    definition: haloOrderConfirmed as any,
+    definition: withHtmlRenderer(haloOrderConfirmed) as any,
     routes: [
       {
         typePattern: "halo.order.confirmed",
@@ -1230,7 +1231,7 @@ export const eventWorkflows = [
     description:
       "Tell a Halo buyer their order shipped, with tracking when the store has it",
     // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
-    definition: haloOrderShipped as any,
+    definition: withHtmlRenderer(haloOrderShipped) as any,
     routes: [
       {
         typePattern: "halo.fulfillment.shipped",
@@ -1245,7 +1246,7 @@ export const eventWorkflows = [
     description:
       "Notify a Halo storefront subscriber to update their payment method when a renewal payment fails",
     // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
-    definition: haloSubscriptionPaymentFailed as any,
+    definition: withHtmlRenderer(haloSubscriptionPaymentFailed) as any,
     routes: [
       {
         typePattern: "halo.subscription.payment_failed",
@@ -1260,7 +1261,7 @@ export const eventWorkflows = [
     description:
       "Send a Halo storefront subscriber a cancellation confirmation when their subscription is canceled",
     // biome-ignore lint/suspicious/noExplicitAny: imported JSON definition shape differs from inline literals
-    definition: haloSubscriptionCanceled as any,
+    definition: withHtmlRenderer(haloSubscriptionCanceled) as any,
     routes: [
       {
         typePattern: "halo.subscription.canceled",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { eventWorkflows } from "lib/db/seeds/eventWorkflows.seed";
+import { HTML_RENDERER_SOURCE } from "lib/email/htmlRenderer";
 import orderShipped from "../lib/db/seeds/haloOrderShipped.workflow.json";
 
 type Wf = {
@@ -16,7 +17,9 @@ const stepById = (id: string) =>
 
 const runBuild = (data: Record<string, unknown>) => {
   const step = stepById("build-emails") as { code: { source: string } };
-  return new Function("input", step.code.source)({ d: data }) as {
+  return new Function("input", `${HTML_RENDERER_SOURCE}\n${step.code.source}`)({
+    d: data,
+  }) as {
     buyerEmail: string;
     buyerSubject: string;
     buyerHtml: string;

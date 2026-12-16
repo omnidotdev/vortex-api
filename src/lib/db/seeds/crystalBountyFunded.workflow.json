@@ -53,7 +53,8 @@
         "to": "{{steps['build-emails'].output.funderEmail}}",
         "body": "{{steps['build-emails'].output.funderHtml}}",
         "subject": "{{steps['build-emails'].output.funderSubject}}",
-        "contentType": "html"
+        "contentType": "html",
+        "trustedHtml": true
       },
       "position": { "x": 0, "y": 200 }
     },
@@ -77,7 +78,8 @@
         "to": "{{steps['build-emails'].output.creatorEmail}}",
         "body": "{{steps['build-emails'].output.creatorHtml}}",
         "subject": "{{steps['build-emails'].output.creatorSubject}}",
-        "contentType": "html"
+        "contentType": "html",
+        "trustedHtml": true
       },
       "position": { "x": 0, "y": 400 }
     },

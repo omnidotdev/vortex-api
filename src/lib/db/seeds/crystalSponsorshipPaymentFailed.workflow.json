@@ -40,7 +40,8 @@
         "to": "{{steps['build-emails'].output.sponsorEmail}}",
         "body": "{{steps['build-emails'].output.sponsorHtml}}",
         "subject": "{{steps['build-emails'].output.sponsorSubject}}",
-        "contentType": "html"
+        "contentType": "html",
+        "trustedHtml": true
       },
       "position": { "x": 0, "y": 200 }
     },
