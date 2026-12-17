@@ -41,6 +41,7 @@ import {
   MANTLE_API_URL,
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
+  MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
   MANTLE_SIGNET_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,
@@ -311,7 +312,107 @@ export const mantleHeraldOptOutSubscription = ({
     "Deliver herald.contact.unsubscribed to mantle-api to withdraw a Mantle person's email consent",
   sourcePattern: "omni.herald",
   typePattern: "herald.contact.unsubscribed",
+  // only the opt-outs Mantle acts on: its own audiences' people, and a
+  // workspace's Keystone newsletter
+  condition:
+    '(has(event.data.audienceSource) && event.data.audienceSource == "mantle") || (has(event.data.signupIntegration) && event.data.signupIntegration == "keystone")',
   targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
+ * Deliver Herald's new subscribers to Mantle on the same webhook as its
+ * opt-outs: a contact who confirmed a subscription through a workspace's
+ * Keystone newsletter (`signupIntegration: "keystone"`) is added to that
+ * workspace's people with email consent, when the workspace turned that on.
+ * mantle-api acks every other new contact without effect.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HERALD_EVENTS_WEBHOOK_SECRET (as for
+ * the opt-outs), payloadMode "envelope"
+ */
+export const mantleHeraldSignupSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-herald-signups",
+  description:
+    "Deliver herald.contact.created to mantle-api to add confirmed Keystone newsletter subscribers to a workspace's people",
+  sourcePattern: "omni.herald",
+  typePattern: "herald.contact.created",
+  // only sign-ups through a workspace's Keystone newsletter form reach Mantle
+  condition:
+    'has(event.data.signupIntegration) && event.data.signupIntegration == "keystone"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
+ * Deliver Herald's removals to Mantle on the same webhook as its opt-outs: when
+ * a workspace takes a subscriber off its Keystone newsletter (in Keystone or
+ * Herald), the workspace's contacts with that address stop showing email
+ * consent, as for an unsubscribe. A removal is not the person's opt-out, so it
+ * never goes to the consent ledger.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HERALD_EVENTS_WEBHOOK_SECRET (as for
+ * the opt-outs), payloadMode "envelope"
+ */
+export const mantleHeraldRemovalSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-herald-removals",
+  description:
+    "Deliver herald.contact.removed to mantle-api to withdraw email consent when a workspace removes a Keystone newsletter subscriber",
+  sourcePattern: "omni.herald",
+  typePattern: "herald.contact.removed",
+  // only removals from a workspace's Keystone newsletter reach Mantle
+  condition:
+    'has(event.data.signupIntegration) && event.data.signupIntegration == "keystone"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
+ * Deliver Keystone site form messages to Mantle: the sender is added to the
+ * workspace's people (tagged `website`, without email consent) when the
+ * workspace turned that on.
+ *
+ * The event carries ids only; Mantle reads the sender from Keystone. Signed
+ * `x-vortex-signature` with MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET, which must
+ * equal mantle-api's KEYSTONE_EVENTS_WEBHOOK_SECRET. payloadMode "envelope" so
+ * mantle-api reads the CloudEvents type and data directly
+ */
+export const mantleKeystoneFormSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-keystone-forms",
+  description:
+    "Deliver keystone.form.submitted to mantle-api to add a site's form senders to the workspace's people",
+  sourcePattern: "omni.keystone",
+  typePattern: "keystone.form.submitted",
+  // a submission Mantle can read back from Keystone, in a named workspace
+  condition:
+    'has(event.data.organizationId) && event.data.organizationId != "" && has(event.data.submissionId) && event.data.submissionId != ""',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/keystone-events`,
   hmacSecret: secret,
   signatureHeader: "x-vortex-signature",
   payloadMode: "envelope",
@@ -1491,10 +1592,31 @@ const buildSubscriptions = () => {
         apiUrl: MANTLE_API_URL,
         secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
       }),
+      mantleHeraldSignupSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
+      }),
+      mantleHeraldRemovalSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
+      }),
     );
   } else {
     console.warn(
-      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe disabled",
+      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe or removal and newsletter subscribers in people disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET) {
+    subscriptions.push(
+      mantleKeystoneFormSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET not set, Keystone form senders in Mantle people disabled",
     );
   }
 
@@ -1693,6 +1815,57 @@ const buildSubscriptions = () => {
   return subscriptions;
 };
 
+/** A subscription this seed owns, as the builders above return them */
+type SeededSubscription = ReturnType<typeof buildSubscriptions>[number];
+
+/**
+ * Write one seeded subscription for the platform organization: update the row
+ * of that name in place (so its delivery history stays), or create it. Every
+ * column the seed owns is written, its CEL `condition` included, so a
+ * condition added, changed or dropped here reaches the stored row
+ */
+export const upsertSeededSubscription = async (
+  // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
+  db: any,
+  organizationId: string,
+  subscription: SeededSubscription,
+): Promise<void> => {
+  const condition = "condition" in subscription ? subscription.condition : null;
+  const existing = await db.query.eventSubscriptionTable.findFirst({
+    where: and(
+      eq(eventSubscriptionTable.name, subscription.name),
+      eq(eventSubscriptionTable.organizationId, organizationId),
+    ),
+    columns: { id: true },
+  });
+
+  if (existing) {
+    await db
+      .update(eventSubscriptionTable)
+      .set({
+        description: subscription.description,
+        sourcePattern: subscription.sourcePattern,
+        typePattern: subscription.typePattern,
+        condition,
+        ...targetColumns(subscription.targetUrl),
+        hmacSecret: subscription.hmacSecret,
+        signatureHeader: subscription.signatureHeader,
+        payloadMode: subscription.payloadMode,
+        transform: subscription.transform,
+        enabled: true,
+      })
+      .where(eq(eventSubscriptionTable.id, existing.id));
+  } else {
+    await db.insert(eventSubscriptionTable).values({
+      ...subscription,
+      condition,
+      ...targetColumns(subscription.targetUrl),
+      organizationId,
+      enabled: true,
+    });
+  }
+};
+
 /**
  * Subscriptions this seed deletes at boot: ones registered by hand (or by
  * scripts/seedSubscriptions.ts) that are replaced or no longer needed, so
@@ -1711,38 +1884,7 @@ async function seedEventSubscriptions(db: any, organizationId: string) {
   let seeded = 0;
 
   for (const subscription of buildSubscriptions()) {
-    const existing = await db.query.eventSubscriptionTable.findFirst({
-      where: and(
-        eq(eventSubscriptionTable.name, subscription.name),
-        eq(eventSubscriptionTable.organizationId, organizationId),
-      ),
-      columns: { id: true },
-    });
-
-    if (existing) {
-      await db
-        .update(eventSubscriptionTable)
-        .set({
-          description: subscription.description,
-          sourcePattern: subscription.sourcePattern,
-          typePattern: subscription.typePattern,
-          ...targetColumns(subscription.targetUrl),
-          hmacSecret: subscription.hmacSecret,
-          signatureHeader: subscription.signatureHeader,
-          payloadMode: subscription.payloadMode,
-          transform: subscription.transform,
-          enabled: true,
-        })
-        .where(eq(eventSubscriptionTable.id, existing.id));
-    } else {
-      await db.insert(eventSubscriptionTable).values({
-        ...subscription,
-        ...targetColumns(subscription.targetUrl),
-        organizationId,
-        enabled: true,
-      });
-    }
-
+    await upsertSeededSubscription(db, organizationId, subscription);
     seeded++;
   }
 
