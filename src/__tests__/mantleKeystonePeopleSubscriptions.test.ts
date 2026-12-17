@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  mantleHeraldOptOutSubscription,
   mantleHeraldSignupSubscription,
   mantleKeystoneFormSubscription,
+  upsertSeededSubscription,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
+import {
+  isValidCondition,
+  matchesCondition,
+} from "lib/subscriptions/condition";
 
 /**
  * People from Keystone reach Mantle: a site's form senders, and confirmed
@@ -58,5 +64,101 @@ describe("Mantle people from Keystone subscriptions", () => {
     expect(
       matchGlobPattern(sub.typePattern, "herald.contact.unsubscribed"),
     ).toBe(false);
+  });
+
+  test("delivers only form submissions Mantle can read back", () => {
+    const { condition } = mantleKeystoneFormSubscription({
+      apiUrl: "https://api.mantle.omni.dev",
+      secret: "keystone-secret",
+    });
+
+    expect(isValidCondition(condition)).toBe(true);
+    expect(
+      matchesCondition(condition, {
+        type: "keystone.form.submitted",
+        data: { organizationId: "org-1", submissionId: "sub-1" },
+      }),
+    ).toBe(true);
+    expect(
+      matchesCondition(condition, { data: { organizationId: "org-1" } }),
+    ).toBe(false);
+    expect(
+      matchesCondition(condition, {
+        data: { organizationId: "", submissionId: "sub-1" },
+      }),
+    ).toBe(false);
+  });
+
+  test("delivers only sign-ups through a Keystone newsletter form", () => {
+    const { condition } = mantleHeraldSignupSubscription({
+      apiUrl: "https://api.mantle.omni.dev",
+      secret: "herald-secret",
+    });
+
+    expect(isValidCondition(condition)).toBe(true);
+    expect(
+      matchesCondition(condition, { data: { signupIntegration: "keystone" } }),
+    ).toBe(true);
+    for (const data of [
+      { signupIntegration: "blink" },
+      { signupIntegration: null },
+      {},
+    ])
+      expect(matchesCondition(condition, { data })).toBe(false);
+  });
+
+  test("delivers only the unsubscribes Mantle acts on", () => {
+    const { condition } = mantleHeraldOptOutSubscription({
+      apiUrl: "https://api.mantle.omni.dev",
+      secret: "herald-secret",
+    });
+
+    expect(isValidCondition(condition)).toBe(true);
+    expect(
+      matchesCondition(condition, { data: { audienceSource: "mantle" } }),
+    ).toBe(true);
+    expect(
+      matchesCondition(condition, { data: { signupIntegration: "keystone" } }),
+    ).toBe(true);
+    for (const data of [
+      { signupIntegration: "blink" },
+      { audienceSource: null },
+      {},
+    ])
+      expect(matchesCondition(condition, { data })).toBe(false);
+  });
+
+  test("the seed writes a subscription's condition, updating or creating it", async () => {
+    const written: Record<string, unknown>[] = [];
+    const fakeDb = (existing: { id: string } | undefined) => ({
+      query: {
+        eventSubscriptionTable: { findFirst: async () => existing },
+      },
+      update: () => ({
+        set: (values: Record<string, unknown>) => {
+          written.push(values);
+          return { where: async () => {} };
+        },
+      }),
+      insert: () => ({
+        values: async (values: Record<string, unknown>) => {
+          written.push(values);
+        },
+      }),
+    });
+    const sub = mantleKeystoneFormSubscription({
+      apiUrl: "https://api.mantle.omni.dev",
+      secret: "keystone-secret",
+    });
+
+    await upsertSeededSubscription(
+      fakeDb({ id: "sub-1" }),
+      "org-platform",
+      sub,
+    );
+    await upsertSeededSubscription(fakeDb(undefined), "org-platform", sub);
+
+    expect(written).toHaveLength(2);
+    for (const row of written) expect(row.condition).toBe(sub.condition);
   });
 });
