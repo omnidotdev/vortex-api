@@ -154,6 +154,70 @@ export const HERALD_CHRONICLE_SUBSCRIPTIONS = [
 ] as const;
 
 /**
+ * Halcyon forwards only the workspace actions people take (sites, monitoring
+ * settings, finding ignores, API keys, report share links, repository,
+ * self-healing, dependency update and Runa project settings) to Chronicle. Its
+ * machine events (`halcyon.audit.*`, `halcyon.finding.detected`,
+ * `halcyon.monitoring.alert`, `halcyon.remediation.*`,
+ * `halcyon.pull_request.*`, `halcyon.dependency_update.*` and the circuit
+ * breaker's `halcyon.selfheal.paused`) are high-volume or actorless and would
+ * flood the audit log. One subscription is seeded per audited entity, and the
+ * `selfheal` entity is matched by exact type so `halcyon.selfheal.paused`
+ * never reaches the log. Names are stable so re-seeding updates the same rows
+ * in place
+ */
+export const HALCYON_CHRONICLE_SUBSCRIPTIONS = [
+  {
+    name: "chronicle-audit-log-halcyon-sites",
+    typePattern: "halcyon.site.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-monitoring",
+    typePattern: "halcyon.site_monitoring.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-finding-ignores",
+    typePattern: "halcyon.finding_ignore.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-keys",
+    typePattern: "halcyon.api_key.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-report-shares",
+    typePattern: "halcyon.report_share.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-repositories",
+    typePattern: "halcyon.repository.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-selfheal-enabled",
+    typePattern: "halcyon.selfheal.enabled",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-selfheal-disabled",
+    typePattern: "halcyon.selfheal.disabled",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-selfheal-resumed",
+    typePattern: "halcyon.selfheal.resumed",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-dependency-settings",
+    typePattern: "halcyon.dependency_settings.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-dependency-selfheal",
+    typePattern: "halcyon.dependency_selfheal.*",
+  },
+  {
+    name: "chronicle-audit-log-halcyon-runa-projects",
+    typePattern: "halcyon.runa_project.*",
+  },
+] as const;
+
+/**
  * Deliver a Fractal billing event to the operator's webhook so it scales the
  * owner's workspaces to zero (on suspend) or restores them (on resume). The
  * operator does not verify HMAC on these in-cluster routes, but hmacSecret is
@@ -1571,6 +1635,9 @@ const buildSubscriptions = () => {
       chronicleSubscription("chronicle-audit-log-channel", "channel"),
       ...HERALD_CHRONICLE_SUBSCRIPTIONS.map((sub) =>
         chronicleSubscription(sub.name, "herald", sub.typePattern),
+      ),
+      ...HALCYON_CHRONICLE_SUBSCRIPTIONS.map((sub) =>
+        chronicleSubscription(sub.name, "halcyon", sub.typePattern),
       ),
     );
   } else {
