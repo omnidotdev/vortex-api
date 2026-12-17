@@ -757,7 +757,7 @@ export const eventWorkflows = [
           name: "Check Suppression List",
           position: { x: 0, y: 100 },
           code: {
-            sandbox: "worker",
+            sandbox: "native",
             inputs: {
               to: "{{ steps['trigger'].output.event.data.to }}",
               templateId: "{{ steps['trigger'].output.event.data.templateId }}",
@@ -789,7 +789,7 @@ export const eventWorkflows = [
           name: "Render Email Template",
           position: { x: 0, y: 300 },
           code: {
-            sandbox: "worker",
+            sandbox: "native",
             inputs: {
               templateId: "{{ steps['check-suppression'].output.templateId }}",
               templateData:
@@ -808,7 +808,7 @@ export const eventWorkflows = [
           name: "Send via Herald",
           position: { x: 0, y: 400 },
           code: {
-            sandbox: "worker",
+            sandbox: "native",
             inputs: {
               to: "{{ steps['check-suppression'].output.to }}",
               senderAddress:
