@@ -403,7 +403,7 @@ const privateEvents: Omit<
     name: "gatekeeper.organization.updated",
     source: "omni.gatekeeper",
     description:
-      "Organization display identity (name, slug, logo, banner) or type changed",
+      "Organization display identity (name, slug, logo, banner, description, public links) or type changed",
     // Mirrors what Gatekeeper's emitOrganizationUpdated sends
     payloadSchema: schema(
       {
@@ -417,6 +417,28 @@ const privateEvents: Omit<
         banner: {
           type: ["string", "null"],
           description: "New organization banner URL, or null when removed",
+        },
+        description: {
+          type: ["string", "null"],
+          description:
+            "The workspace's public description (its bio), or null when removed",
+        },
+        links: {
+          type: "array",
+          description:
+            "The workspace's public links (website, socials), in order. Members-only links are never sent",
+          items: {
+            type: "object",
+            properties: {
+              url: str("Link URL"),
+              title: {
+                type: ["string", "null"],
+                description: "Link title, or null for none",
+              },
+            },
+            required: ["url"],
+            additionalProperties: false,
+          },
         },
         organizationType: {
           type: "string",

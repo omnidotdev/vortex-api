@@ -42,6 +42,7 @@ import {
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
   MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
+  MANTLE_SIGNET_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
@@ -417,6 +418,56 @@ export const mantleKeystoneFormSubscription = ({
   payloadMode: "envelope",
   transform: null,
 });
+
+/**
+ * Deliver Signet's document outcomes to Mantle, which records a partner's
+ * onboarding (the partner agreement and a W-9 in one signing request):
+ * `signet.document.completed` records the agreement signed and the W-9 on
+ * file, `signet.document.voided` reopens an unsigned request. mantle-api acks
+ * documents no partner holds. Two subscriptions, since a type pattern is one
+ * glob and `signet.document.*` would deliver every other document event too.
+ *
+ * Signed `x-vortex-signature` with MANTLE_SIGNET_WEBHOOK_SECRET, which must
+ * equal mantle-api's SIGNET_EVENTS_WEBHOOK_SECRET. payloadMode "envelope" so
+ * mantle-api reads the CloudEvents type, time and data directly. Signet events
+ * never carry form values
+ */
+export const mantleSignetDocumentsSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => {
+  const targetUrl = `${apiUrl.replace(/\/+$/, "")}/webhooks/signet`;
+
+  return [
+    {
+      name: "mantle-signet-documents-completed",
+      description:
+        "Deliver signet.document.completed to mantle-api to record a partner's signed agreement and W-9",
+      sourcePattern: "omni.signet",
+      typePattern: "signet.document.completed",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    },
+    {
+      name: "mantle-signet-documents-voided",
+      description:
+        "Deliver signet.document.voided to mantle-api to reopen a partner's unsigned onboarding",
+      sourcePattern: "omni.signet",
+      typePattern: "signet.document.voided",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    },
+  ];
+};
 
 /**
  * JSONata transform: Aether entitlement CloudEvent envelope to the flat billing
@@ -1566,6 +1617,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "MANTLE_API_URL / MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET not set, Keystone form senders in Mantle people disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_SIGNET_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...mantleSignetDocumentsSubscriptions({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_SIGNET_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_SIGNET_WEBHOOK_SECRET not set, Mantle partner onboarding outcomes from Signet disabled",
     );
   }
 
