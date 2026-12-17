@@ -6,6 +6,7 @@ import {
   mantleHeraldRemovalSubscription,
   mantleHeraldSignupSubscription,
   mantleKeystoneFormSubscription,
+  mantleSignetDocumentsSubscriptions,
   upsertSeededSubscription,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
@@ -213,5 +214,30 @@ describe("Mantle people from Keystone subscriptions", () => {
 
     expect(written).toHaveLength(2);
     for (const row of written) expect(row.condition).toBe(sub.condition);
+  });
+
+  test("the seed writes Mantle's Signet subscriptions the same way, without a condition", async () => {
+    const written: Record<string, unknown>[] = [];
+    const fakeDb = {
+      query: {
+        eventSubscriptionTable: { findFirst: async () => undefined },
+      },
+      insert: () => ({
+        values: async (values: Record<string, unknown>) => {
+          written.push(values);
+        },
+      }),
+    };
+
+    for (const sub of mantleSignetDocumentsSubscriptions({
+      apiUrl: "https://api.mantle.omni.dev",
+      secret: "signet-secret",
+    }))
+      await upsertSeededSubscription(fakeDb, "org-platform", sub);
+
+    expect(written.map((row) => [row.name, row.condition])).toEqual([
+      ["mantle-signet-documents-completed", null],
+      ["mantle-signet-documents-voided", null],
+    ]);
   });
 });
