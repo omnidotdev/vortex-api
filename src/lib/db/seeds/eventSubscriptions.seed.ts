@@ -154,6 +154,56 @@ export const HERALD_CHRONICLE_SUBSCRIPTIONS = [
 ] as const;
 
 /**
+ * The workspace actions people take in Halcyon, forwarded to Chronicle: sites,
+ * monitoring settings, webhook secret reveals, deleted audits, finding
+ * ignores, API keys, report share links, repositories and GitHub accounts,
+ * requested fix pull requests, self-healing, dependency update and Runa
+ * project settings. Each is an exact type, never a pattern, so Halcyon's
+ * machine events (`halcyon.audit.*`, `halcyon.finding.detected`,
+ * `halcyon.monitoring.alert`, `halcyon.remediation.*`,
+ * `halcyon.pull_request.opened`, `halcyon.dependency_update.*`, the circuit
+ * breaker's `halcyon.selfheal.paused`, and any added later) can never reach
+ * the audit log. Mirrors `HALCYON_AUDIT_EVENT_TYPES` in halcyon-api
+ */
+export const HALCYON_AUDIT_EVENT_TYPES = [
+  "halcyon.site.created",
+  "halcyon.site.updated",
+  "halcyon.site.deleted",
+  "halcyon.site_monitoring.updated",
+  "halcyon.webhook_secret.revealed",
+  "halcyon.audit_report.deleted",
+  "halcyon.finding_ignore.created",
+  "halcyon.finding_ignore.deleted",
+  "halcyon.api_key.created",
+  "halcyon.api_key.revoked",
+  "halcyon.report_share.created",
+  "halcyon.report_share.revoked",
+  "halcyon.repository.connected",
+  "halcyon.repository.disconnected",
+  "halcyon.repository.updated",
+  "halcyon.github_installation.connected",
+  "halcyon.pull_request.requested",
+  "halcyon.selfheal.enabled",
+  "halcyon.selfheal.disabled",
+  "halcyon.selfheal.resumed",
+  "halcyon.dependency_settings.updated",
+  "halcyon.dependency_selfheal.resumed",
+  "halcyon.runa_project.connected",
+  "halcyon.runa_project.disconnected",
+] as const;
+
+/**
+ * One subscription per audited type. Names are stable so re-seeding updates
+ * the same rows in place
+ */
+export const HALCYON_CHRONICLE_SUBSCRIPTIONS = HALCYON_AUDIT_EVENT_TYPES.map(
+  (type) => ({
+    name: `chronicle-audit-log-${type.replace(/[._]/g, "-")}`,
+    typePattern: type,
+  }),
+);
+
+/**
  * Deliver a Fractal billing event to the operator's webhook so it scales the
  * owner's workspaces to zero (on suspend) or restores them (on resume). The
  * operator does not verify HMAC on these in-cluster routes, but hmacSecret is
@@ -1571,6 +1621,9 @@ const buildSubscriptions = () => {
       chronicleSubscription("chronicle-audit-log-channel", "channel"),
       ...HERALD_CHRONICLE_SUBSCRIPTIONS.map((sub) =>
         chronicleSubscription(sub.name, "herald", sub.typePattern),
+      ),
+      ...HALCYON_CHRONICLE_SUBSCRIPTIONS.map((sub) =>
+        chronicleSubscription(sub.name, "halcyon", sub.typePattern),
       ),
     );
   } else {
