@@ -236,6 +236,7 @@ describe("Mantle people from Keystone subscriptions", () => {
       await upsertSeededSubscription(fakeDb, "org-platform", sub);
 
     expect(written.map((row) => [row.name, row.condition])).toEqual([
+      ["mantle-signet-signatures-completed", null],
       ["mantle-signet-documents-completed", null],
       ["mantle-signet-documents-voided", null],
     ]);
