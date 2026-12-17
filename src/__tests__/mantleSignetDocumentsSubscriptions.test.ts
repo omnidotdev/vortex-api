@@ -13,7 +13,7 @@ describe("Mantle Signet documents subscriptions", () => {
     secret: "mantle-signet-secret",
   });
 
-  test("deliver completed and voided documents, signed, as the untransformed envelope", () => {
+  test("deliver signatures and completed and voided documents, signed, as the untransformed envelope", () => {
     const shared = {
       sourcePattern: "omni.signet",
       targetUrl: "https://api.mantle.omni.dev/webhooks/signet",
@@ -23,23 +23,29 @@ describe("Mantle Signet documents subscriptions", () => {
       transform: null,
     };
 
-    expect(subs).toHaveLength(2);
+    expect(subs).toHaveLength(3);
     expect(subs[0]).toMatchObject({
+      ...shared,
+      name: "mantle-signet-signatures-completed",
+      typePattern: "signet.signature.completed",
+    });
+    expect(subs[1]).toMatchObject({
       ...shared,
       name: "mantle-signet-documents-completed",
       typePattern: "signet.document.completed",
     });
-    expect(subs[1]).toMatchObject({
+    expect(subs[2]).toMatchObject({
       ...shared,
       name: "mantle-signet-documents-voided",
       typePattern: "signet.document.voided",
     });
   });
 
-  test("match only completed and voided documents", () => {
+  test("match only signatures, and completed and voided documents", () => {
     const matches = (type: string) =>
       subs.some((sub) => matchGlobPattern(sub.typePattern, type));
 
+    expect(matches("signet.signature.completed")).toBe(true);
     expect(matches("signet.document.completed")).toBe(true);
     expect(matches("signet.document.voided")).toBe(true);
     expect(matches("signet.document.sent")).toBe(false);

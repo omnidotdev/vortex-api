@@ -421,11 +421,14 @@ export const mantleKeystoneFormSubscription = ({
 
 /**
  * Deliver Signet's document outcomes to Mantle, which records a partner's
- * onboarding (the partner agreement and a W-9 in one signing request):
- * `signet.document.completed` records the agreement signed and the W-9 on
- * file, `signet.document.voided` reopens an unsigned request. mantle-api acks
- * documents no partner holds. Two subscriptions, since a type pattern is one
- * glob and `signet.document.*` would deliver every other document event too.
+ * onboarding (the partner agreement and a W-9 in one signing request, which
+ * the owner countersigns after the partner):
+ * `signet.signature.completed` records that the partner signed, so it waits
+ * for the countersignature, `signet.document.completed` records the agreement
+ * signed and the W-9 on file, `signet.document.voided` reopens an unsigned
+ * request. mantle-api acks documents no partner holds. One subscription per
+ * type, since a type pattern is one glob and `signet.document.*` would
+ * deliver every other document event too.
  *
  * Signed `x-vortex-signature` with MANTLE_SIGNET_WEBHOOK_SECRET, which must
  * equal mantle-api's SIGNET_EVENTS_WEBHOOK_SECRET. payloadMode "envelope" so
@@ -442,6 +445,18 @@ export const mantleSignetDocumentsSubscriptions = ({
   const targetUrl = `${apiUrl.replace(/\/+$/, "")}/webhooks/signet`;
 
   return [
+    {
+      name: "mantle-signet-signatures-completed",
+      description:
+        "Deliver signet.signature.completed to mantle-api to record that a partner signed their onboarding, waiting for the countersignature",
+      sourcePattern: "omni.signet",
+      typePattern: "signet.signature.completed",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    },
     {
       name: "mantle-signet-documents-completed",
       description:
