@@ -171,6 +171,12 @@ const HALCYON_IDP_WEBHOOK_SECRET = process.env.HALCYON_IDP_WEBHOOK_SECRET;
 // Chronicle's identity webhook secret (its IDP_WEBHOOK_SECRET); its URL is
 // CHRONICLE_API_URL above
 const CHRONICLE_IDP_WEBHOOK_SECRET = process.env.CHRONICLE_IDP_WEBHOOK_SECRET;
+// Blink takedowns from Heimdall: Vortex delivers heimdall.report.resolved for
+// Blink to blink-api's /webhooks/heimdall, which takes reported content down or
+// restores it. The secret must equal the one blink-api verifies those
+// deliveries with; the subscription is seeded only when both are set
+const BLINK_API_URL = process.env.BLINK_API_URL;
+const BLINK_HEIMDALL_WEBHOOK_SECRET = process.env.BLINK_HEIMDALL_WEBHOOK_SECRET;
 /** Halcyon's forge worker, which tracks its pull requests in Arbor repositories */
 const HALCYON_FORGE_URL = process.env.HALCYON_FORGE_URL;
 /** Signs Arbor event deliveries to the forge, which verifies them with the same value */
@@ -418,6 +424,9 @@ export {
   BILLING_BASE_URL,
   BILLING_SERVICE_API_KEY,
   BILLING_WEBHOOK_SECRET,
+  // Blink takedowns from Heimdall
+  BLINK_API_URL,
+  BLINK_HEIMDALL_WEBHOOK_SECRET,
   CACHE_URL,
   // Chronicle audit-log ingest
   CHRONICLE_API_URL,

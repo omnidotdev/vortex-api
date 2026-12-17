@@ -13,6 +13,8 @@ import {
   BIFROST_BILLING_WEBHOOK_SECRET,
   BIFROST_IDP_WEBHOOK_SECRET,
   BILLING_BASE_URL,
+  BLINK_API_URL,
+  BLINK_HEIMDALL_WEBHOOK_SECRET,
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
@@ -602,6 +604,38 @@ export const trellisSubscriptions = ({
     transform: AETHER_ENTITLEMENT_TRANSFORM,
   },
 ];
+
+/**
+ * Deliver Heimdall's report resolutions for Blink to blink-api's
+ * /webhooks/heimdall, which takes reported content down or restores it.
+ * Heimdall serves every product, so the condition admits only Blink's reports
+ * and Blink never receives another product's resolutions. Event data is
+ * `{ reportId, product, targetType, targetId, targetUrl, action }`, where
+ * `action` is `take_down`, `restore`, or `dismiss`.
+ *
+ * Signed `x-vortex-signature` with BLINK_HEIMDALL_WEBHOOK_SECRET, which must
+ * equal the secret blink-api verifies these deliveries with. payloadMode
+ * "envelope" so blink-api reads the CloudEvents type and data directly
+ */
+export const blinkHeimdallSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "blink-heimdall-reports",
+  description:
+    "Deliver heimdall.report.resolved for Blink to blink-api to apply takedowns and restores",
+  sourcePattern: "omni.heimdall",
+  typePattern: "heimdall.report.resolved",
+  condition: 'event.data.product == "blink"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/heimdall`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
 
 /** A receiver of Aether entitlement events whose row was registered by hand */
 export interface EntitlementReceiver {
@@ -1826,6 +1860,18 @@ const buildSubscriptions = () => {
     );
 
   subscriptions.push(...halcyonArborDelivery());
+
+  if (BLINK_API_URL && BLINK_HEIMDALL_WEBHOOK_SECRET)
+    subscriptions.push(
+      blinkHeimdallSubscription({
+        apiUrl: BLINK_API_URL,
+        secret: BLINK_HEIMDALL_WEBHOOK_SECRET,
+      }),
+    );
+  else
+    console.warn(
+      "BLINK_API_URL / BLINK_HEIMDALL_WEBHOOK_SECRET not set, Blink takedowns from Heimdall disabled",
+    );
 
   return subscriptions;
 };
