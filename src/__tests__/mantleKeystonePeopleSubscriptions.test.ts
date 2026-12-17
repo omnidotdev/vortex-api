@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  consentSourcesSubscriptions,
   mantleHeraldOptOutSubscription,
+  mantleHeraldRemovalSubscription,
   mantleHeraldSignupSubscription,
   mantleKeystoneFormSubscription,
   upsertSeededSubscription,
@@ -126,6 +128,57 @@ describe("Mantle people from Keystone subscriptions", () => {
       {},
     ])
       expect(matchesCondition(condition, { data })).toBe(false);
+  });
+
+  test("delivers removals from a Keystone newsletter to the Herald events webhook", () => {
+    const sub = mantleHeraldRemovalSubscription({
+      apiUrl: "https://api.mantle.omni.dev/",
+      secret: "herald-secret",
+    });
+
+    expect(sub).toMatchObject({
+      name: "mantle-herald-removals",
+      sourcePattern: "omni.herald",
+      typePattern: "herald.contact.removed",
+      targetUrl: "https://api.mantle.omni.dev/webhooks/herald-events",
+      hmacSecret: "herald-secret",
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    });
+    expect(matchGlobPattern(sub.typePattern, "herald.contact.removed")).toBe(
+      true,
+    );
+    for (const type of [
+      "herald.contact.created",
+      "herald.contact.unsubscribed",
+    ])
+      expect(matchGlobPattern(sub.typePattern, type)).toBe(false);
+
+    expect(isValidCondition(sub.condition)).toBe(true);
+    expect(
+      matchesCondition(sub.condition, {
+        type: "herald.contact.removed",
+        data: { signupIntegration: "keystone" },
+      }),
+    ).toBe(true);
+    for (const data of [
+      { signupIntegration: "blink" },
+      { signupIntegration: null },
+      {},
+    ])
+      expect(matchesCondition(sub.condition, { data })).toBe(false);
+  });
+
+  test("a removal never reaches the consent ledger, since it is not an opt-out", () => {
+    const ledger = consentSourcesSubscriptions({
+      apiUrl: "https://api.omni.dev",
+      secret: "consent-secret",
+    });
+    for (const sub of ledger)
+      expect(matchGlobPattern(sub.typePattern, "herald.contact.removed")).toBe(
+        false,
+      );
   });
 
   test("the seed writes a subscription's condition, updating or creating it", async () => {

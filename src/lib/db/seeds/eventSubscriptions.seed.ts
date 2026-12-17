@@ -355,6 +355,38 @@ export const mantleHeraldSignupSubscription = ({
 });
 
 /**
+ * Deliver Herald's removals to Mantle on the same webhook as its opt-outs: when
+ * a workspace takes a subscriber off its Keystone newsletter (in Keystone or
+ * Herald), the workspace's contacts with that address stop showing email
+ * consent, as for an unsubscribe. A removal is not the person's opt-out, so it
+ * never goes to the consent ledger.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HERALD_EVENTS_WEBHOOK_SECRET (as for
+ * the opt-outs), payloadMode "envelope"
+ */
+export const mantleHeraldRemovalSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-herald-removals",
+  description:
+    "Deliver herald.contact.removed to mantle-api to withdraw email consent when a workspace removes a Keystone newsletter subscriber",
+  sourcePattern: "omni.herald",
+  typePattern: "herald.contact.removed",
+  // only removals from a workspace's Keystone newsletter reach Mantle
+  condition:
+    'has(event.data.signupIntegration) && event.data.signupIntegration == "keystone"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
  * Deliver Keystone site form messages to Mantle: the sender is added to the
  * workspace's people (tagged `website`, without email consent) when the
  * workspace turned that on.
@@ -1513,10 +1545,14 @@ const buildSubscriptions = () => {
         apiUrl: MANTLE_API_URL,
         secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
       }),
+      mantleHeraldRemovalSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
+      }),
     );
   } else {
     console.warn(
-      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe and newsletter subscribers in people disabled",
+      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe or removal and newsletter subscribers in people disabled",
     );
   }
 
