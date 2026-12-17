@@ -184,6 +184,13 @@ const MYFI_API_URL = process.env.MYFI_API_URL;
 // HERALD_EVENTS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
 const MANTLE_HERALD_EVENTS_WEBHOOK_SECRET =
   process.env.MANTLE_HERALD_EVENTS_WEBHOOK_SECRET;
+// Mantle people from Keystone: Vortex delivers keystone.form.submitted to
+// mantle-api's /webhooks/keystone-events, which adds a site's form senders to
+// the workspace's people when it turned that on. The secret must equal
+// mantle-api's KEYSTONE_EVENTS_WEBHOOK_SECRET; seeded only when it and
+// MANTLE_API_URL are set
+const MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET =
+  process.env.MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET;
 const MYFI_IDP_WEBHOOK_SECRET = process.env.MYFI_IDP_WEBHOOK_SECRET;
 const MANTLE_API_URL = process.env.MANTLE_API_URL;
 const MANTLE_IDP_WEBHOOK_SECRET = process.env.MANTLE_IDP_WEBHOOK_SECRET;
@@ -466,6 +473,8 @@ export {
   // Mantle consent withdrawal on Herald unsubscribes
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
+  // Mantle people from Keystone site form messages
+  MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
   // Herald marketing_email opt-out delivery
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,

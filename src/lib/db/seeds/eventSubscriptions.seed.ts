@@ -41,6 +41,7 @@ import {
   MANTLE_API_URL,
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
+  MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
@@ -311,6 +312,63 @@ export const mantleHeraldOptOutSubscription = ({
   sourcePattern: "omni.herald",
   typePattern: "herald.contact.unsubscribed",
   targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
+ * Deliver Herald's new subscribers to Mantle on the same webhook as its
+ * opt-outs: a contact who confirmed a subscription through a workspace's
+ * Keystone newsletter (`signupIntegration: "keystone"`) is added to that
+ * workspace's people with email consent, when the workspace turned that on.
+ * mantle-api acks every other new contact without effect.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HERALD_EVENTS_WEBHOOK_SECRET (as for
+ * the opt-outs), payloadMode "envelope"
+ */
+export const mantleHeraldSignupSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-herald-signups",
+  description:
+    "Deliver herald.contact.created to mantle-api to add confirmed Keystone newsletter subscribers to a workspace's people",
+  sourcePattern: "omni.herald",
+  typePattern: "herald.contact.created",
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/herald-events`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
+/**
+ * Deliver Keystone site form messages to Mantle: the sender is added to the
+ * workspace's people (tagged `website`, without email consent) when the
+ * workspace turned that on.
+ *
+ * Signed `x-vortex-signature` with MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET, which
+ * must equal mantle-api's KEYSTONE_EVENTS_WEBHOOK_SECRET. payloadMode
+ * "envelope" so mantle-api reads the CloudEvents type and data directly
+ */
+export const mantleKeystoneFormSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "mantle-keystone-forms",
+  description:
+    "Deliver keystone.form.submitted to mantle-api to add a site's form senders to the workspace's people",
+  sourcePattern: "omni.keystone",
+  typePattern: "keystone.form.submitted",
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/keystone-events`,
   hmacSecret: secret,
   signatureHeader: "x-vortex-signature",
   payloadMode: "envelope",
@@ -1440,10 +1498,27 @@ const buildSubscriptions = () => {
         apiUrl: MANTLE_API_URL,
         secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
       }),
+      mantleHeraldSignupSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
+      }),
     );
   } else {
     console.warn(
-      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe disabled",
+      "MANTLE_API_URL / MANTLE_HERALD_EVENTS_WEBHOOK_SECRET not set, Mantle email consent withdrawal on Herald unsubscribe and newsletter subscribers in people disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET) {
+    subscriptions.push(
+      mantleKeystoneFormSubscription({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET not set, Keystone form senders in Mantle people disabled",
     );
   }
 
