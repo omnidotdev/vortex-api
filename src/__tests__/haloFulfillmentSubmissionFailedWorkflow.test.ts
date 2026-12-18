@@ -173,6 +173,112 @@ describe("halo fulfillment submission failed workflow", () => {
     );
   });
 
+  describe("follows the reason", () => {
+    // Reports from the supplier and refund or cancel call-backs (event schema
+    // v2) carry their own reason; a v1 payload's reasons fall back to `held`
+    const supplierReport = (reason: string, held: boolean, trigger: string) =>
+      runBuild({ ...failed, reason, held, trigger, message: "Guidance." });
+
+    it("says the supplier put the order on hold", () => {
+      const out = supplierReport("supplier_on_hold", true, "supplier");
+      expect(out.shouldSend).toBe(true);
+      expect(out.ownerSubject).toBe(
+        "Action needed: order #1001 is on hold at your supplier",
+      );
+      expect(out.ownerHtml).toContain("Your supplier put an order on hold");
+      expect(out.ownerHtml).toContain("Your supplier put order");
+      expect(out.ownerHtml).toContain("clear the hold");
+      expect(out.ownerHtml).not.toContain("Halo put");
+    });
+
+    it("says the supplier cancelled the order", () => {
+      const out = supplierReport("supplier_canceled", false, "supplier");
+      expect(out.shouldSend).toBe(true);
+      expect(out.ownerSubject).toBe(
+        "Action needed: your supplier cancelled order #1001",
+      );
+      expect(out.ownerHtml).toContain("Your supplier cancelled an order");
+      expect(out.ownerHtml).toContain("so it will not ship");
+      expect(out.ownerHtml).not.toContain("Halo could not send");
+    });
+
+    it("warns that a refunded order may still ship when the call-back failed", () => {
+      for (const trigger of ["refund", "cancel"]) {
+        const out = supplierReport("supplier_cancel_failed", false, trigger);
+        expect(out.shouldSend).toBe(true);
+        expect(out.ownerSubject).toBe(
+          "Action needed: order #1001 may still ship",
+        );
+        expect(out.ownerHtml).toContain("A refunded order may still ship");
+        expect(out.ownerHtml).toContain("Order <strong>#1001</strong> from");
+        expect(out.ownerHtml).toContain(
+          "Cancel the order in your supplier account",
+        );
+        expect(out.ownerHtml).not.toContain("has already paid");
+      }
+    });
+
+    it("says a refunded order had already shipped", () => {
+      const out = supplierReport("supplier_already_shipped", false, "refund");
+      expect(out.ownerSubject).toBe(
+        "Order #1001 had already shipped when it was refunded",
+      );
+      expect(out.ownerHtml).toContain("could not be stopped");
+      expect(out.ownerHtml).not.toContain("has already paid");
+    });
+
+    it("says the supplier connection could not be used", () => {
+      const out = supplierReport("connection_unavailable", false, "payment");
+      expect(out.ownerSubject).toBe(
+        "Action needed: order #1001 was not sent to your supplier",
+      );
+      expect(out.ownerHtml).toContain("could not use your supplier connection");
+      expect(out.ownerHtml).toContain("Reconnect your supplier");
+    });
+
+    it("says only some items were not sent when they are unlinked", () => {
+      const out = supplierReport("unlinked_lines", true, "payment");
+      expect(out.ownerSubject).toBe(
+        "Action needed: items in order #1001 were not sent to your supplier",
+      );
+      expect(out.ownerHtml).toContain("are not linked to your supplier");
+    });
+
+    it("reads cleanly without an order number", () => {
+      const out = runBuild({
+        ...failed,
+        orderNumber: undefined,
+        reason: "supplier_already_shipped",
+      });
+      expect(out.ownerSubject).toBe(
+        "An order had already shipped when it was refunded",
+      );
+      expect(out.ownerHtml).toContain("An order from Aerial Biotechnics");
+      expect(out.ownerHtml).not.toContain("undefined");
+    });
+
+    it("falls back to held or not sent for any other reason", () => {
+      expect(
+        runBuild({ ...failed, reason: "supplier_test_mode", held: true })
+          .ownerSubject,
+      ).toBe("Action needed: order #1001 is on hold");
+      expect(
+        runBuild({ ...failed, reason: "something_new", held: false })
+          .ownerSubject,
+      ).toBe("Action needed: order #1001 was not sent to your supplier");
+      expect(
+        runBuild({ ...failed, reason: "toString", held: false }).ownerSubject,
+      ).toBe("Action needed: order #1001 was not sent to your supplier");
+    });
+
+    it("still skips a resend whatever the reason", () => {
+      expect(
+        runBuild({ ...failed, reason: "supplier_canceled", trigger: "resend" })
+          .shouldSend,
+      ).toBe(false);
+    });
+  });
+
   it("escapes every interpolated value", () => {
     const out = runBuild({
       ...failed,
