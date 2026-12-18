@@ -13,17 +13,11 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { eq, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
 import { IDP_WEBHOOK_SECRET } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
-import { FEATURE_KEYS } from "lib/entitlements/constants";
-import {
-  checkFeatureEnabled,
-  checkOrganizationLimit,
-} from "lib/entitlements/enforce";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
 
@@ -313,37 +307,6 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
         },
       );
       return;
-    }
-
-    // Gate SSO-originated member additions behind entitlement
-    const ssoEnabled = await checkFeatureEnabled(
-      organizationId,
-      FEATURE_KEYS.SSO_ENABLED,
-    );
-    if (!ssoEnabled) {
-      logger.warn("SSO login attempted for org without SSO entitlement", {
-        organizationId,
-      });
-    }
-
-    // Enforce MAX_USERS entitlement
-    const [{ count: memberCount }] = await dbPool
-      .select({ count: sql<number>`count(*)::int` })
-      .from(userOrganizationTable)
-      .where(eq(userOrganizationTable.organizationId, organizationId));
-    const withinLimit = await checkOrganizationLimit(
-      organizationId,
-      FEATURE_KEYS.MAX_USERS,
-      memberCount,
-    );
-    if (!withinLimit) {
-      logger.warn("Organization has exceeded MAX_USERS entitlement limit", {
-        organizationId,
-        currentCount: memberCount,
-      });
-      throw new Error(
-        `Member limit reached for organization ${organizationId} (${memberCount} members). Upgrade plan to add more members.`,
-      );
     }
 
     await dbPool
