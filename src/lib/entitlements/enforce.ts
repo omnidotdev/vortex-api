@@ -47,6 +47,7 @@ const APP_ID = "vortex";
  * timeout
  */
 const DEFAULT_LIMITS: DefaultLimits = {
+  // catalog-snapshot: vortex max_workflows max_integrations max_plugins max_functions max_subscriptions max_mcp_servers max_routing_rules max_event_schemas max_executions_per_month max_users audit_logs custom_plugins sso_enabled (omni-api planConfigs.ts)
   max_workflows: { free: 5, pro: -1, team: -1 },
   max_integrations: { free: 10, pro: -1, team: -1 },
   max_plugins: { free: 2, pro: -1, team: -1 },
