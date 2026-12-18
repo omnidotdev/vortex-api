@@ -687,6 +687,39 @@ export const blinkHeimdallSubscription = ({
   transform: null,
 });
 
+/**
+ * Deliver Heimdall's case take downs for Blink to the same blink-api
+ * /webhooks/heimdall, which takes the page down. A review case's `product` is
+ * the filter that raised it (e.g. "say-less"); the product the content came
+ * from is its `sourceProduct`, so the condition admits only take downs of
+ * Blink content. Event data is `{ caseId, product, sourceProduct, resolution,
+ * action, subject }`, where `subject` is `{ type, id, url }`. Every other
+ * resolution (action "none") stays in Heimdall.
+ *
+ * Signed with the same BLINK_HEIMDALL_WEBHOOK_SECRET as report resolutions,
+ * since both arrive on the one webhook
+ */
+export const blinkHeimdallCaseSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "blink-heimdall-case-takedowns",
+  description:
+    "Deliver heimdall.case.resolved take downs of Blink content to blink-api",
+  sourcePattern: "omni.heimdall",
+  typePattern: "heimdall.case.resolved",
+  condition:
+    'event.data.sourceProduct == "blink" && event.data.action == "take_down"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/heimdall`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
 /** A receiver of Aether entitlement events whose row was registered by hand */
 export interface EntitlementReceiver {
   /** Subscription name, the key its row is updated by */
@@ -1917,6 +1950,10 @@ const buildSubscriptions = () => {
   if (BLINK_API_URL && BLINK_HEIMDALL_WEBHOOK_SECRET)
     subscriptions.push(
       blinkHeimdallSubscription({
+        apiUrl: BLINK_API_URL,
+        secret: BLINK_HEIMDALL_WEBHOOK_SECRET,
+      }),
+      blinkHeimdallCaseSubscription({
         apiUrl: BLINK_API_URL,
         secret: BLINK_HEIMDALL_WEBHOOK_SECRET,
       }),
