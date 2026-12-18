@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  blinkHeimdallCaseSubscription,
   blinkHeimdallSubscription,
   upsertSeededSubscription,
 } from "lib/db/seeds/eventSubscriptions.seed";
@@ -100,5 +101,76 @@ describe("Blink Heimdall report subscription", () => {
     expect(written).toHaveLength(2);
     for (const row of written)
       expect(row.condition).toBe('event.data.product == "blink"');
+  });
+});
+
+const caseResolution = (
+  sourceProduct: string | null,
+  action = "take_down",
+) => ({
+  type: "heimdall.case.resolved",
+  source: "omni.heimdall",
+  data: {
+    caseId: "case-1",
+    product: "say-less",
+    sourceProduct,
+    resolution: action === "take_down" ? "taken_down" : "overturned",
+    action,
+    subject: {
+      type: "page",
+      id: "profile-1",
+      url: "https://blink.omni.dev/@someone",
+    },
+  },
+});
+
+describe("Blink Heimdall case take down subscription", () => {
+  test("delivers to the same signed webhook as report resolutions", () => {
+    const sub = blinkHeimdallCaseSubscription({
+      apiUrl: `${apiUrl}/`,
+      secret: "heimdall-secret",
+    });
+    const reports = blinkHeimdallSubscription({
+      apiUrl,
+      secret: "heimdall-secret",
+    });
+
+    expect(sub).toMatchObject({
+      name: "blink-heimdall-case-takedowns",
+      sourcePattern: "omni.heimdall",
+      typePattern: "heimdall.case.resolved",
+      targetUrl: reports.targetUrl,
+      hmacSecret: "heimdall-secret",
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    });
+    expect(sub.name).not.toBe(reports.name);
+  });
+
+  test("delivers only take downs of Blink content", () => {
+    const { condition, typePattern } = blinkHeimdallCaseSubscription({
+      apiUrl,
+      secret: "s",
+    });
+
+    expect(isValidCondition(condition)).toBe(true);
+    expect(matchGlobPattern(typePattern, "heimdall.case.resolved")).toBe(true);
+    expect(matchGlobPattern(typePattern, "heimdall.report.resolved")).toBe(
+      false,
+    );
+
+    expect(matchesCondition(condition, caseResolution("blink"))).toBe(true);
+    expect(matchesCondition(condition, caseResolution("blink", "none"))).toBe(
+      false,
+    );
+    expect(matchesCondition(condition, caseResolution("crystal"))).toBe(false);
+    expect(matchesCondition(condition, caseResolution(null))).toBe(false);
+    expect(
+      matchesCondition(condition, {
+        type: "heimdall.case.resolved",
+        data: {},
+      }),
+    ).toBe(false);
   });
 });
