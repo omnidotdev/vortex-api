@@ -2,8 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import Valkey from "iovalkey";
 
-import { verifyVortexAccessToken } from "lib/auth/accessToken";
 import resolveAuth from "lib/auth/resolveAuth";
+import { verifyVortexAccessToken } from "lib/auth/session";
 import { recordUsage } from "lib/billing";
 import { cacheClient } from "lib/cache/client";
 import { CACHE_URL } from "lib/config/env.config";

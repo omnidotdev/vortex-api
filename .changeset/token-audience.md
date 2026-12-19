@@ -2,4 +2,4 @@
 "@omnidotdev/vortex-api": patch
 ---
 
-Requests signed in through another Omni product or a third-party app approved for another product are now refused. API keys and service keys work as before.
+Vortex now records requests made with sign-in tokens issued for other apps. Nothing is refused yet, and API keys and service keys work as before.

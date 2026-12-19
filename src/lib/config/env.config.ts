@@ -18,8 +18,12 @@ const AUTH_BASE_URL = process.env.AUTH_BASE_URL;
 // https://api.vortex.omni.dev). Opaque tokens carry none and are checked by
 // userinfo
 const AUTH_AUDIENCE = process.env.AUTH_AUDIENCE;
-// `log` (default) accepts a JWT for another audience and logs it; `enforce`
-// refuses it
+// Comma-separated OAuth client ids of Vortex's own sign-in clients. An opaque
+// token from any other client is logged or refused (see AUTH_AUDIENCE_MODE).
+// Unset accepts opaque tokens from any client
+const AUTH_CLIENT_IDS = process.env.AUTH_CLIENT_IDS;
+// `log` (default) accepts a token issued for another API or client and logs
+// it; `enforce` refuses it
 const AUTH_AUDIENCE_MODE = process.env.AUTH_AUDIENCE_MODE;
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 // Unset uses the armor plugin default sized to the app's largest query
@@ -417,6 +421,7 @@ export {
   AUTH_AUDIENCE,
   AUTH_AUDIENCE_MODE,
   AUTH_BASE_URL,
+  AUTH_CLIENT_IDS,
   AUTH_DEBUG,
   // auth webhooks
   AUTH_WEBHOOK_SECRET,
