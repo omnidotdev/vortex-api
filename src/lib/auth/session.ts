@@ -1,24 +1,18 @@
+import { ACCESS_TOKEN_ERROR, AuthenticationError } from "@omnidotdev/providers";
 import { eq } from "drizzle-orm";
 
+import { verifyVortexAccessToken } from "lib/auth/accessToken";
 import {
   OMNI_CLAIMS_ORGANIZATIONS,
   resolveMemberships,
 } from "lib/auth/membershipMirror";
-import { AUTH_BASE_URL } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userTable } from "lib/db/schema";
 import logger from "lib/logger";
 
-// Response shape from Gatekeeper's OIDC userinfo endpoint
-type UserinfoResponse = {
-  sub: string;
-  name?: string;
-  email?: string;
-  [OMNI_CLAIMS_ORGANIZATIONS]?: unknown;
-};
-
 /**
- * Validate an OAuth access token via Gatekeeper's userinfo endpoint
+ * Validate an OAuth access token (a JWT must be a Vortex access token; every
+ * token is checked by Gatekeeper's userinfo endpoint, cached for 30 seconds)
  * and resolve the caller's organization membership.
  *
  * Membership comes from the userinfo answer's organizations claim, live from
@@ -51,26 +45,25 @@ const validateSession = async (
   const token = authHeader.slice(7);
   if (!token) return null;
 
-  // Validate access token via Gatekeeper's OIDC userinfo endpoint. The copy
-  // is stamped with when Gatekeeper was asked, not when it answered
-  const claimsCheckedAt = now();
-  let userinfo: UserinfoResponse;
+  // The copy is stamped with when Gatekeeper was asked, not when it answered
+  let userinfo: Awaited<ReturnType<typeof verifyVortexAccessToken>>["claims"];
+  let claimsCheckedAt: number;
   try {
-    const res = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-
-    if (!res.ok) return null;
-
-    userinfo = (await res.json()) as UserinfoResponse;
+    ({ claims: userinfo, checkedAt: claimsCheckedAt } =
+      await verifyVortexAccessToken(token));
   } catch (err) {
-    logger.error("Failed to reach Gatekeeper for token verification", {
-      error: err instanceof Error ? err.message : String(err),
-    });
+    // A refused token is just an invalid session; only an unreachable
+    // Gatekeeper is worth an error
+    if (
+      !(err instanceof AuthenticationError) ||
+      err.code === ACCESS_TOKEN_ERROR.userinfoUnavailable
+    ) {
+      logger.error("Failed to reach Gatekeeper for token verification", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     return null;
   }
-
-  if (!userinfo?.sub) return null;
 
   // Look up local user by IDP identity
   const user = await db.query.userTable.findFirst({

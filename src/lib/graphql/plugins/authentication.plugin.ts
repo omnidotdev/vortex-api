@@ -1,16 +1,13 @@
 import { useGenericAuth } from "@envelop/generic-auth";
-import { QueryClient } from "@tanstack/query-core";
+import { AuthenticationError } from "@omnidotdev/providers";
 import { GraphQLError } from "graphql";
-import { createRemoteJWKSet, jwtVerify } from "jose";
-import ms from "ms";
 
+import { verifyVortexAccessToken } from "lib/auth/accessToken";
 import {
   OMNI_CLAIMS_ORGANIZATIONS,
   resolveMemberships,
 } from "lib/auth/membershipMirror";
-import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import {
-  AUTH_BASE_URL,
   SELF_HOST_ORG_ID,
   SELF_HOST_OWNER_EMAIL,
   SELF_HOST_OWNER_IDP_ID,
@@ -22,111 +19,8 @@ import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
-import type { JWTPayload } from "jose";
-import type { OrganizationClaim } from "lib/auth/membershipMirror";
 import type { InsertUser, SelectUser } from "lib/db/schema";
 import type { GraphQLContext } from "lib/graphql/createGraphqlContext";
-
-interface UserInfoClaims extends JWTPayload {
-  sub: string;
-  name?: string;
-  preferred_username?: string;
-  picture?: string;
-  email?: string;
-  [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[];
-}
-
-class AuthenticationError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.name = "AuthenticationError";
-    this.code = code;
-  }
-}
-
-/**
- * Userinfo claims cached per access token. A token the identity provider stops
- * honoring (expired, or revoked at sign-out) stops resolving once its claims go
- * stale after 30 seconds, and an entry is dropped a minute after its last fetch
- */
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-      staleTime: ms("30s"),
-      gcTime: ms("1m"),
-    },
-  },
-});
-
-/**
- * Remote JWKS for verifying JWT signatures from Gatekeeper.
- * jose's createRemoteJWKSet handles caching and key rotation automatically.
- * Lazily initialized to avoid errors during build scripts when AUTH_BASE_URL is not set.
- * @see https://www.better-auth.com/docs/plugins/jwt
- */
-let JWKS: ReturnType<typeof createRemoteJWKSet> | null = null;
-
-function getJWKS() {
-  if (!JWKS) {
-    if (!AUTH_BASE_URL) {
-      throw new AuthenticationError(
-        "AUTH_BASE_URL is not configured",
-        "AUTH_CONFIG_MISSING",
-      );
-    }
-    JWKS = createRemoteJWKSet(
-      new URL(`${AUTH_BASE_URL}/.well-known/jwks.json`),
-    );
-  }
-  return JWKS;
-}
-
-/**
- * Verify JWT signature using Gatekeeper's JWKS endpoint.
- * Returns the verified payload or throws an error.
- */
-async function verifyAccessToken(token: string): Promise<UserInfoClaims> {
-  const { payload } = await jwtVerify(token, getJWKS(), {
-    issuer: AUTH_BASE_URL,
-  });
-
-  if (!payload.sub) {
-    throw new AuthenticationError(
-      "Missing required 'sub' claim",
-      "MISSING_SUB_CLAIM",
-    );
-  }
-
-  return payload as UserInfoClaims;
-}
-
-/**
- * Validate token claims.
- */
-const validateClaims = (claims: UserInfoClaims): void => {
-  const now = Math.floor(Date.now() / 1000);
-
-  // validate `exp`
-  if (claims.exp !== undefined && claims.exp < now)
-    throw new AuthenticationError("Token has expired", "TOKEN_EXPIRED");
-
-  // validate `iat` (reject tokens issued in the future with clock skew allowance)
-  if (claims.iat !== undefined && claims.iat > now + 60)
-    throw new AuthenticationError(
-      "Token issued in the future",
-      "INVALID_TOKEN_IAT",
-    );
-
-  // validate issuer
-  if (AUTH_BASE_URL && claims.iss !== undefined && claims.iss !== AUTH_BASE_URL)
-    throw new AuthenticationError(
-      "Token issuer mismatch",
-      "INVALID_TOKEN_ISSUER",
-    );
-};
 
 /**
  * Validate user session and resolve user if successful.
@@ -193,57 +87,11 @@ export const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (
       return null;
     }
 
-    // Better Auth OIDC access tokens are opaque tokens, not JWTs
-    // Validation is done via the userinfo endpoint which verifies the token server-side
-    // If the access token looks like a JWT (3 dot-separated parts), we can optionally
-    // verify it for additional security, but this is not required
-    const isJwtFormat = accessToken.split(".").length === 3;
-    if (isJwtFormat) {
-      try {
-        const verifiedPayload = await verifyAccessToken(accessToken);
-        validateClaims(verifiedPayload);
-      } catch (jwtError) {
-        // JWT verification failed - this is expected for opaque tokens
-        // Continue with userinfo validation which will definitively validate the token
-        logger.warn("JWT verification skipped (opaque token)", {
-          error:
-            jwtError instanceof Error ? jwtError.message : String(jwtError),
-        });
-      }
-    }
-
-    // Fetch user claims from userinfo endpoint - this validates the access token
-    // and provides the authoritative user identity claims. fetchQuery honors
-    // staleTime (ensureQueryData would serve the cached claims however stale,
-    // and a server never garbage collects them by default, so a revoked token
-    // kept resolving until a restart). Each answer is kept with when it was
-    // asked for, which the membership copy is stamped with
-    const checked = await fetchWithOutageGrace(queryClient, {
-      queryKey: ["UserInfo", { accessToken }],
-      queryFn: async () => {
-        const checkedAt = Date.now();
-        const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-          signal: AbortSignal.timeout(10_000),
-        });
-
-        if (!response.ok) {
-          throw new AuthenticationError(
-            `Userinfo request failed (${response.status})`,
-            "USERINFO_FAILED",
-          );
-        }
-
-        const userInfoClaims: UserInfoClaims = await response.json();
-
-        return { claims: userInfoClaims, checkedAt };
-      },
-    });
-
-    if (!checked?.claims) return null;
-    const { claims } = checked;
+    // A JWT must be a Vortex access token (signature, issuer, audience,
+    // `scope`); every token is then checked by userinfo, cached for 30 seconds.
+    // The claims keep when Gatekeeper was asked for them, which the membership
+    // copy is stamped with
+    const { claims, checkedAt } = await verifyVortexAccessToken(accessToken);
 
     if (!claims.email)
       throw new AuthenticationError(
@@ -278,7 +126,7 @@ export const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (
       ctx.db,
       user.id,
       claims[OMNI_CLAIMS_ORGANIZATIONS],
-      { claimsCheckedAt: checked.checkedAt },
+      { claimsCheckedAt: checkedAt },
     );
 
     // Inject pgSettings for Postgres RLS organization scoping
