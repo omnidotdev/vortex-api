@@ -1426,6 +1426,9 @@ export const workspaceDeletionReceivers = () => [
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose:
       "delete the workspace's saved sites, audits, findings, fixes, and usage records",
+    memberPurpose:
+      "revoke the API keys a removed member created for the workspace",
+    accountPurpose: "revoke every API key the deleted account created",
   },
   {
     product: "chronicle",
