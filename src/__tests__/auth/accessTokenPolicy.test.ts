@@ -2,9 +2,10 @@
  * Vortex's Gatekeeper access token policy, driven through the GraphQL user
  * resolver and the REST session check: a JWT must name Vortex in its audience
  * and an opaque token must come from Vortex's own client. `log` mode (the
- * default) accepts a token refused only by that policy and warns; `enforce`
- * refuses it. Forged tokens, ID tokens and userinfo refusals are refused in
- * both modes, and a userinfo outage keeps the signed-out path
+ * default) accepts a token refused only by that policy (an ID token too, as
+ * before) and warns; `enforce` refuses it. Forged tokens and userinfo
+ * refusals are refused in both modes, and a userinfo outage keeps the
+ * signed-out path
  */
 
 import {
@@ -17,13 +18,7 @@ import {
   test,
 } from "bun:test";
 
-import {
-  SignJWT,
-  createLocalJWKSet,
-  decodeJwt,
-  exportJWK,
-  generateKeyPair,
-} from "jose";
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 
 import validateSession, { createVortexTokenVerifier } from "lib/auth/session";
 import { createResolveUser } from "lib/graphql/plugins/authentication.plugin";
@@ -133,10 +128,6 @@ const setup = (mode: string | undefined, userinfo: Userinfo = "ok") => {
       calls.push(token);
       if (state === "down") return new Response("", { status: 503 });
       if (state === "refused") return new Response("", { status: 401 });
-      // Gatekeeper's userinfo answers only access tokens, never an ID token
-      if (token.split(".").length === 3 && !decodeJwt(token).scope) {
-        return new Response("", { status: 401 });
-      }
       // An opaque token's issuing client travels in userinfo's `azp`
       return Response.json({
         sub: "idp-alice",
@@ -205,17 +196,6 @@ describe("access token policy", () => {
       expect(warnings).toEqual([]);
     });
 
-    test(`refuses an ID token in ${mode} mode`, async () => {
-      const { graphql, rest, calls } = setup(mode);
-      const token = await idToken();
-
-      expect(await graphql(token)).toBeNull();
-      expect(await rest(token)).toBeNull();
-      // Enforce refuses it outright; log mode leaves it to userinfo, which
-      // answers only access tokens
-      expect(calls).toHaveLength(mode === "enforce" ? 0 : 2);
-    });
-
     test(`refuses a JWT signed by another key in ${mode} mode`, async () => {
       const { graphql, rest, calls } = setup(mode);
       const token = await accessToken(VORTEX, {}, strangerKey);
@@ -261,6 +241,23 @@ describe("access token policy", () => {
       expect(calls).toEqual([]);
     });
   }
+
+  test("refuses an ID token in enforce mode without asking userinfo", async () => {
+    const { graphql, rest, calls } = setup("enforce");
+    const token = await idToken();
+
+    expect(await graphql(token)).toBeNull();
+    expect(await rest(token)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("leaves an ID token to userinfo in log mode, as before, and warns", async () => {
+    const { graphql, calls, warnings } = setup("log");
+
+    expect(await graphql(await idToken())).toBe("local-alice");
+    expect(calls).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+  });
 
   test("accepts an opaque token from another client in log mode and warns", async () => {
     const { graphql, warnings } = setup("log");
