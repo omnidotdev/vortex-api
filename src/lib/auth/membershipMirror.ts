@@ -68,7 +68,7 @@ export const OMNI_CLAIMS_ORGANIZATIONS =
  */
 export const MEMBERSHIP_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 
-export interface OrganizationClaim {
+interface OrganizationClaim {
   id: string;
   slug: string;
   name?: string;

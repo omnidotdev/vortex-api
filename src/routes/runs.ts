@@ -3,9 +3,10 @@ import { Elysia, t } from "elysia";
 import Valkey from "iovalkey";
 
 import resolveAuth from "lib/auth/resolveAuth";
+import { verifyVortexAccessToken } from "lib/auth/session";
 import { recordUsage } from "lib/billing";
 import { cacheClient } from "lib/cache/client";
-import { AUTH_BASE_URL, CACHE_URL } from "lib/config/env.config";
+import { CACHE_URL } from "lib/config/env.config";
 import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
@@ -23,7 +24,8 @@ interface OrganizationClaim {
 }
 
 /**
- * Validate a session JWT via the Gatekeeper userinfo endpoint and return the
+ * Validate a session access token (a JWT must be a Vortex access token; every
+ * token is checked by Gatekeeper's userinfo endpoint) and return the
  * `organizationId` claim for the given organization.
  *
  * Used as a fallback when the Authorization header carries a session access
@@ -37,28 +39,19 @@ async function resolveOrgFromSession(
 
   const token = authHeader.slice(7);
 
-  let response: Response;
+  let orgClaims: OrganizationClaim[] | undefined;
   try {
-    response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const { claims } = await verifyVortexAccessToken(token);
+    orgClaims = claims[OMNI_CLAIMS_ORGANIZATIONS] as
+      | OrganizationClaim[]
+      | undefined;
   } catch {
     return null;
   }
 
-  if (!response.ok) return null;
-
-  let claims: { [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[] };
-  try {
-    claims = (await response.json()) as {
-      [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[];
-    };
-  } catch {
-    return null;
-  }
-
-  const orgClaims = claims[OMNI_CLAIMS_ORGANIZATIONS];
-  const isMember = orgClaims?.some((org) => org.id === organizationId);
+  const isMember =
+    Array.isArray(orgClaims) &&
+    orgClaims.some((org) => org.id === organizationId);
 
   return isMember ? organizationId : null;
 }

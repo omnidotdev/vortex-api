@@ -14,6 +14,17 @@ const PORT = process.env.PORT ?? "4000";
 const HOST = process.env.HOST ?? "0.0.0.0";
 const DATABASE_URL = process.env.DATABASE_URL;
 const AUTH_BASE_URL = process.env.AUTH_BASE_URL;
+// Comma-separated audiences a JWT access token must carry (defaults to
+// https://api.vortex.omni.dev). Opaque tokens carry none and are checked by
+// userinfo
+const AUTH_AUDIENCE = process.env.AUTH_AUDIENCE;
+// Comma-separated OAuth client ids of Vortex's own sign-in clients. An opaque
+// token from any other client is logged or refused (see AUTH_AUDIENCE_MODE).
+// Unset accepts opaque tokens from any client
+const AUTH_CLIENT_IDS = process.env.AUTH_CLIENT_IDS;
+// `log` (default) accepts a token issued for another API or client and logs
+// it; `enforce` refuses it
+const AUTH_AUDIENCE_MODE = process.env.AUTH_AUDIENCE_MODE;
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 // Unset uses the armor plugin default sized to the app's largest query
 const GRAPHQL_MAX_COMPLEXITY_COST = process.env.GRAPHQL_MAX_COMPLEXITY_COST;
@@ -407,7 +418,10 @@ export {
   AUTHZ_SERVICE_KEY,
   // AuthZ sync webhook
   AUTHZ_WEBHOOK_SECRET,
+  AUTH_AUDIENCE,
+  AUTH_AUDIENCE_MODE,
   AUTH_BASE_URL,
+  AUTH_CLIENT_IDS,
   AUTH_DEBUG,
   // auth webhooks
   AUTH_WEBHOOK_SECRET,

@@ -1,16 +1,13 @@
 import { useGenericAuth } from "@envelop/generic-auth";
-import { QueryClient } from "@tanstack/query-core";
+import { AuthenticationError } from "@omnidotdev/providers";
 import { GraphQLError } from "graphql";
-import { createRemoteJWKSet, jwtVerify } from "jose";
-import ms from "ms";
 
 import {
   OMNI_CLAIMS_ORGANIZATIONS,
   resolveMemberships,
 } from "lib/auth/membershipMirror";
-import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
+import { verifyVortexAccessToken } from "lib/auth/session";
 import {
-  AUTH_BASE_URL,
   SELF_HOST_ORG_ID,
   SELF_HOST_OWNER_EMAIL,
   SELF_HOST_OWNER_IDP_ID,
@@ -22,288 +19,146 @@ import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
-import type { JWTPayload } from "jose";
-import type { OrganizationClaim } from "lib/auth/membershipMirror";
+import type { VerifyVortexAccessToken } from "lib/auth/session";
 import type { InsertUser, SelectUser } from "lib/db/schema";
 import type { GraphQLContext } from "lib/graphql/createGraphqlContext";
-
-interface UserInfoClaims extends JWTPayload {
-  sub: string;
-  name?: string;
-  preferred_username?: string;
-  picture?: string;
-  email?: string;
-  [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[];
-}
-
-class AuthenticationError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.name = "AuthenticationError";
-    this.code = code;
-  }
-}
-
-/**
- * Userinfo claims cached per access token. A token the identity provider stops
- * honoring (expired, or revoked at sign-out) stops resolving once its claims go
- * stale after 30 seconds, and an entry is dropped a minute after its last fetch
- */
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-      staleTime: ms("30s"),
-      gcTime: ms("1m"),
-    },
-  },
-});
-
-/**
- * Remote JWKS for verifying JWT signatures from Gatekeeper.
- * jose's createRemoteJWKSet handles caching and key rotation automatically.
- * Lazily initialized to avoid errors during build scripts when AUTH_BASE_URL is not set.
- * @see https://www.better-auth.com/docs/plugins/jwt
- */
-let JWKS: ReturnType<typeof createRemoteJWKSet> | null = null;
-
-function getJWKS() {
-  if (!JWKS) {
-    if (!AUTH_BASE_URL) {
-      throw new AuthenticationError(
-        "AUTH_BASE_URL is not configured",
-        "AUTH_CONFIG_MISSING",
-      );
-    }
-    JWKS = createRemoteJWKSet(
-      new URL(`${AUTH_BASE_URL}/.well-known/jwks.json`),
-    );
-  }
-  return JWKS;
-}
-
-/**
- * Verify JWT signature using Gatekeeper's JWKS endpoint.
- * Returns the verified payload or throws an error.
- */
-async function verifyAccessToken(token: string): Promise<UserInfoClaims> {
-  const { payload } = await jwtVerify(token, getJWKS(), {
-    issuer: AUTH_BASE_URL,
-  });
-
-  if (!payload.sub) {
-    throw new AuthenticationError(
-      "Missing required 'sub' claim",
-      "MISSING_SUB_CLAIM",
-    );
-  }
-
-  return payload as UserInfoClaims;
-}
-
-/**
- * Validate token claims.
- */
-const validateClaims = (claims: UserInfoClaims): void => {
-  const now = Math.floor(Date.now() / 1000);
-
-  // validate `exp`
-  if (claims.exp !== undefined && claims.exp < now)
-    throw new AuthenticationError("Token has expired", "TOKEN_EXPIRED");
-
-  // validate `iat` (reject tokens issued in the future with clock skew allowance)
-  if (claims.iat !== undefined && claims.iat > now + 60)
-    throw new AuthenticationError(
-      "Token issued in the future",
-      "INVALID_TOKEN_IAT",
-    );
-
-  // validate issuer
-  if (AUTH_BASE_URL && claims.iss !== undefined && claims.iss !== AUTH_BASE_URL)
-    throw new AuthenticationError(
-      "Token issuer mismatch",
-      "INVALID_TOKEN_ISSUER",
-    );
-};
 
 /**
  * Validate user session and resolve user if successful.
  * @see https://the-guild.dev/graphql/envelop/plugins/use-generic-auth#getting-started
  */
-export const resolveUser: ResolveUserFn<SelectUser, GraphQLContext> = async (
-  ctx,
-) => {
-  try {
-    // Self-host single-owner mode: there is no external Gatekeeper to validate
-    // a token against, so resolve every request to the fixed owner. Ensure the
-    // owner row and its membership exist (workflow `createdBy` and org scoping
-    // FK to them) and pin RLS to the self-host organization
-    if (isSelfHost) {
-      await ctx.db
-        .insert(userTable)
-        .values({
-          id: SELF_HOST_OWNER_USER_ID,
-          identityProviderId: SELF_HOST_OWNER_IDP_ID,
-          email: SELF_HOST_OWNER_EMAIL,
-          name: SELF_HOST_OWNER_NAME,
-        })
-        .onConflictDoNothing({ target: userTable.id });
+export const createResolveUser =
+  (
+    verify: VerifyVortexAccessToken = verifyVortexAccessToken,
+  ): ResolveUserFn<SelectUser, GraphQLContext> =>
+  async (ctx) => {
+    try {
+      // Self-host single-owner mode: there is no external Gatekeeper to validate
+      // a token against, so resolve every request to the fixed owner. Ensure the
+      // owner row and its membership exist (workflow `createdBy` and org scoping
+      // FK to them) and pin RLS to the self-host organization
+      if (isSelfHost) {
+        await ctx.db
+          .insert(userTable)
+          .values({
+            id: SELF_HOST_OWNER_USER_ID,
+            identityProviderId: SELF_HOST_OWNER_IDP_ID,
+            email: SELF_HOST_OWNER_EMAIL,
+            name: SELF_HOST_OWNER_NAME,
+          })
+          .onConflictDoNothing({ target: userTable.id });
 
-      await ctx.db
-        .insert(userOrganizationTable)
-        .values({
-          userId: SELF_HOST_OWNER_USER_ID,
-          organizationId: SELF_HOST_ORG_ID,
-          slug: SELF_HOST_ORG_ID,
-          name: "Self-Host",
-          type: "team",
-          role: "owner",
-          syncedAt: new Date().toISOString(),
-        })
-        .onConflictDoNothing({
-          target: [
-            userOrganizationTable.userId,
-            userOrganizationTable.organizationId,
-          ],
+        await ctx.db
+          .insert(userOrganizationTable)
+          .values({
+            userId: SELF_HOST_OWNER_USER_ID,
+            organizationId: SELF_HOST_ORG_ID,
+            slug: SELF_HOST_ORG_ID,
+            name: "Self-Host",
+            type: "team",
+            role: "owner",
+            syncedAt: new Date().toISOString(),
+          })
+          .onConflictDoNothing({
+            target: [
+              userOrganizationTable.userId,
+              userOrganizationTable.organizationId,
+            ],
+          });
+
+        const owner = await ctx.db.query.userTable.findFirst({
+          where: (table, { eq: eqOp }) =>
+            eqOp(table.id, SELF_HOST_OWNER_USER_ID),
         });
 
-      const owner = await ctx.db.query.userTable.findFirst({
-        where: (table, { eq: eqOp }) => eqOp(table.id, SELF_HOST_OWNER_USER_ID),
-      });
+        if (!owner) return null;
 
-      if (!owner) return null;
+        (ctx as GraphQLContext).organizationIds = [SELF_HOST_ORG_ID];
+        (ctx as GraphQLContext).pgSettings = {
+          "app.user_id": owner.id,
+          "app.organization_ids": `{${SELF_HOST_ORG_ID}}`,
+        };
 
-      (ctx as GraphQLContext).organizationIds = [SELF_HOST_ORG_ID];
-      (ctx as GraphQLContext).pgSettings = {
-        "app.user_id": owner.id,
-        "app.organization_ids": `{${SELF_HOST_ORG_ID}}`,
+        return owner;
+      }
+
+      const accessToken = ctx.request.headers
+        .get("authorization")
+        ?.split("Bearer ")[1];
+
+      if (!accessToken) {
+        logger.debug("No access token found in request");
+        return null;
+      }
+
+      // A JWT must be a Vortex access token (signature, issuer, audience,
+      // `scope`); every token is then checked by userinfo, cached for 30 seconds.
+      // The claims keep when Gatekeeper was asked for them, which the membership
+      // copy is stamped with
+      const { claims, checkedAt } = await verify(accessToken);
+
+      if (!claims.email)
+        throw new AuthenticationError(
+          "Missing required 'email' claim",
+          "MISSING_EMAIL_CLAIM",
+        );
+
+      const insertedUser: InsertUser = {
+        identityProviderId: claims.sub,
+        name: claims.name ?? claims.preferred_username ?? claims.email,
+        email: claims.email,
+        avatarUrl: claims.picture,
       };
 
-      return owner;
-    }
+      const { identityProviderId, ...rest } = insertedUser;
 
-    const accessToken = ctx.request.headers
-      .get("authorization")
-      ?.split("Bearer ")[1];
-
-    if (!accessToken) {
-      logger.debug("No access token found in request");
-      return null;
-    }
-
-    // Better Auth OIDC access tokens are opaque tokens, not JWTs
-    // Validation is done via the userinfo endpoint which verifies the token server-side
-    // If the access token looks like a JWT (3 dot-separated parts), we can optionally
-    // verify it for additional security, but this is not required
-    const isJwtFormat = accessToken.split(".").length === 3;
-    if (isJwtFormat) {
-      try {
-        const verifiedPayload = await verifyAccessToken(accessToken);
-        validateClaims(verifiedPayload);
-      } catch (jwtError) {
-        // JWT verification failed - this is expected for opaque tokens
-        // Continue with userinfo validation which will definitively validate the token
-        logger.warn("JWT verification skipped (opaque token)", {
-          error:
-            jwtError instanceof Error ? jwtError.message : String(jwtError),
-        });
-      }
-    }
-
-    // Fetch user claims from userinfo endpoint - this validates the access token
-    // and provides the authoritative user identity claims. fetchQuery honors
-    // staleTime (ensureQueryData would serve the cached claims however stale,
-    // and a server never garbage collects them by default, so a revoked token
-    // kept resolving until a restart). Each answer is kept with when it was
-    // asked for, which the membership copy is stamped with
-    const checked = await fetchWithOutageGrace(queryClient, {
-      queryKey: ["UserInfo", { accessToken }],
-      queryFn: async () => {
-        const checkedAt = Date.now();
-        const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
+      const [user] = await ctx.db
+        .insert(userTable)
+        .values(insertedUser)
+        .onConflictDoUpdate({
+          target: userTable.identityProviderId,
+          set: {
+            ...rest,
+            updatedAt: new Date().toISOString(),
           },
-          signal: AbortSignal.timeout(10_000),
-        });
+        })
+        .returning();
 
-        if (!response.ok) {
-          throw new AuthenticationError(
-            `Userinfo request failed (${response.status})`,
-            "USERINFO_FAILED",
-          );
-        }
-
-        const userInfoClaims: UserInfoClaims = await response.json();
-
-        return { claims: userInfoClaims, checkedAt };
-      },
-    });
-
-    if (!checked?.claims) return null;
-    const { claims } = checked;
-
-    if (!claims.email)
-      throw new AuthenticationError(
-        "Missing required 'email' claim",
-        "MISSING_EMAIL_CLAIM",
+      // Workspaces from the live claims, written back to Vortex's copy, or
+      // without them only the copy's recently confirmed rows
+      const { organizationIds } = await resolveMemberships(
+        ctx.db,
+        user.id,
+        claims[OMNI_CLAIMS_ORGANIZATIONS],
+        { claimsCheckedAt: checkedAt },
       );
 
-    const insertedUser: InsertUser = {
-      identityProviderId: claims.sub,
-      name: claims.name ?? claims.preferred_username ?? claims.email,
-      email: claims.email,
-      avatarUrl: claims.picture,
-    };
+      // Inject pgSettings for Postgres RLS organization scoping
+      (ctx as GraphQLContext).organizationIds = organizationIds;
+      (ctx as GraphQLContext).pgSettings = {
+        "app.user_id": user.id,
+        "app.organization_ids": `{${organizationIds.join(",")}}`,
+      };
 
-    const { identityProviderId, ...rest } = insertedUser;
+      return user;
+    } catch (err) {
+      if (err instanceof AuthenticationError) {
+        logger.error("Authentication failed", {
+          code: err.code,
+          error: err.message,
+        });
+      } else {
+        logger.error("Unexpected authentication error", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
 
-    const [user] = await ctx.db
-      .insert(userTable)
-      .values(insertedUser)
-      .onConflictDoUpdate({
-        target: userTable.identityProviderId,
-        set: {
-          ...rest,
-          updatedAt: new Date().toISOString(),
-        },
-      })
-      .returning();
-
-    // Workspaces from the live claims, written back to Vortex's copy, or
-    // without them only the copy's recently confirmed rows
-    const { organizationIds } = await resolveMemberships(
-      ctx.db,
-      user.id,
-      claims[OMNI_CLAIMS_ORGANIZATIONS],
-      { claimsCheckedAt: checked.checkedAt },
-    );
-
-    // Inject pgSettings for Postgres RLS organization scoping
-    (ctx as GraphQLContext).organizationIds = organizationIds;
-    (ctx as GraphQLContext).pgSettings = {
-      "app.user_id": user.id,
-      "app.organization_ids": `{${organizationIds.join(",")}}`,
-    };
-
-    return user;
-  } catch (err) {
-    if (err instanceof AuthenticationError) {
-      logger.error("Authentication failed", {
-        code: err.code,
-        error: err.message,
-      });
-    } else {
-      logger.error("Unexpected authentication error", {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      return null;
     }
+  };
 
-    return null;
-  }
-};
+/** Resolve the request's user with Vortex's access token check */
+export const resolveUser = createResolveUser();
 
 /**
  * User resolution plugin.
