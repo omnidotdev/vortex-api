@@ -290,17 +290,20 @@ const heraldMarketingConsentSubscription = () => ({
 });
 
 /**
- * Deliver the marketing consent sources to omni-api, the authoritative consent
- * ledger, so every surface where a person opts in or out of Omni product
- * marketing lands in one place:
+ * Deliver the consent sources to omni-api, the authoritative consent ledger, so
+ * every surface where a person opts in or out lands in one place:
  * - `gatekeeper.user.created` carries the sign-up checkbox
  *   (`marketingConsentAccepted`); omni-api records a `signup` grant only when
  *   the person has no `marketing_email` record yet
+ * - `gatekeeper.user.deleted` withdraws every consent purpose for the deleted
+ *   account (source `account_deletion`), and each withdrawal omni-api
+ *   announces makes the products erase what they kept under it (Facet its AI
+ *   improvement samples)
  * - `herald.contact.unsubscribed` carries an email unsubscribe; omni-api
  *   records an `email_unsubscribe` withdrawal only for the Omni marketing
  *   tenant and audience
  *
- * Both go to `/webhooks/consent-sources`, signed `x-vortex-signature` with
+ * All go to `/webhooks/consent-sources`, signed `x-vortex-signature` with
  * CONSENT_SOURCES_WEBHOOK_SECRET, which must equal omni-api's
  * CONSENT_SOURCES_WEBHOOK_SECRET. payloadMode "envelope" so omni-api reads the
  * CloudEvents type/source/subject/data directly
@@ -321,6 +324,18 @@ export const consentSourcesSubscriptions = ({
         "Deliver gatekeeper.user.created to omni-api to record a sign-up marketing_email opt-in",
       sourcePattern: "omni.gatekeeper",
       typePattern: "gatekeeper.user.created",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+    },
+    {
+      name: "omni-api-consent-account-deleted",
+      description:
+        "Deliver gatekeeper.user.deleted to omni-api to withdraw every consent of the deleted account",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
       targetUrl,
       hmacSecret: secret,
       signatureHeader: "x-vortex-signature",
@@ -1720,7 +1735,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "OMNI_API_URL / CONSENT_SOURCES_WEBHOOK_SECRET not set, marketing consent source (sign-up opt-in, email unsubscribe) delivery disabled",
+      "OMNI_API_URL / CONSENT_SOURCES_WEBHOOK_SECRET not set, consent source (sign-up opt-in, account deletion, email unsubscribe) delivery disabled",
     );
   }
 
