@@ -22,6 +22,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
 
 import validateSession, { createVortexTokenVerifier } from "lib/auth/session";
 import { createResolveUser } from "lib/graphql/plugins/authentication.plugin";
+import logger from "lib/logger";
 
 import type { JWTPayload, JWTVerifyGetKey } from "jose";
 import type { dbPool } from "lib/db/db";
@@ -39,10 +40,10 @@ let strangerKey: CryptoKey;
 let jwks: JWTVerifyGetKey;
 
 beforeAll(async () => {
-  const pair = await generateKeyPair("RS256");
+  const pair = await generateKeyPair("EdDSA");
   privateKey = pair.privateKey;
-  strangerKey = (await generateKeyPair("RS256")).privateKey;
-  const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256" };
+  strangerKey = (await generateKeyPair("EdDSA")).privateKey;
+  const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "EdDSA" };
   jwks = createLocalJWKSet({ keys: [jwk] });
 });
 
@@ -53,7 +54,7 @@ afterEach(() => {
 /** A token signed the way Gatekeeper signs one */
 const sign = (payload: JWTPayload, key: CryptoKey = privateKey) =>
   new SignJWT(payload)
-    .setProtectedHeader({ alg: "RS256", kid: "k1" })
+    .setProtectedHeader({ alg: "EdDSA", kid: "k1" })
     .setIssuedAt()
     .setExpirationTime("10m")
     .sign(key);
@@ -311,5 +312,51 @@ describe("access token policy", () => {
 
     expect(await graphql(token)).toBeNull();
     expect(await rest(token)).toBeNull();
+  });
+
+  test("refuses a JWT signed with another algorithm, even with a trusted key id", async () => {
+    const { graphql, rest, calls } = setup("enforce");
+    const { privateKey: rsaKey } = await generateKeyPair("RS256");
+    const token = await new SignJWT({
+      iss: ISSUER,
+      sub: "idp-alice",
+      aud: VORTEX,
+      azp: VORTEX_CLIENT,
+      scope: "openid",
+    })
+      .setProtectedHeader({ alg: "RS256", kid: "k1" })
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(rsaKey);
+
+    expect(await graphql(token)).toBeNull();
+    expect(await rest(token)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("refuses every opaque token in enforce mode when AUTH_CLIENT_IDS is unset, and logs an error", async () => {
+    const loggedError = spyOn(logger, "error").mockImplementation(() => {});
+    const loggedInfo = spyOn(logger, "info").mockImplementation(() => {});
+    try {
+      let userinfoCalls = 0;
+      const verify = createVortexTokenVerifier({
+        authBaseUrl: ISSUER,
+        mode: "enforce",
+        jwks,
+        fetch: (async () => {
+          userinfoCalls++;
+          return Response.json({ sub: "idp-alice", azp: VORTEX_CLIENT });
+        }) as unknown as typeof fetch,
+      });
+
+      await expect(verify("opaque-unbound")).rejects.toThrow();
+      expect(userinfoCalls).toBe(0);
+      expect(loggedError).toHaveBeenCalledWith(
+        expect.stringContaining("AUTH_CLIENT_IDS"),
+      );
+    } finally {
+      loggedError.mockRestore();
+      loggedInfo.mockRestore();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { clientIpKey } from "@omnidotdev/providers";
 import { rateLimit } from "elysia-rate-limit";
 
 import isServiceKeyRequest from "lib/auth/isServiceKeyRequest";
@@ -9,6 +10,13 @@ import {
 import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
 import type { Options } from "elysia-rate-limit";
+
+/**
+ * Reverse proxies in front of Vortex that append to `x-forwarded-for`:
+ * api.vortex.omni.dev resolves straight to the Fractal ingress, which records
+ * the client
+ */
+const TRUSTED_PROXY_HOPS = 1;
 
 /**
  * Whether a request is an entitlement delivery from Aether. The worker sends
@@ -55,11 +63,17 @@ export const createRateLimit = (overrides: Partial<Options> = {}) =>
   rateLimit({
     max: 100,
     duration: 60_000,
-    generator: (req) =>
-      req.headers.get("cf-connecting-ip") ??
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      req.headers.get("x-real-ip") ??
-      "unknown",
+    // The client address the ingress recorded: only the entry it appended to
+    // `x-forwarded-for` is read, never client-written entries, `x-real-ip` or
+    // `cf-connecting-ip` (api.vortex.omni.dev is not behind Cloudflare, so a
+    // client can send that header itself). A request with no forwarded entry
+    // (cluster-internal) keys on its socket address
+    generator: (req, server) =>
+      clientIpKey({
+        headers: req.headers,
+        socketIp: server?.requestIP(req)?.address,
+        trustedProxyHops: TRUSTED_PROXY_HOPS,
+      }),
     skip: isRateLimitExempt,
     ...overrides,
   });
