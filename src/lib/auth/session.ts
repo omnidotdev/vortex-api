@@ -107,6 +107,8 @@ export const createVortexTokenVerifier = ({
     logger: {
       info: (message: string) => logger.info(message),
       warn: (message: string) => logger.warn(message),
+      // Carries the boot error when enforce mode names no client
+      error: (message: string) => logger.error(message),
     },
     ...config,
     audience: (audience?.trim() || DEFAULT_AUDIENCE)
