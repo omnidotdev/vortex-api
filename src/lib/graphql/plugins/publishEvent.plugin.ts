@@ -204,9 +204,12 @@ export const executePublishEvent = async (
     workflowsById = new Map();
   } else
     try {
+      // Only the event's own organization's workflows: a rule that points at
+      // another organization's workflow never dispatches into it
       const workflows = await db.query.workflowTable.findMany({
         where: drizzleAnd(
           inArray(wfTable.id, workflowIds),
+          drizzleEq(wfTable.organizationId, organizationId),
           drizzleEq(wfTable.isActive, true),
         ),
       });
