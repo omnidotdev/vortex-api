@@ -7,10 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import {
-  parseRecipients,
-  selectEmailWorkflows,
-} from "lib/email/inboundRouting";
+import { parseAddresses, selectEmailWorkflows } from "lib/email/inboundRouting";
 
 interface TestWorkflow {
   id: string;
@@ -190,6 +187,52 @@ describe("selectEmailWorkflows", () => {
     ).toEqual(["subject"]);
   });
 
+  it("matches the from filter against the sender address, not the raw header", () => {
+    const workflows = [
+      emailWorkflow("from", "org-a", {
+        address: "a@inbound.test",
+        filters: { from: "*@example.com" },
+      }),
+    ];
+    const matches = (from: string | string[]) =>
+      ids(
+        selectEmailWorkflows(workflows, email("a@inbound.test", { from }))
+          .matched,
+      );
+
+    // Bare address
+    expect(matches("billing@example.com")).toEqual(["from"]);
+    // Display name and angle brackets
+    expect(matches("Example <billing@example.com>")).toEqual(["from"]);
+    expect(matches('"Example Billing" <billing@example.com>')).toEqual([
+      "from",
+    ]);
+    // Case
+    expect(matches("Example <Billing@EXAMPLE.com>")).toEqual(["from"]);
+    // Several addresses, in one header or as an array: any one matches
+    expect(
+      matches("Other <x@other.test>, Example <billing@example.com>"),
+    ).toEqual(["from"]);
+    expect(matches(["x@other.test", "billing@example.com"])).toEqual(["from"]);
+  });
+
+  it("does not let a display name satisfy the from filter", () => {
+    const workflows = [
+      emailWorkflow("from", "org-a", {
+        address: "a@inbound.test",
+        filters: { from: "*@example.com" },
+      }),
+    ];
+    const matches = (from: string) =>
+      selectEmailWorkflows(workflows, email("a@inbound.test", { from }))
+        .matched;
+
+    expect(matches("billing@example.com <x@other.test>")).toEqual([]);
+    expect(matches('"billing@example.com" <x@other.test>')).toEqual([]);
+    expect(matches('"a@example.com, b" <x@other.test>')).toEqual([]);
+    expect(matches("Example Billing")).toEqual([]);
+  });
+
   it("ignores workflows without an email trigger", () => {
     const workflows: TestWorkflow[] = [
       {
@@ -214,10 +257,22 @@ describe("selectEmailWorkflows", () => {
   });
 });
 
-describe("parseRecipients", () => {
-  it("splits, unwraps and lowercases recipient lists", () => {
+describe("parseAddresses", () => {
+  it("splits, unwraps and lowercases address lists", () => {
     expect(
-      parseRecipients("A <a@x.test>, b@X.test ,not-an-address, a@x.test"),
+      parseAddresses("A <a@x.test>, b@X.test ,not-an-address, a@x.test"),
     ).toEqual(["a@x.test", "b@x.test"]);
+  });
+
+  it("keeps commas inside quoted display names and comments", () => {
+    expect(
+      parseAddresses('"Doe, Jane" <jane@x.test>, b@x.test (Bee, B)'),
+    ).toEqual(["jane@x.test", "b@x.test"]);
+  });
+
+  it("never reads an address out of a display name", () => {
+    expect(parseAddresses('"a@y.test, z" <real@x.test>')).toEqual([
+      "real@x.test",
+    ]);
   });
 });

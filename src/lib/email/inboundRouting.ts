@@ -25,7 +25,7 @@ interface EmailRoutableWorkflow {
 
 /** The fields of an inbound email this module reads */
 interface InboundEmailEnvelope {
-  from: string;
+  from: string | string[];
   to: string | string[];
   subject: string;
 }
@@ -43,17 +43,69 @@ interface EmailTrigger {
   filters?: { from?: string; subject?: string };
 }
 
-/** Pull a bare, lowercased address out of `Name <user@host>` or `user@host` */
+/**
+ * Pull a bare, lowercased address out of one mailbox, such as `user@host`,
+ * `Name <user@host>`, `"Doe, Jane" <user@host>` or `user@host (Name)`. Quoted
+ * display names and comments are dropped first, so an address-like display
+ * name is never mistaken for the address
+ */
 const normalizeAddress = (raw: string): string | null => {
-  const bracketed = raw.match(/<([^<>]+)>/);
-  const address = (bracketed ? bracketed[1] : raw).trim().toLowerCase();
-  return /^[^\s@]+@[^\s@]+$/.test(address) ? address : null;
+  const stripped = raw
+    .replace(/"(?:[^"\\]|\\.)*"/g, " ")
+    .replace(/\([^()]*\)/g, " ");
+  const bracketed = stripped.match(/<([^<>]+)>/);
+  const address = (bracketed?.[1] ?? stripped).trim().toLowerCase();
+  return /^[^\s@<>"(),]+@[^\s@<>"(),]+$/.test(address) ? address : null;
 };
 
-/** Every recipient address of an email, normalized */
-export const parseRecipients = (to: string | string[]): string[] => {
-  const parts = (Array.isArray(to) ? to : [to]).flatMap((entry) =>
-    String(entry).split(","),
+/**
+ * Split an address list on the commas that separate mailboxes, leaving commas
+ * inside quoted display names, comments and angle brackets alone
+ */
+const splitAddressList = (list: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  let escaped = false;
+  let commentDepth = 0;
+  let angleDepth = 0;
+
+  for (const char of list) {
+    if (inQuotes) {
+      current += char;
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inQuotes = false;
+      continue;
+    }
+
+    if (char === "," && commentDepth === 0 && angleDepth === 0) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+
+    if (char === '"') inQuotes = true;
+    else if (char === "(") commentDepth++;
+    else if (char === ")" && commentDepth > 0) commentDepth--;
+    else if (char === "<") angleDepth++;
+    else if (char === ">" && angleDepth > 0) angleDepth--;
+
+    current += char;
+  }
+
+  parts.push(current);
+
+  return parts;
+};
+
+/**
+ * Every address in an address header (`From`, `To`), normalized. Accepts one
+ * header value, a comma-separated list, or an array of either
+ */
+export const parseAddresses = (header: string | string[]): string[] => {
+  const parts = (Array.isArray(header) ? header : [header]).flatMap((entry) =>
+    splitAddressList(String(entry)),
   );
   const addresses = parts
     .map(normalizeAddress)
@@ -102,6 +154,15 @@ const globMatches = (pattern: string, value: string): boolean =>
   ).test(value);
 
 /**
+ * Whether a `from` filter matches the sender. The pattern is matched against
+ * each bare sender address, never the raw header, so `*@example.com` matches
+ * `Example <billing@example.com>`. A header with several addresses matches when
+ * any of them does, and one with no readable address matches nothing
+ */
+const senderMatches = (pattern: string, from: string | string[]): boolean =>
+  parseAddresses(from).some((address) => globMatches(pattern, address));
+
+/**
  * Pick the workflows an inbound email is delivered to.
  *
  * `workflows` are the workflows of every workspace, active or paused.
@@ -113,7 +174,7 @@ export const selectEmailWorkflows = <W extends EmailRoutableWorkflow>(
   workflows: W[],
   email: InboundEmailEnvelope,
 ): EmailRoutingResult<W> => {
-  const recipients = new Set(parseRecipients(email.to));
+  const recipients = new Set(parseAddresses(email.to));
 
   const candidates: { workflow: W; trigger: EmailTrigger }[] = [];
   const claimants = new Map<string, Set<string>>();
@@ -138,7 +199,8 @@ export const selectEmailWorkflows = <W extends EmailRoutableWorkflow>(
     .filter(({ trigger }) => !contested.includes(trigger.address as string))
     .filter(({ trigger }) => {
       const { filters } = trigger;
-      if (filters?.from && !globMatches(filters.from, email.from)) return false;
+      if (filters?.from && !senderMatches(filters.from, email.from))
+        return false;
       if (filters?.subject && !globMatches(filters.subject, email.subject))
         return false;
       return true;
