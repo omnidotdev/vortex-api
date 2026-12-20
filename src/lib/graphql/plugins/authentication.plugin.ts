@@ -1,6 +1,11 @@
 import { useGenericAuth } from "@envelop/generic-auth";
 import { AuthenticationError } from "@omnidotdev/providers";
-import { GraphQLError } from "graphql";
+import {
+  GraphQLError,
+  Kind,
+  OperationTypeNode,
+  getOperationAST,
+} from "graphql";
 
 import {
   OMNI_CLAIMS_ORGANIZATIONS,
@@ -19,6 +24,7 @@ import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
+import type { DocumentNode, OperationDefinitionNode } from "graphql";
 import type { VerifyVortexAccessToken } from "lib/auth/session";
 import type { InsertUser, SelectUser } from "lib/db/schema";
 import type { GraphQLContext } from "lib/graphql/createGraphqlContext";
@@ -175,11 +181,23 @@ const resolveUserPlugin = useGenericAuth({
   mode: "resolve-only",
 });
 
-/** GraphQL operation names that are allowed without authentication */
-const PUBLIC_OPERATIONS = new Set(["IntrospectionQuery"]);
-
 /** Top-level query field names that are allowed without authentication */
 const PUBLIC_FIELDS = new Set(["__schema", "__type"]);
+
+/**
+ * Whether an operation is a query whose every root selection is a plain
+ * introspection field. Fragment spreads and inline fragments are refused, since
+ * they could carry other fields, and the operation's name plays no part
+ */
+const isIntrospectionOnly = (
+  operation: OperationDefinitionNode | null | undefined,
+): boolean =>
+  operation?.operation === OperationTypeNode.QUERY &&
+  operation.selectionSet.selections.length > 0 &&
+  operation.selectionSet.selections.every(
+    (selection) =>
+      selection.kind === Kind.FIELD && PUBLIC_FIELDS.has(selection.name.value),
+  );
 
 /**
  * Authentication gate plugin.
@@ -204,49 +222,18 @@ export const authenticationGatePlugin = {
       contextValue: {
         observer: SelectUser | null;
       };
-      document: {
-        definitions: ReadonlyArray<{
-          kind: string;
-          operation?: string;
-          name?: { value: string };
-          selectionSet?: {
-            selections: ReadonlyArray<{
-              kind: string;
-              name?: { value: string };
-            }>;
-          };
-        }>;
-      };
+      document: DocumentNode;
+      operationName?: string | null;
     };
   }) {
-    const { contextValue, document } = args;
+    const { contextValue, document, operationName } = args;
 
     // Allow requests that already have a resolved user
     if (contextValue.observer) return;
 
-    // No resolved user: allow only introspection or public operations
-    for (const definition of document.definitions) {
-      if (definition.kind !== "OperationDefinition") continue;
-
-      // Allow named introspection queries
-      if (
-        definition.name?.value &&
-        PUBLIC_OPERATIONS.has(definition.name.value)
-      ) {
-        return;
-      }
-
-      // Allow queries that only request introspection fields (__schema, __type)
-      if (definition.operation === "query" && definition.selectionSet) {
-        const allPublic = definition.selectionSet.selections.every(
-          (sel) =>
-            sel.kind === "Field" &&
-            sel.name?.value &&
-            PUBLIC_FIELDS.has(sel.name.value),
-        );
-        if (allPublic) return;
-      }
-    }
+    // No resolved user: allow only an introspection query, judged on the
+    // operation that actually runs, not on any other operation in the document
+    if (isIntrospectionOnly(getOperationAST(document, operationName))) return;
 
     throw new GraphQLError("Authentication required", {
       extensions: { code: "UNAUTHENTICATED" },
