@@ -69,6 +69,21 @@ import { eventSubscriptionTable } from "lib/db/schema";
 import { targetColumns } from "lib/subscriptions/targetUrl";
 
 /**
+ * Retry policy for deliveries that erase personal data (AI training samples, a
+ * deleted account's consents). The column default, 5 retries from 1 second, is
+ * spent in about 30 seconds, so a receiver restart would drop the erasure for
+ * good. vortex-worker caps a delivery at 10 attempts and one backoff at 1 hour,
+ * so 9 retries from 5 minutes keep trying for about 6 hours. A delivery that
+ * still fails is dead-lettered (status `dlq`), which the worker logs at error
+ * and reports to Sentry (one issue per subscription), and can be redelivered
+ */
+export const ERASURE_RETRY_POLICY = {
+  maxRetries: 9,
+  initialBackoffMs: 5 * 60 * 1000,
+  backoffMultiplier: 2,
+} as const;
+
+/**
  * Reshape a product CloudEvent envelope into Chronicle's flat ingest schema.
  * Product-agnostic: `product`/`action` are derived from the `omni.<product>`
  * source and `<product>.<entity>.<verb>` type, so the same transform serves
@@ -279,7 +294,8 @@ const facetConsentSubscription = () => ({
  * /webhooks/ai-samples, signed with AI_SAMPLES_WEBHOOK_SECRET, which must equal
  * the gateway's. Envelope mode so it reads the CloudEvents type and data
  * directly. Runs beside facet-platform-consent until Facet keeps no samples of
- * its own
+ * its own. Both retry for hours (`ERASURE_RETRY_POLICY`), so a gateway restart
+ * does not lose an erasure
  */
 export const synapseAiSamplesSubscriptions = ({
   gatewayUrl,
@@ -301,6 +317,7 @@ export const synapseAiSamplesSubscriptions = ({
       signatureHeader: "x-vortex-signature",
       payloadMode: "envelope",
       transform: null,
+      ...ERASURE_RETRY_POLICY,
     },
     {
       name: "synapse-ai-samples-user-deleted",
@@ -313,6 +330,7 @@ export const synapseAiSamplesSubscriptions = ({
       signatureHeader: "x-vortex-signature",
       payloadMode: "envelope",
       transform: null,
+      ...ERASURE_RETRY_POLICY,
     },
   ];
 };
@@ -2029,6 +2047,17 @@ const buildSubscriptions = () => {
   return subscriptions;
 };
 
+/** A seeded subscription's delivery retry columns */
+type RetryPolicy = {
+  maxRetries: number;
+  initialBackoffMs: number;
+  backoffMultiplier: number;
+};
+
+/** Whether a seeded subscription sets its own retry policy */
+const hasRetryPolicy = (subscription: object): subscription is RetryPolicy =>
+  "maxRetries" in subscription;
+
 /** A subscription this seed owns, as the builders above return them */
 type SeededSubscription = ReturnType<typeof buildSubscriptions>[number];
 
@@ -2036,7 +2065,9 @@ type SeededSubscription = ReturnType<typeof buildSubscriptions>[number];
  * Write one seeded subscription for the platform organization: update the row
  * of that name in place (so its delivery history stays), or create it. Every
  * column the seed owns is written, its CEL `condition` included, so a
- * condition added, changed or dropped here reaches the stored row
+ * condition added, changed or dropped here reaches the stored row. A retry
+ * policy is written too when the subscription sets one, so a row seeded before
+ * the policy was added picks it up
  */
 export const upsertSeededSubscription = async (
   // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
@@ -2045,6 +2076,13 @@ export const upsertSeededSubscription = async (
   subscription: SeededSubscription,
 ): Promise<void> => {
   const condition = "condition" in subscription ? subscription.condition : null;
+  const retry = hasRetryPolicy(subscription)
+    ? {
+        maxRetries: subscription.maxRetries,
+        initialBackoffMs: subscription.initialBackoffMs,
+        backoffMultiplier: subscription.backoffMultiplier,
+      }
+    : {};
   const existing = await db.query.eventSubscriptionTable.findFirst({
     where: and(
       eq(eventSubscriptionTable.name, subscription.name),
@@ -2066,6 +2104,7 @@ export const upsertSeededSubscription = async (
         signatureHeader: subscription.signatureHeader,
         payloadMode: subscription.payloadMode,
         transform: subscription.transform,
+        ...retry,
         enabled: true,
       })
       .where(eq(eventSubscriptionTable.id, existing.id));
