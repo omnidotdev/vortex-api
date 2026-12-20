@@ -2,7 +2,6 @@
  * OAuth API Routes
  *
  * Provides endpoints for OAuth2 authorization flow:
- * - GET /api/v1/oauth/:provider/authorize - Start authorization (redirects)
  * - POST /api/v1/oauth/:provider/authorize-url - Start authorization (returns the provider URL)
  * - GET /api/v1/oauth/:provider/callback - Handle callback
  * - POST /api/v1/oauth/:provider/disconnect - Disconnect integration
@@ -24,9 +23,25 @@ import logger from "lib/logger";
 import { prepareAuthorizationUrl } from "./authorizationUrl";
 import { isIntegrationConnectAllowed } from "./connectLimit";
 import { validateOAuthState } from "./state";
-import { exchangeCodeForTokens, revokeToken, storeTokens } from "./tokens";
+import {
+  buildStateCookie,
+  clearStateCookie,
+  hasStateCookie,
+  isSecureCallbackUrl,
+} from "./stateCookie";
+import {
+  exchangeCodeForTokens,
+  getOAuthCallbackUrl,
+  revokeToken,
+  storeTokens,
+} from "./tokens";
 
-/** Fields both authorization entry points accept */
+/** Cookie attributes for the browser binding, from the callback's scheme */
+const stateCookieOptions = (provider: string) => ({
+  secure: isSecureCallbackUrl(getOAuthCallbackUrl(provider)),
+});
+
+/** Fields the authorization entry point accepts */
 const authorizationInput = t.Object({
   organizationId: t.String(),
   definitionId: t.String(),
@@ -39,43 +54,15 @@ const authorizationInput = t.Object({
  */
 const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
   /**
-   * Start OAuth authorization flow.
-   * Redirects to provider's authorization page.
-   *
-   * GET /api/v1/oauth/:provider/authorize
-   */
-  .get(
-    "/:provider/authorize",
-    async ({ params, query, headers, redirect, set }) => {
-      const result = await prepareAuthorizationUrl({
-        authorization: headers.authorization,
-        provider: params.provider,
-        ...query,
-      });
-
-      if (!result.ok) {
-        set.status = result.status;
-        return { error: result.error };
-      }
-
-      // Redirect to provider
-      return redirect(result.url);
-    },
-    {
-      params: t.Object({
-        provider: t.String(),
-      }),
-      query: authorizationInput,
-    },
-  )
-
-  /**
-   * Build the provider authorization URL without redirecting.
+   * Start an authorization: build the provider authorization URL.
    *
    * Browsers cannot attach an Authorization header to a top-level navigation,
    * so the app calls this with its session, then navigates to the returned
    * provider URL itself. The caller's credentials stay in the header and never
-   * appear in a URL
+   * appear in a URL. The response also binds the flow to this browser (see
+   * `stateCookie`). There is no redirecting GET entry point: it could only be
+   * called with an API key, by a client that is not the browser finishing the
+   * flow, so its binding could never reach the callback
    *
    * POST /api/v1/oauth/:provider/authorize-url
    */
@@ -93,6 +80,12 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
         return { error: result.error };
       }
 
+      // Bind the state to this browser. The app must send this request with
+      // credentials so the browser keeps the cookie for the callback
+      set.headers["set-cookie"] = buildStateCookie(
+        result.state,
+        stateCookieOptions(params.provider),
+      );
       return { url: result.url };
     },
     {
@@ -111,7 +104,7 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
    */
   .get(
     "/:provider/callback",
-    async ({ params, query, redirect, set: _set }) => {
+    async ({ params, query, headers, redirect, set }) => {
       const { provider } = params;
       const { code, state, error: oauthError, error_description } = query;
 
@@ -137,6 +130,23 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
         );
         return redirect(errorUrl.toString());
       }
+
+      // Only the browser that started this flow may finish it. Checked before
+      // the state is looked up, so a foreign state is never consumed
+      const cookieOptions = stateCookieOptions(provider);
+      if (!hasStateCookie(headers.cookie, state, cookieOptions)) {
+        logger.warn("OAuth callback without the starting browser's binding", {
+          provider,
+        });
+        const errorUrl = new URL(`${appBaseUrl}/oauth/error`);
+        errorUrl.searchParams.set("error", "invalid_state");
+        errorUrl.searchParams.set(
+          "description",
+          "This connection was started in another browser or has expired. Start it again from Vortex.",
+        );
+        return redirect(errorUrl.toString());
+      }
+      set.headers["set-cookie"] = clearStateCookie(state, cookieOptions);
 
       try {
         // Validate state and get stored data

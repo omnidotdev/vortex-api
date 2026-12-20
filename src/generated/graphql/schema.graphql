@@ -5348,10 +5348,8 @@ type McpServer implements Node {
   transport: String
   command: String
   args: JSON!
-  env: JSON!
   cwd: String
   url: String
-  headers: JSON
   isEnabled: Boolean!
   createdAt: Datetime
   updatedAt: Datetime
@@ -5464,9 +5462,6 @@ type IntegrationDistinctCountAggregates {
   """Distinct count of isEnabled across the matching connection"""
   isEnabled: BigInt
 
-  """Distinct count of config across the matching connection"""
-  config: BigInt
-
   """Distinct count of authMethod across the matching connection"""
   authMethod: BigInt
 
@@ -5491,7 +5486,6 @@ enum IntegrationGroupBy {
   TYPE
   NAME
   IS_ENABLED
-  CONFIG
   AUTH_METHOD
   OAUTH_STATUS
   OAUTH_CONNECTED_AT
@@ -6056,11 +6050,9 @@ type OauthState implements Node {
   """
   id: ID!
   rowId: UUID!
-  state: String!
   organizationId: String!
   provider: String!
   definitionId: String!
-  codeVerifier: String
   codeChallenge: String
   redirectUri: String!
   scopes: [String]!
@@ -8506,9 +8498,6 @@ type OauthStateDistinctCountAggregates {
   """Distinct count of rowId across the matching connection"""
   rowId: BigInt
 
-  """Distinct count of state across the matching connection"""
-  state: BigInt
-
   """Distinct count of organizationId across the matching connection"""
   organizationId: BigInt
 
@@ -8517,9 +8506,6 @@ type OauthStateDistinctCountAggregates {
 
   """Distinct count of definitionId across the matching connection"""
   definitionId: BigInt
-
-  """Distinct count of codeVerifier across the matching connection"""
-  codeVerifier: BigInt
 
   """Distinct count of codeChallenge across the matching connection"""
   codeChallenge: BigInt
@@ -8542,11 +8528,9 @@ type OauthStateDistinctCountAggregates {
 
 """Grouping methods for `OauthState` for usage during aggregation."""
 enum OauthStateGroupBy {
-  STATE
   ORGANIZATION_ID
   PROVIDER
   DEFINITION_ID
-  CODE_VERIFIER
   CODE_CHALLENGE
   REDIRECT_URI
   SCOPES
@@ -8627,9 +8611,6 @@ input OauthStateCondition {
   """Checks for equality with the object’s `rowId` field."""
   rowId: UUID
 
-  """Checks for equality with the object’s `state` field."""
-  state: String
-
   """Checks for equality with the object’s `organizationId` field."""
   organizationId: String
 
@@ -8638,9 +8619,6 @@ input OauthStateCondition {
 
   """Checks for equality with the object’s `definitionId` field."""
   definitionId: String
-
-  """Checks for equality with the object’s `codeVerifier` field."""
-  codeVerifier: String
 
   """Checks for equality with the object’s `codeChallenge` field."""
   codeChallenge: String
@@ -8665,9 +8643,6 @@ input OauthStateFilter {
   """Filter by the object’s `rowId` field."""
   rowId: UUIDFilter
 
-  """Filter by the object’s `state` field."""
-  state: StringFilter
-
   """Filter by the object’s `organizationId` field."""
   organizationId: StringFilter
 
@@ -8676,9 +8651,6 @@ input OauthStateFilter {
 
   """Filter by the object’s `definitionId` field."""
   definitionId: StringFilter
-
-  """Filter by the object’s `codeVerifier` field."""
-  codeVerifier: StringFilter
 
   """Filter by the object’s `codeChallenge` field."""
   codeChallenge: StringFilter
@@ -8778,16 +8750,12 @@ enum OauthStateOrderBy {
   PRIMARY_KEY_DESC
   ROW_ID_ASC
   ROW_ID_DESC
-  STATE_ASC
-  STATE_DESC
   ORGANIZATION_ID_ASC
   ORGANIZATION_ID_DESC
   PROVIDER_ASC
   PROVIDER_DESC
   DEFINITION_ID_ASC
   DEFINITION_ID_DESC
-  CODE_VERIFIER_ASC
-  CODE_VERIFIER_DESC
   CODE_CHALLENGE_ASC
   CODE_CHALLENGE_DESC
   REDIRECT_URI_ASC
@@ -9681,17 +9649,11 @@ type McpServerDistinctCountAggregates {
   """Distinct count of args across the matching connection"""
   args: BigInt
 
-  """Distinct count of env across the matching connection"""
-  env: BigInt
-
   """Distinct count of cwd across the matching connection"""
   cwd: BigInt
 
   """Distinct count of url across the matching connection"""
   url: BigInt
-
-  """Distinct count of headers across the matching connection"""
-  headers: BigInt
 
   """Distinct count of isEnabled across the matching connection"""
   isEnabled: BigInt
@@ -9711,10 +9673,8 @@ enum McpServerGroupBy {
   TRANSPORT
   COMMAND
   ARGS
-  ENV
   CWD
   URL
-  HEADERS
   IS_ENABLED
   CREATED_AT
   CREATED_AT_TRUNCATED_TO_HOUR
@@ -12619,7 +12579,6 @@ input UpdateEventRoutingRuleInput {
 Represents an update to a `EventRoutingRule`. Fields that are set will be updated.
 """
 input EventRoutingRulePatch {
-  rowId: UUID
   workflowId: UUID
   sourcePattern: String
   typePattern: String
@@ -12675,7 +12634,6 @@ input UpdateMcpServerInput {
 Represents an update to a `McpServer`. Fields that are set will be updated.
 """
 input McpServerPatch {
-  rowId: UUID
   name: String
   type: String
   transport: String
@@ -12732,7 +12690,6 @@ input UpdateEventSchemaInput {
 Represents an update to a `EventSchema`. Fields that are set will be updated.
 """
 input EventSchemaPatch {
-  rowId: UUID
   name: String
   source: String
   description: String
@@ -12789,7 +12746,6 @@ input UpdateIntegrationInput {
 Represents an update to a `Integration`. Fields that are set will be updated.
 """
 input IntegrationPatch {
-  rowId: UUID
   definitionId: String
   mcpServerId: UUID
   type: String
@@ -12845,7 +12801,6 @@ input UpdatePluginInput {
 Represents an update to a `Plugin`. Fields that are set will be updated.
 """
 input PluginPatch {
-  rowId: UUID
   name: String
   description: String
   version: String
@@ -12902,7 +12857,6 @@ input UpdateWorkflowInput {
 Represents an update to a `Workflow`. Fields that are set will be updated.
 """
 input WorkflowPatch {
-  rowId: UUID
   name: String
   description: String
   definition: JSON
@@ -12959,7 +12913,6 @@ input UpdateEventSubscriptionInput {
 Represents an update to a `EventSubscription`. Fields that are set will be updated.
 """
 input EventSubscriptionPatch {
-  rowId: UUID
   name: String
   description: String
   sourcePattern: String

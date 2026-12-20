@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import { and, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
 import resolveAuth from "lib/auth/resolveAuth";
@@ -11,14 +11,48 @@ import {
   PLUGIN_STORAGE_BUCKET,
 } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
-import { pluginTable, pluginUsageTable } from "lib/db/schema";
+import {
+  pluginMarketplaceTable,
+  pluginTable,
+  pluginUsageTable,
+} from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { checkFeatureEnabled } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import {
+  ownedPluginObjectKey,
+  pluginStorageBaseUrl,
+} from "lib/storage/pluginObjectKey";
 import { createResilientS3Client } from "lib/storage/s3Client";
 import authorize from "lib/warden/authorize";
 
 const s3 = createResilientS3Client({});
+
+/**
+ * Whether a plugin other than `pluginId`, in any workspace, or a marketplace
+ * entry still points at `wasmUrl`. The binary stays while anything uses it
+ */
+const isWasmUrlReferencedElsewhere = async (
+  wasmUrl: string,
+  pluginId: string,
+): Promise<boolean> => {
+  const [plugins, listings] = await Promise.all([
+    db
+      .select({ id: pluginTable.id })
+      .from(pluginTable)
+      .where(
+        and(eq(pluginTable.wasmUrl, wasmUrl), ne(pluginTable.id, pluginId)),
+      )
+      .limit(1),
+    db
+      .select({ id: pluginMarketplaceTable.id })
+      .from(pluginMarketplaceTable)
+      .where(eq(pluginMarketplaceTable.wasmUrl, wasmUrl))
+      .limit(1),
+  ]);
+
+  return plugins.length > 0 || listings.length > 0;
+};
 
 /**
  * Plugin marketplace routes.
@@ -306,8 +340,10 @@ const pluginRoutes = new Elysia({ prefix: "/plugins" })
           }),
         );
 
-        const baseUrl =
-          PLUGIN_STORAGE_BASE_URL ?? `https://${bucket}.s3.amazonaws.com`;
+        const baseUrl = pluginStorageBaseUrl({
+          bucket,
+          baseUrl: PLUGIN_STORAGE_BASE_URL,
+        });
         const wasmUrl = `${baseUrl}/${key}`;
 
         manifest.wasm = { url: wasmUrl };
@@ -448,11 +484,22 @@ const pluginRoutes = new Elysia({ prefix: "/plugins" })
 
     if (!existing) return status(404, { error: "Plugin not found" });
 
-    // Delete from S3 if configured
-    if (PLUGIN_STORAGE_BUCKET) {
-      const url = new URL(existing.wasmUrl);
-      const key = url.pathname.replace(/^\//, "");
+    // Delete the stored binary only when this workspace uploaded it and no
+    // other plugin or marketplace entry still points at it. Installs from the
+    // marketplace, and rows whose URL was edited, point at objects this
+    // workspace does not own
+    const key = PLUGIN_STORAGE_BUCKET
+      ? ownedPluginObjectKey(existing.wasmUrl, organizationId, {
+          bucket: PLUGIN_STORAGE_BUCKET,
+          baseUrl: PLUGIN_STORAGE_BASE_URL,
+        })
+      : null;
 
+    if (
+      PLUGIN_STORAGE_BUCKET &&
+      key &&
+      !(await isWasmUrlReferencedElsewhere(existing.wasmUrl, existing.id))
+    ) {
       await s3
         .send(
           new DeleteObjectCommand({

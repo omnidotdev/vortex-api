@@ -20,6 +20,7 @@ import {
   ReferenceScopePlugin,
   WorkflowPlugin,
 } from "lib/graphql/plugins/authorization";
+import IntegrationConfigRedactionPlugin from "lib/graphql/plugins/encryption/IntegrationConfigRedaction.plugin";
 import IntegrationEncryptionPlugin from "lib/graphql/plugins/encryption/IntegrationEncryption.plugin";
 import PublishEventPlugin from "lib/graphql/plugins/publishEvent.plugin";
 import { DATABASE_URL, isDevEnv, isProdEnv } from "./env.config";
@@ -42,7 +43,10 @@ const authorizationPlugins = [
 ];
 
 /** Encryption plugins for sensitive data */
-const encryptionPlugins = [IntegrationEncryptionPlugin];
+const encryptionPlugins = [
+  IntegrationEncryptionPlugin,
+  IntegrationConfigRedactionPlugin,
+];
 
 /** Custom mutation plugins */
 const mutationPlugins = [PublishEventPlugin];
@@ -197,6 +201,53 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     kind: "attribute" as const,
     match: "organization_id",
     tags: { behavior: ["-update"] },
+  },
+  // A row's primary key is fixed: patches cannot rename a row (the update
+  // mutation's `rowId` argument still names the row to update)
+  {
+    kind: "attribute" as const,
+    match: "id",
+    tags: { behavior: ["-update"] },
+  },
+  // An in-flight OAuth state and its PKCE verifier let whoever holds them
+  // finish the connection, so no member may read, filter or sort by them.
+  // The table is already mutation-locked
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.state",
+    tags: { behavior: ["-*"] },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.code_verifier",
+    tags: { behavior: ["-*"] },
+  },
+  // An MCP server's environment and request headers carry its credentials.
+  // Admins still set them on create and update, but nobody reads them back
+  // through GraphQL (vortex-app never does)
+  // An integration's config holds its credentials. It resolves to an empty
+  // object (IntegrationConfigRedaction) and no filter, sort, grouping or
+  // aggregate may test it
+  {
+    kind: "attribute" as const,
+    match: "public.integration.config",
+    tags: {
+      behavior: ["-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.env",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.headers",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
   },
   // Never expose the encrypted OAuth access/refresh tokens through GraphQL,
   // in output or in connection filters

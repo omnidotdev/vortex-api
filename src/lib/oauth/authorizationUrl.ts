@@ -1,10 +1,8 @@
 /**
  * Prepare an OAuth authorization URL for connecting an integration.
  *
- * Shared by `GET /:provider/authorize` (API-key clients, which follow the
- * redirect) and `POST /:provider/authorize-url` (the browser app, which sends
- * its session in the Authorization header and then navigates to the returned
- * provider URL). Both run the same checks in the same order
+ * Used by `POST /:provider/authorize-url`: the browser app sends its session
+ * in the Authorization header, then navigates to the returned provider URL
  */
 
 import { eq } from "drizzle-orm";
@@ -29,9 +27,12 @@ export interface AuthorizationRequest {
   returnUrl?: string;
 }
 
-/** Either the provider URL to send the user to, or an HTTP error */
+/**
+ * Either the provider URL to send the user to, plus the state the caller binds
+ * to the browser, or an HTTP error
+ */
 export type AuthorizationResult =
-  | { ok: true; url: string }
+  | { ok: true; url: string; state: string }
   | { ok: false; status: number; error: string };
 
 /**
@@ -194,5 +195,5 @@ export const prepareAuthorizationUrl = async (
     }
   }
 
-  return { ok: true, url: authUrl.toString() };
+  return { ok: true, url: authUrl.toString(), state };
 };
