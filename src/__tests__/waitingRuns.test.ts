@@ -131,7 +131,8 @@ describe("reapWaitingRuns", () => {
       waitingUntil: iso(NOW - GRACE_MS - MINUTE),
       startedAt: iso(NOW - 30 * MINUTE),
     });
-    const { deps, cutoffs } = reaperDeps([due]);
+    // Saved state cannot be checked, so only the deadline fails a run
+    const { deps, cutoffs } = reaperDeps([due], null);
 
     expect(
       await reapWaitingRuns(
