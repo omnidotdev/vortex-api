@@ -104,12 +104,21 @@ const assertReferencesInOrganization = async (
 };
 
 /**
- * Whether the caller belongs to `organizationId`. The guard only answers for
- * the caller's own organizations; any other write is refused by the entity
- * authorization plugin, so the guard never reveals another tenant's rows
+ * Refuse unless the caller belongs to `organizationId`, judged by the
+ * organizations of the caller's current session. The entity authorization
+ * plugin also checks this, but through Warden's cached answer, which can lag a
+ * removal; refusing here closes that window. The refusal matches the entity
+ * plugin's, and it comes before any reference is looked up, so it never
+ * reveals another tenant's rows
  */
-const isMember = (organizationIds: unknown, organizationId: string) =>
-  Array.isArray(organizationIds) && organizationIds.includes(organizationId);
+const assertMember = (organizationIds: unknown, organizationId: string) => {
+  if (
+    !Array.isArray(organizationIds) ||
+    !organizationIds.includes(organizationId)
+  ) {
+    throw new SafeError("Unauthorized");
+  }
+};
 
 /** Guard a create mutation: references must belong to the new row's org */
 const guardCreate =
@@ -123,7 +132,7 @@ const guardCreate =
       const values = row as Record<string, unknown> | null;
       const organizationId = values?.organizationId;
       if (typeof organizationId !== "string") return;
-      if (!isMember(orgIds, organizationId)) return;
+      assertMember(orgIds, organizationId);
 
       await assertReferencesInOrganization(
         db,
@@ -155,9 +164,9 @@ const guardUpdate =
         if (!touchesReference || typeof rowId !== "string") return;
 
         const organizationId = await organizationOf(db, rule.table, rowId);
-        // A missing row, or another tenant's, is the entity authorization
-        // plugin's refusal
-        if (!organizationId || !isMember(orgIds, organizationId)) return;
+        // A missing row is the entity authorization plugin's refusal
+        if (!organizationId) return;
+        assertMember(orgIds, organizationId);
 
         await assertReferencesInOrganization(
           db,

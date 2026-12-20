@@ -65,6 +65,17 @@ const fieldsOf = (type: string) =>
     )?.getFields?.() ?? {},
   );
 
+/**
+ * Writable columns that hold a tenant row's id without a database foreign key
+ * (`entity`, GraphQL field). Reviewed by hand because the foreign key walk
+ * cannot find them
+ */
+const UNCONSTRAINED_TENANT_REFERENCES: readonly (readonly [string, string])[] =
+  [["EventSchema", "previousVersionId"]];
+
+/** Writable id fields that point at a shared catalog, never a tenant row */
+const CATALOG_REFERENCE_FIELDS = new Set(["definitionId"]);
+
 const POLICY: SchemaSurfacePolicy = {
   Query: {
     ...scopedReads,
@@ -206,14 +217,98 @@ describe("GraphQL schema surface", () => {
     }
   });
 
-  test("event schema version links are reference checked", () => {
-    // Not a foreign key, so the walk below cannot see it
-    expect(
-      GUARDED_REFERENCE_FIELDS.EventSchemaInput?.has("previousVersionId"),
-    ).toBe(true);
-    expect(
-      GUARDED_REFERENCE_FIELDS.EventSchemaPatch?.has("previousVersionId"),
-    ).toBe(true);
+  test("tenant references without a database foreign key are reference checked", () => {
+    // The foreign key walk below cannot see these columns, so they are listed
+    // by hand. A new id column that points at a tenant row without a foreign
+    // key belongs here, and the next test fails until it is listed or exempted
+    for (const [entity, field] of UNCONSTRAINED_TENANT_REFERENCES) {
+      for (const suffix of ["Input", "Patch"]) {
+        const inputType = `${entity}${suffix}`;
+        if (!fieldsOf(inputType).includes(field)) continue;
+
+        expect(
+          GUARDED_REFERENCE_FIELDS[inputType]?.has(field) ?? false,
+          `${inputType}.${field} references a tenant row unchecked`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  test("every writable id field is reviewed", () => {
+    // Any `...Id` a create or update accepts must be reference checked, point
+    // at a shared catalog, or be one of the row's own keys
+    for (const type of Object.values(schema.getTypeMap())) {
+      if (!/^[A-Z]\w*(Input|Patch)$/.test(type.name)) continue;
+      if (/^(Create|Update|Delete)\w*Input$/.test(type.name)) continue;
+      if (type.name === "PublishEventInput") continue;
+
+      for (const field of fieldsOf(type.name)) {
+        if (!field.endsWith("Id")) continue;
+
+        const reviewed =
+          field === "rowId" ||
+          field === "organizationId" ||
+          CATALOG_REFERENCE_FIELDS.has(field) ||
+          (GUARDED_REFERENCE_FIELDS[type.name]?.has(field) ?? false);
+
+        expect(reviewed, `${type.name}.${field} is not reviewed`).toBe(true);
+      }
+    }
+  });
+
+  test("patches cannot change a row's primary key", () => {
+    for (const type of Object.values(schema.getTypeMap())) {
+      if (!type.name.endsWith("Patch")) continue;
+      expect(fieldsOf(type.name), type.name).not.toContain("rowId");
+    }
+  });
+
+  test("OAuth flow secrets are never readable", () => {
+    for (const field of ["state", "codeVerifier"]) {
+      for (const type of [
+        "OauthState",
+        "OauthStateFilter",
+        "OauthStateCondition",
+        "OauthStateDistinctCountAggregates",
+      ]) {
+        expect(fieldsOf(type), `${type}.${field}`).not.toContain(field);
+      }
+    }
+    for (const type of ["OauthStateOrderBy", "OauthStateGroupBy"]) {
+      const values = (
+        schema.getType(type) as { getValues?: () => { name: string }[] }
+      )
+        ?.getValues?.()
+        .map((value) => value.name);
+      expect(
+        values?.some((value) => /(^|_)(STATE|CODE_VERIFIER)(_|$)/.test(value)),
+      ).toBe(false);
+    }
+  });
+
+  test("MCP server credentials are writable but never read back", () => {
+    for (const field of ["env", "headers"]) {
+      for (const type of [
+        "McpServer",
+        "McpServerFilter",
+        "McpServerCondition",
+        "McpServerDistinctCountAggregates",
+      ]) {
+        expect(fieldsOf(type), `${type}.${field}`).not.toContain(field);
+      }
+      expect(fieldsOf("McpServerInput")).toContain(field);
+      expect(fieldsOf("McpServerPatch")).toContain(field);
+    }
+    for (const type of ["McpServerOrderBy", "McpServerGroupBy"]) {
+      const values = (
+        schema.getType(type) as { getValues?: () => { name: string }[] }
+      )
+        ?.getValues?.()
+        .map((value) => value.name);
+      expect(
+        values?.some((value) => /(^|_)(ENV|HEADERS)(_|$)/.test(value)),
+      ).toBe(false);
+    }
   });
 
   test("webhook secrets cannot be filtered, matched, sorted or aggregated", () => {

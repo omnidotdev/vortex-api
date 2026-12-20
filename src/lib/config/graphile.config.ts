@@ -198,6 +198,43 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     match: "organization_id",
     tags: { behavior: ["-update"] },
   },
+  // A row's primary key is fixed: patches cannot rename a row (the update
+  // mutation's `rowId` argument still names the row to update)
+  {
+    kind: "attribute" as const,
+    match: "id",
+    tags: { behavior: ["-update"] },
+  },
+  // An in-flight OAuth state and its PKCE verifier let whoever holds them
+  // finish the connection, so no member may read, filter or sort by them.
+  // The table is already mutation-locked
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.state",
+    tags: { behavior: ["-*"] },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.code_verifier",
+    tags: { behavior: ["-*"] },
+  },
+  // An MCP server's environment and request headers carry its credentials.
+  // Admins still set them on create and update, but nobody reads them back
+  // through GraphQL (vortex-app never does)
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.env",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.headers",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
   // Never expose the encrypted OAuth access/refresh tokens through GraphQL,
   // in output or in connection filters
   {

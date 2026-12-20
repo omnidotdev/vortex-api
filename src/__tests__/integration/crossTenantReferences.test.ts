@@ -321,6 +321,55 @@ describe.skipIf(!databaseAvailable)("cross-tenant references", () => {
       expect(rows).toHaveLength(0);
     });
 
+    // The harness drops the Warden checks, as a Warden answer cached from
+    // before the caller left the victim's organization would still allow the
+    // write. The caller's session no longer lists that organization, so the
+    // reference guard must refuse rather than defer to Warden
+    test("a rule cannot be created in an organization outside the caller's session", async () => {
+      const result = await execute(
+        `mutation ($workflowId: UUID!) {
+          createEventRoutingRule(input: { eventRoutingRule: {
+            organizationId: "${ORG_VICTIM}", workflowId: $workflowId, typePattern: "stale.*"
+          } }) { eventRoutingRule { rowId } }
+        }`,
+        { workflowId: ids.attackerWorkflow },
+      );
+
+      expect(result.errors?.[0]?.message).toBe("Unauthorized");
+      const rows = await db
+        .select()
+        .from(eventRoutingRuleTable)
+        .where(eq(eventRoutingRuleTable.typePattern, "stale.*"));
+      expect(rows).toHaveLength(0);
+    });
+
+    test("a rule outside the caller's session cannot be pointed at their workflow", async () => {
+      const [victimRule] = await db
+        .insert(eventRoutingRuleTable)
+        .values({
+          organizationId: ORG_VICTIM,
+          workflowId: ids.victimWorkflow,
+          typePattern: "victim.*",
+        })
+        .returning({ id: eventRoutingRuleTable.id });
+
+      const result = await execute(
+        `mutation ($rowId: UUID!, $workflowId: UUID!) {
+          updateEventRoutingRule(input: { rowId: $rowId, patch: { workflowId: $workflowId } }) {
+            eventRoutingRule { rowId }
+          }
+        }`,
+        { rowId: victimRule!.id, workflowId: ids.attackerWorkflow },
+      );
+
+      expect(result.errors?.[0]?.message).toBe("Unauthorized");
+      const [stored] = await db
+        .select({ workflowId: eventRoutingRuleTable.workflowId })
+        .from(eventRoutingRuleTable)
+        .where(eq(eventRoutingRuleTable.id, victimRule!.id));
+      expect(stored?.workflowId).toBe(ids.victimWorkflow);
+    });
+
     test("a rule cannot be moved onto another organization's workflow", async () => {
       const result = await execute(
         `mutation ($rowId: UUID!, $workflowId: UUID!) {
