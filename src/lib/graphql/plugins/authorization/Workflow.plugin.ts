@@ -2,9 +2,11 @@ import { EXPORTABLE } from "graphile-export";
 import { SafeError, context, sideEffect } from "postgraphile/grafast";
 import { wrapPlans } from "postgraphile/utils";
 
+import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { assertUnderLimit, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { validateWorkflowPlugins } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import hasWorkflowGrant from "lib/warden/workflowGrant";
 import saveWorkflowVersion from "lib/workflows/versioning";
@@ -81,6 +83,8 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
       FEATURE_KEYS,
       authorize,
       canMutateWorkflow,
+      validateWorkflowPlugins,
+      PLATFORM_ORG_ID,
     ): PlanWrapperFn =>
       (plan, _, fieldArgs) => {
         const $input = fieldArgs.getRaw(["input", propName]) as any;
@@ -114,6 +118,12 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
                 }),
               ]);
               assertUnderLimit(limit, existing.length, "workflows");
+
+              validateWorkflowPlugins(
+                organizationId,
+                input.definition,
+                PLATFORM_ORG_ID,
+              );
             } else {
               // Delete: org admin OR an editor grant on this specific workflow
               const workflow = await db.query.workflowTable.findFirst({
@@ -144,6 +154,8 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
       FEATURE_KEYS,
       authorize,
       canMutateWorkflow,
+      validateWorkflowPlugins,
+      PLATFORM_ORG_ID,
     ],
   );
 
@@ -160,6 +172,8 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       saveWorkflowVersion,
       logger,
       canMutateWorkflow,
+      validateWorkflowPlugins,
+      PLATFORM_ORG_ID,
     ): PlanWrapperFn =>
       (plan, _, fieldArgs) => {
         const $rowId = fieldArgs.getRaw(["input", "rowId"]) as any;
@@ -184,6 +198,16 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
               workflow,
             );
             if (!allowed) throw new SafeError("Unauthorized");
+
+            // A patch cannot move a workflow to another org, so only a new
+            // definition needs checking
+            if (patch?.definition !== undefined) {
+              validateWorkflowPlugins(
+                workflow.organizationId,
+                patch.definition,
+                PLATFORM_ORG_ID,
+              );
+            }
 
             // Auto-save version snapshot when definition changes
             if (patch?.definition !== undefined) {
@@ -217,6 +241,8 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       saveWorkflowVersion,
       logger,
       canMutateWorkflow,
+      validateWorkflowPlugins,
+      PLATFORM_ORG_ID,
     ],
   );
 

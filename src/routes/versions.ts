@@ -4,11 +4,13 @@ import { SafeError } from "postgraphile/grafast";
 
 import resolveAuth from "lib/auth/resolveAuth";
 import { recordUsage } from "lib/billing";
+import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
 import { userTable, workflowTable, workflowVersionTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { assertUnderLimit, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import saveWorkflowVersion from "lib/workflows/versioning";
 
@@ -223,6 +225,14 @@ const versionsRoutes = new Elysia({ prefix: "/workflows" })
       if (!targetVersionRecord) {
         return status(404, { error: "Version not found" });
       }
+
+      // Restoring a version is a new save, so it is checked like one
+      const pluginError = platformOnlyPluginError(
+        organizationId,
+        targetVersionRecord.definition,
+        PLATFORM_ORG_ID,
+      );
+      if (pluginError) return status(403, { error: pluginError });
 
       // Enforce MAX_WORKFLOWS plan limit. Reverting can resurrect a
       // soft-deleted workflow, which would push the org over its limit

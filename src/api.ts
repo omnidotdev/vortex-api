@@ -6,6 +6,7 @@ import resolveAuth, {
   resolveEventSource,
 } from "lib/auth/resolveAuth";
 import { recordUsage } from "lib/billing";
+import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { getAvailableConnectors } from "lib/connectors/registry";
 import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
@@ -25,6 +26,7 @@ import {
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import oauthRoutes from "lib/oauth/routes";
+import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import authzRoutes from "routes/authz";
 import dlqRoutes from "routes/dlq";
@@ -525,6 +527,13 @@ const api = new Elysia({ prefix: "/api/v1" })
       const { organizationId } = authInfo;
       const { name } = params;
 
+      const pluginError = platformOnlyPluginError(
+        organizationId,
+        body.definition,
+        PLATFORM_ORG_ID,
+      );
+      if (pluginError) return status(403, { error: pluginError });
+
       // Verify Warden authorization (member required for create/update)
       if (authInfo.userId) {
         const allowed = await authorize(
@@ -684,6 +693,14 @@ const api = new Elysia({ prefix: "/api/v1" })
       if (!workflow) {
         return status(404, { error: "Workflow not found" });
       }
+
+      // A copy is a new save, so it is checked like one
+      const pluginError = platformOnlyPluginError(
+        organizationId,
+        workflow.definition,
+        PLATFORM_ORG_ID,
+      );
+      if (pluginError) return status(403, { error: pluginError });
 
       // Enforce workflow plan limit
       const [cloneLimit, existingForClone] = await Promise.all([
