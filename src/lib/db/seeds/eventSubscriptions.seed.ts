@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 
 import {
   AETHER_IDP_WEBHOOK_SECRET,
+  AI_SAMPLES_WEBHOOK_SECRET,
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
   ARBOR_IDP_WEBHOOK_SECRET,
@@ -57,6 +58,7 @@ import {
   SIGNET_IDP_WEBHOOK_SECRET,
   SYNAPSE_API_URL,
   SYNAPSE_BILLING_WEBHOOK_SECRET,
+  SYNAPSE_GATEWAY_URL,
   TRELLIS_API_URL,
   TRELLIS_BILLING_WEBHOOK_SECRET,
   VERIFICATION_WEBHOOK_SECRET,
@@ -65,6 +67,21 @@ import {
 } from "lib/config/env.config";
 import { eventSubscriptionTable } from "lib/db/schema";
 import { targetColumns } from "lib/subscriptions/targetUrl";
+
+/**
+ * Retry policy for deliveries that erase personal data (AI training samples, a
+ * deleted account's consents). The column default, 5 retries from 1 second, is
+ * spent in about 30 seconds, so a receiver restart would drop the erasure for
+ * good. vortex-worker caps a delivery at 10 attempts and one backoff at 1 hour,
+ * so 9 retries from 5 minutes keep trying for about 6 hours. A delivery that
+ * still fails is dead-lettered (status `dlq`), which the worker logs at error
+ * and reports to Sentry (one issue per subscription), and can be redelivered
+ */
+export const ERASURE_RETRY_POLICY = {
+  maxRetries: 9,
+  initialBackoffMs: 5 * 60 * 1000,
+  backoffMultiplier: 2,
+} as const;
 
 /**
  * Reshape a product CloudEvent envelope into Chronicle's flat ingest schema.
@@ -253,7 +270,8 @@ const heraldVerificationSubscription = () => ({
  * omni.platform); Facet keys its data on the same identity-provider subject.
  * Signed with CONSENT_WEBHOOK_SECRET, which must equal Facet's
  * CONSENT_WEBHOOK_SECRET. payloadMode "envelope" so Facet reads the CloudEvents
- * type/subject/data directly
+ * type/subject/data directly. Kept until facet-api keeps no samples of its own
+ * (facet-api#81); the follow-up that retires it merges after that is live
  */
 const facetConsentSubscription = () => ({
   name: "facet-platform-consent",
@@ -267,6 +285,56 @@ const facetConsentSubscription = () => ({
   payloadMode: "envelope",
   transform: null,
 });
+
+/**
+ * Deliver what the Synapse AI gateway needs to erase a person's opt-in AI
+ * training samples: `platform.consent.changed` (the gateway acts on an
+ * `ai_training` withdrawal, "Help improve Omni's AI" turned off on any surface)
+ * and `gatekeeper.user.deleted` (account deletion). omni-api is the consent
+ * ledger (source omni.platform). Both go to the gateway's
+ * /webhooks/ai-samples, signed with AI_SAMPLES_WEBHOOK_SECRET, which must equal
+ * the gateway's. Envelope mode so it reads the CloudEvents type and data
+ * directly. Runs beside facet-platform-consent until Facet keeps no samples of
+ * its own. Both retry for hours (`ERASURE_RETRY_POLICY`), so a gateway restart
+ * does not lose an erasure
+ */
+export const synapseAiSamplesSubscriptions = ({
+  gatewayUrl,
+  secret,
+}: {
+  gatewayUrl: string;
+  secret: string;
+}) => {
+  const targetUrl = `${gatewayUrl.replace(/\/+$/, "")}/webhooks/ai-samples`;
+  return [
+    {
+      name: "synapse-ai-samples-consent",
+      description:
+        "Deliver platform.consent.changed to the Synapse gateway to erase a person's AI training samples when they turn off Help improve Omni's AI",
+      sourcePattern: "omni.platform",
+      typePattern: "platform.consent.changed",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+      ...ERASURE_RETRY_POLICY,
+    },
+    {
+      name: "synapse-ai-samples-user-deleted",
+      description:
+        "Deliver gatekeeper.user.deleted to the Synapse gateway to erase a deleted account's AI training samples",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl,
+      hmacSecret: secret,
+      signatureHeader: "x-vortex-signature",
+      payloadMode: "envelope",
+      transform: null,
+      ...ERASURE_RETRY_POLICY,
+    },
+  ];
+};
 
 /**
  * Deliver platform consent changes to Herald, which enforces a marketing_email
@@ -1710,6 +1778,19 @@ const buildSubscriptions = () => {
     );
   }
 
+  if (SYNAPSE_GATEWAY_URL && AI_SAMPLES_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...synapseAiSamplesSubscriptions({
+        gatewayUrl: SYNAPSE_GATEWAY_URL,
+        secret: AI_SAMPLES_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "SYNAPSE_GATEWAY_URL / AI_SAMPLES_WEBHOOK_SECRET not set, AI training sample erasure delivery disabled",
+    );
+  }
+
   if (HERALD_API_URL && MARKETING_CONSENT_WEBHOOK_SECRET) {
     subscriptions.push(heraldMarketingConsentSubscription());
   } else {
@@ -1976,6 +2057,17 @@ const buildSubscriptions = () => {
   return subscriptions;
 };
 
+/** A seeded subscription's delivery retry columns */
+type RetryPolicy = {
+  maxRetries: number;
+  initialBackoffMs: number;
+  backoffMultiplier: number;
+};
+
+/** Whether a seeded subscription sets its own retry policy */
+const hasRetryPolicy = (subscription: object): subscription is RetryPolicy =>
+  "maxRetries" in subscription;
+
 /** A subscription this seed owns, as the builders above return them */
 type SeededSubscription = ReturnType<typeof buildSubscriptions>[number];
 
@@ -1983,7 +2075,9 @@ type SeededSubscription = ReturnType<typeof buildSubscriptions>[number];
  * Write one seeded subscription for the platform organization: update the row
  * of that name in place (so its delivery history stays), or create it. Every
  * column the seed owns is written, its CEL `condition` included, so a
- * condition added, changed or dropped here reaches the stored row
+ * condition added, changed or dropped here reaches the stored row. A retry
+ * policy is written too when the subscription sets one, so a row seeded before
+ * the policy was added picks it up
  */
 export const upsertSeededSubscription = async (
   // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
@@ -1992,6 +2086,13 @@ export const upsertSeededSubscription = async (
   subscription: SeededSubscription,
 ): Promise<void> => {
   const condition = "condition" in subscription ? subscription.condition : null;
+  const retry = hasRetryPolicy(subscription)
+    ? {
+        maxRetries: subscription.maxRetries,
+        initialBackoffMs: subscription.initialBackoffMs,
+        backoffMultiplier: subscription.backoffMultiplier,
+      }
+    : {};
   const existing = await db.query.eventSubscriptionTable.findFirst({
     where: and(
       eq(eventSubscriptionTable.name, subscription.name),
@@ -2013,6 +2114,7 @@ export const upsertSeededSubscription = async (
         signatureHeader: subscription.signatureHeader,
         payloadMode: subscription.payloadMode,
         transform: subscription.transform,
+        ...retry,
         enabled: true,
       })
       .where(eq(eventSubscriptionTable.id, existing.id));

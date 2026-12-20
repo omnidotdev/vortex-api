@@ -78,9 +78,18 @@ const VERIFICATION_WEBHOOK_SECRET = process.env.VERIFICATION_WEBHOOK_SECRET;
 // Facet consent erasure: Vortex delivers platform.consent.changed to Facet's
 // webhook so a consent withdrawal on any surface erases the user's stored
 // samples. HMAC-signed, so both the URL and the secret must be set for the
-// subscription to be seeded
+// subscription to be seeded. Retired once facet-api keeps no samples of its own
+// (facet-api#81), in a follow-up that merges after it is live
 const FACET_API_URL = process.env.FACET_API_URL;
 const CONSENT_WEBHOOK_SECRET = process.env.CONSENT_WEBHOOK_SECRET;
+// AI training sample erasure: Vortex delivers platform.consent.changed and
+// gatekeeper.user.deleted to the Synapse gateway's /webhooks/ai-samples, so
+// turning off "Help improve Omni's AI" or deleting the account erases the
+// person's stored samples. HMAC-signed, so both the public gateway URL and the
+// secret (the gateway's AI_SAMPLES_WEBHOOK_SECRET) must be set for the
+// subscriptions to be seeded
+const SYNAPSE_GATEWAY_URL = process.env.SYNAPSE_GATEWAY_URL;
+const AI_SAMPLES_WEBHOOK_SECRET = process.env.AI_SAMPLES_WEBHOOK_SECRET;
 // Secret signing platform.consent.changed deliveries to Herald, which suppresses
 // a user's marketing email on a marketing_email opt-out. Must equal Herald's
 // MARKETING_CONSENT_WEBHOOK_SECRET; both HERALD_API_URL and this must be set for
@@ -407,6 +416,8 @@ export function validateEnv(): void {
 // Export validated variables
 export {
   AETHER_IDP_WEBHOOK_SECRET,
+  // AI training sample erasure delivery to the Synapse gateway
+  AI_SAMPLES_WEBHOOK_SECRET,
   // Hand-registered entitlement receivers
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
@@ -532,6 +543,7 @@ export {
   SLACK_OAUTH_CLIENT_SECRET,
   SYNAPSE_API_URL,
   SYNAPSE_BILLING_WEBHOOK_SECRET,
+  SYNAPSE_GATEWAY_URL,
   // Temporal workflow engine
   TEMPORAL_ADDRESS,
   TEMPORAL_NAMESPACE,
