@@ -66,6 +66,22 @@ describe("findInvalidDurations", () => {
     ).toEqual(['r timeout "1w"', 's timeout "2d"', 't retry delay "1y"']);
   });
 
+  it("refuses a state wait with no timeout, which the worker has no default for", () => {
+    const stateWait = (timeout?: unknown) => ({
+      id: "s",
+      type: "state_wait",
+      stateWait: { key: "k", condition: "exists", timeout },
+    });
+
+    expect(findInvalidDurations(withSteps(stateWait("")))).toEqual([
+      "s timeout is missing",
+    ]);
+    expect(findInvalidDurations(withSteps(stateWait()))).toEqual([
+      "s timeout is missing",
+    ]);
+    expect(findInvalidDurations(withSteps(stateWait("30s")))).toEqual([]);
+  });
+
   it("checks editor collect nodes, nested steps, and deep definitions", () => {
     expect(
       findInvalidDurations({

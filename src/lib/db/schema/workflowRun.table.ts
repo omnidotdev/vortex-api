@@ -34,7 +34,9 @@ export const workflowRunTable = pgTable(
       withTimezone: true,
     }),
     // A run parked on a collect step: the step it waits on and the collect's
-    // deadline. The stale run reaper fails a run still waiting well past it
+    // deadline. The stale run reaper fails a run still waiting well past it.
+    // A resume clears the step and sets `waitingUntil` to when the wait
+    // ended, so the reaper times the resumed run from there
     waitingStepId: text(),
     waitingUntil: timestamp({
       precision: 6,

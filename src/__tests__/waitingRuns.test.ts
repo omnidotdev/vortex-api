@@ -19,7 +19,7 @@ import {
   reapWaitingRuns,
 } from "lib/workflows/waitingRuns";
 
-import type { WaitingRun } from "lib/workflows/waitingRuns";
+import type { WaitingRun, WaitingRunCutoffs } from "lib/workflows/waitingRuns";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
 const MINUTE = 60_000;
@@ -45,11 +45,26 @@ const reaperDeps = (
 ) => {
   const failed = new Map<string, string>();
   const cleared: string[] = [];
+  const closed: string[] = [];
+  const cutoffs: WaitingRunCutoffs[] = [];
   return {
     failed,
     cleared,
+    closed,
+    cutoffs,
     deps: {
       now: () => NOW,
+      // Filters like the query: past the deadline, or past the stale
+      // threshold when no deadline was recorded
+      listDue: async (due: WaitingRunCutoffs) => {
+        cutoffs.push(due);
+        return runs.filter((r) =>
+          r.waitingUntil
+            ? Date.parse(r.waitingUntil) <= due.deadlineBefore
+            : r.startedAt !== null &&
+              Date.parse(r.startedAt) <= due.startedBefore,
+        );
+      },
       listWaiting: async () => runs,
       checkpointExists: async (runId: string, stepId: string) =>
         saved ? saved.has(collectCheckpointKey(runId, stepId)) : null,
@@ -59,6 +74,9 @@ const reaperDeps = (
       },
       clearCheckpoint: async (runId: string, stepId: string) => {
         cleared.push(collectCheckpointKey(runId, stepId));
+      },
+      closeWaitingStep: async (runId: string, stepId: string) => {
+        closed.push(`${runId}:${stepId}`);
       },
     },
   };
@@ -86,12 +104,14 @@ describe("reapWaitingRuns", () => {
   });
 
   it("fails a run still waiting past its deadline plus the grace period", async () => {
-    const { deps, failed, cleared } = reaperDeps([
+    const { deps, failed, cleared, closed } = reaperDeps([
       waiting({ waitingUntil: iso(NOW - GRACE_MS - MINUTE) }),
     ]);
 
     expect(await reapWaitingRuns(deps, options)).toEqual(["run-1"]);
     expect(failed.get("run-1")).toMatch(/timed out/i);
+    // Its collect step no longer shows as running
+    expect(closed).toEqual(["run-1:wait-for-payment"]);
     // A late resume then finds nothing to continue
     expect(cleared).toEqual([
       collectCheckpointKey("run-1", "wait-for-payment"),
@@ -103,6 +123,52 @@ describe("reapWaitingRuns", () => {
 
     expect(await reapWaitingRuns(deps, options)).toEqual(["run-1"]);
     expect(failed.get("run-1")).toMatch(/could not resume/i);
+  });
+
+  it("finds due runs by their deadline, not among the oldest waiting runs", async () => {
+    const due = waiting({
+      id: "run-due",
+      waitingUntil: iso(NOW - GRACE_MS - MINUTE),
+      startedAt: iso(NOW - 30 * MINUTE),
+    });
+    const { deps, cutoffs } = reaperDeps([due]);
+
+    expect(
+      await reapWaitingRuns(
+        // The state check batch is full of runs that started earlier
+        {
+          ...deps,
+          listWaiting: async () =>
+            Array.from({ length: 500 }, (_, i) =>
+              waiting({ id: `run-old-${i}`, startedAt: iso(NOW - STALE_MS) }),
+            ),
+        },
+        options,
+      ),
+    ).toEqual(["run-due"]);
+    expect(cutoffs).toEqual([
+      { deadlineBefore: NOW - GRACE_MS, startedBefore: NOW - STALE_MS },
+    ]);
+  });
+
+  it("checks a due run once even when both lists return it", async () => {
+    const { deps, failed } = reaperDeps([
+      waiting({ waitingUntil: iso(NOW - GRACE_MS - MINUTE) }),
+    ]);
+    let fails = 0;
+
+    await reapWaitingRuns(
+      {
+        ...deps,
+        failWaiting: async (runId, error) => {
+          fails++;
+          failed.set(runId, error);
+          return true;
+        },
+      },
+      options,
+    );
+    expect(fails).toBe(1);
   });
 
   it("does not fail a run when its saved state cannot be checked", async () => {
@@ -167,20 +233,29 @@ describe("reapWaitingRuns", () => {
 });
 
 describe("cancelRun", () => {
-  const cancelDeps = (markCancelled = true) => {
+  /** `waitingStepId` is the step the run waited on when it was cancelled */
+  const cancelDeps = (
+    markCancelled = true,
+    waitingStepId: string | null = "wait-for-payment",
+  ) => {
     const cancelled: string[] = [];
     const cleared: string[] = [];
+    const closed: string[] = [];
     return {
       cancelled,
       cleared,
+      closed,
       deps: {
         markCancelled: async (runId: string) => {
-          if (!markCancelled) return false;
+          if (!markCancelled) return null;
           cancelled.push(runId);
-          return true;
+          return { waitingStepId };
         },
         clearCheckpoint: async (runId: string, stepId: string) => {
           cleared.push(collectCheckpointKey(runId, stepId));
+        },
+        closeWaitingStep: async (runId: string, stepId: string) => {
+          closed.push(`${runId}:${stepId}`);
         },
       },
     };
@@ -194,40 +269,48 @@ describe("cancelRun", () => {
     ]);
   });
 
-  it("cancels a waiting run and clears its saved state", async () => {
-    const { deps, cancelled, cleared } = cancelDeps();
+  it("cancels a waiting run, clears its saved state, and closes its step", async () => {
+    const { deps, cancelled, cleared, closed } = cancelDeps();
 
-    expect(
-      await cancelRun(
-        { id: "run-1", status: "waiting", waitingStepId: "wait-for-payment" },
-        deps,
-      ),
-    ).toBe("cancelled");
+    expect(await cancelRun({ id: "run-1", status: "waiting" }, deps)).toBe(
+      "cancelled",
+    );
     expect(cancelled).toEqual(["run-1"]);
+    expect(cleared).toEqual([
+      collectCheckpointKey("run-1", "wait-for-payment"),
+    ]);
+    expect(closed).toEqual(["run-1:wait-for-payment"]);
+  });
+
+  it("cleans up the wait of a run that parked after it was read", async () => {
+    const { deps, cleared } = cancelDeps(true, "wait-for-payment");
+
+    // Read as running, but waiting by the time the cancel locked it
+    expect(await cancelRun({ id: "run-1", status: "running" }, deps)).toBe(
+      "cancelled",
+    );
     expect(cleared).toEqual([
       collectCheckpointKey("run-1", "wait-for-payment"),
     ]);
   });
 
   it("cancels a running run without touching any saved state", async () => {
-    const { deps, cleared } = cancelDeps();
+    const { deps, cleared, closed } = cancelDeps(true, null);
 
-    expect(
-      await cancelRun(
-        { id: "run-1", status: "running", waitingStepId: null },
-        deps,
-      ),
-    ).toBe("cancelled");
+    expect(await cancelRun({ id: "run-1", status: "running" }, deps)).toBe(
+      "cancelled",
+    );
     expect(cleared).toEqual([]);
+    expect(closed).toEqual([]);
   });
 
   it("refuses a finished run", async () => {
     const { deps, cancelled } = cancelDeps();
 
     for (const status of ["completed", "failed", "cancelled"]) {
-      expect(
-        await cancelRun({ id: "run-1", status, waitingStepId: null }, deps),
-      ).toBe("notCancellable");
+      expect(await cancelRun({ id: "run-1", status }, deps)).toBe(
+        "notCancellable",
+      );
     }
     expect(cancelled).toEqual([]);
   });
@@ -235,12 +318,9 @@ describe("cancelRun", () => {
   it("refuses a run that finished between the read and the cancel", async () => {
     const { deps, cleared } = cancelDeps(false);
 
-    expect(
-      await cancelRun(
-        { id: "run-1", status: "waiting", waitingStepId: "wait-for-payment" },
-        deps,
-      ),
-    ).toBe("notCancellable");
+    expect(await cancelRun({ id: "run-1", status: "waiting" }, deps)).toBe(
+      "notCancellable",
+    );
     expect(cleared).toEqual([]);
   });
 
@@ -249,7 +329,7 @@ describe("cancelRun", () => {
 
     expect(
       await cancelRun(
-        { id: "run-1", status: "waiting", waitingStepId: "wait-for-payment" },
+        { id: "run-1", status: "waiting" },
         {
           ...deps,
           clearCheckpoint: async () => {
@@ -273,5 +353,21 @@ describe("waiting runs are wired in", () => {
 
   it("the stale run reaper reaps waiting runs", () => {
     expect(read("lib/triggers/reaper.ts")).toContain("reapWaitingRuns(");
+  });
+
+  it("the stale run reaper times a resumed run from its resume", () => {
+    const reaper = read("lib/triggers/reaper.ts");
+    expect(reaper).toMatch(
+      /coalesce\(\$\{workflowRunTable\.waitingUntil\}, \$\{workflowRunTable\.startedAt\}\)/,
+    );
+    expect(reaper).toContain("lte(runningSince,");
+  });
+
+  it("finds due waiting runs by their deadline", () => {
+    const listDue = read("lib/workflows/waitingRuns.ts")
+      .split("listDue: ({")[1]
+      ?.split("listWaiting:")[0];
+    expect(listDue).toMatch(/lte\(\s*workflowRunTable\.waitingUntil,/);
+    expect(listDue).toContain(".orderBy(asc(workflowRunTable.waitingUntil))");
   });
 });

@@ -8,14 +8,22 @@ import { SafeError } from "postgraphile/grafast";
  */
 const DURATION_PATTERN = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h)?$/i;
 
-/** The duration fields of each step type that has one */
+/**
+ * The duration fields of each step type that has one. A `required` duration
+ * has no default in the worker, so an empty one fails the step when it runs
+ */
 const DURATION_FIELDS: Record<
   string,
-  { config: string; field: string; label: string }
+  { config: string; field: string; label: string; required?: boolean }
 > = {
   collect: { config: "collect", field: "timeout", label: "timeout" },
   race: { config: "race", field: "timeout", label: "timeout" },
-  state_wait: { config: "stateWait", field: "timeout", label: "timeout" },
+  state_wait: {
+    config: "stateWait",
+    field: "timeout",
+    label: "timeout",
+    required: true,
+  },
   try_catch: { config: "tryCatch", field: "retryDelay", label: "retry delay" },
   // The editor's collect node keeps its settings in `data`
   collectNode: { config: "data", field: "timeout", label: "timeout" },
@@ -26,12 +34,20 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-/** An empty duration falls back to the step's default */
-const isValidDuration = (value: unknown): boolean =>
-  value === undefined ||
-  value === null ||
-  value === "" ||
-  (typeof value === "string" && DURATION_PATTERN.test(value));
+const isEmptyDuration = (value: unknown): boolean =>
+  value === undefined || value === null || value === "";
+
+/** An empty duration falls back to the step's default, unless it has none */
+const isValidDuration = (value: unknown, required = false): boolean =>
+  isEmptyDuration(value)
+    ? !required
+    : typeof value === "string" && DURATION_PATTERN.test(value);
+
+/** How a refused duration is shown */
+const describeDuration = (value: unknown): string => {
+  if (isEmptyDuration(value)) return "is missing";
+  return typeof value === "string" ? JSON.stringify(value) : "is not text";
+};
 
 /** The name a step or editor node is shown by */
 const stepLabel = (
@@ -71,14 +87,11 @@ export const findInvalidDurations = (definition: unknown): string[] => {
         : undefined;
     const config = spec ? asRecord(step[spec.config]) : null;
 
-    if (spec && config && !isValidDuration(config[spec.field])) {
-      const duration = config[spec.field];
+    if (spec && config && !isValidDuration(config[spec.field], spec.required)) {
       found.push(
-        `${stepLabel(step, config)} ${spec.label} ${
-          typeof duration === "string"
-            ? JSON.stringify(duration)
-            : "is not text"
-        }`,
+        `${stepLabel(step, config)} ${spec.label} ${describeDuration(
+          config[spec.field],
+        )}`,
       );
     }
 

@@ -9,11 +9,11 @@
  * state, so a late resume finds nothing to continue
  */
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 
 import { cacheClient } from "lib/cache/client";
 import { dbPool as db } from "lib/db/db";
-import { workflowRunTable } from "lib/db/schema";
+import { workflowRunTable, workflowStepLogTable } from "lib/db/schema";
 import logger from "lib/logger";
 
 /** Statuses a run can be cancelled from */
@@ -47,15 +47,53 @@ export type WaitingRun = {
   startedAt: string | null;
 };
 
+/** When a waiting run is due to be failed as timed out */
+export type WaitingRunCutoffs = {
+  /** A run whose collect deadline is at or before this (ms) */
+  deadlineBefore: number;
+  /** A run with no recorded deadline that started at or before this (ms) */
+  startedBefore: number;
+};
+
+/** Fail a waiting step's log, so it does not show as running forever */
+const closeWaitingStepLog = async (
+  runId: string,
+  stepId: string,
+  error: string,
+): Promise<void> => {
+  await db
+    .update(workflowStepLogTable)
+    .set({
+      status: "failed",
+      error,
+      completedAt: new Date().toISOString(),
+    })
+    .where(
+      and(
+        eq(workflowStepLogTable.workflowRunId, runId),
+        eq(workflowStepLogTable.stepId, stepId),
+        eq(workflowStepLogTable.status, "running"),
+      ),
+    );
+};
+
 /** What the waiting run reaper needs, injectable for tests */
 type WaitingRunReaperDeps = {
   now: () => number;
+  /** Waiting runs past the cutoffs, soonest deadline first */
+  listDue: (cutoffs: WaitingRunCutoffs) => Promise<WaitingRun[]>;
+  /** Waiting runs whose saved state to check, soonest deadline first */
   listWaiting: () => Promise<WaitingRun[]>;
   /** Whether a run's saved state still exists, or null when it cannot be checked */
   checkpointExists: (runId: string, stepId: string) => Promise<boolean | null>;
   /** Fail a run that is still waiting; false when it left waiting meanwhile */
   failWaiting: (runId: string, error: string) => Promise<boolean>;
   clearCheckpoint: (runId: string, stepId: string) => Promise<void>;
+  closeWaitingStep: (
+    runId: string,
+    stepId: string,
+    error: string,
+  ) => Promise<void>;
 };
 
 const TIMED_OUT_ERROR =
@@ -89,8 +127,10 @@ async function waitingRunFailure(
 }
 
 /**
- * Fail every waiting run that can no longer resume. Returns the ids of the
- * runs it failed
+ * Fail every waiting run that can no longer resume. Runs past their deadline
+ * are found by it, so none is missed behind many runs that started earlier;
+ * then the soonest-due runs have their saved state checked. Returns the ids
+ * of the runs it failed
  */
 export async function reapWaitingRuns(
   deps: WaitingRunReaperDeps,
@@ -98,7 +138,17 @@ export async function reapWaitingRuns(
 ): Promise<string[]> {
   const reaped: string[] = [];
 
-  for (const run of await deps.listWaiting()) {
+  const now = deps.now();
+  const due = await deps.listDue({
+    deadlineBefore: now - options.graceMs,
+    startedBefore: now - options.staleMs,
+  });
+  const dueIds = new Set(due.map((run) => run.id));
+  const unchecked = (await deps.listWaiting()).filter(
+    (run) => !dueIds.has(run.id),
+  );
+
+  for (const run of [...due, ...unchecked]) {
     try {
       const error = await waitingRunFailure(run, deps, options);
       if (!error || !(await deps.failWaiting(run.id, error))) continue;
@@ -106,6 +156,9 @@ export async function reapWaitingRuns(
       reaped.push(run.id);
 
       if (run.waitingStepId) {
+        await deps
+          .closeWaitingStep(run.id, run.waitingStepId, error)
+          .catch(() => {});
         await deps.clearCheckpoint(run.id, run.waitingStepId).catch(() => {});
       }
     } catch (err) {
@@ -122,20 +175,51 @@ export async function reapWaitingRuns(
 /** Most waiting runs one reaper pass checks */
 const WAITING_RUN_BATCH = 500;
 
+const waitingRunColumns = {
+  id: workflowRunTable.id,
+  waitingStepId: workflowRunTable.waitingStepId,
+  waitingUntil: workflowRunTable.waitingUntil,
+  startedAt: workflowRunTable.startedAt,
+};
+
 /** Waiting run reaper access backed by the run table and the cache */
 export const waitingRunReaperDeps: WaitingRunReaperDeps = {
   now: () => Date.now(),
+  listDue: ({ deadlineBefore, startedBefore }) =>
+    db
+      .select(waitingRunColumns)
+      .from(workflowRunTable)
+      .where(
+        and(
+          eq(workflowRunTable.status, "waiting"),
+          or(
+            lte(
+              workflowRunTable.waitingUntil,
+              new Date(deadlineBefore).toISOString(),
+            ),
+            and(
+              isNull(workflowRunTable.waitingUntil),
+              lte(
+                workflowRunTable.startedAt,
+                new Date(startedBefore).toISOString(),
+              ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(workflowRunTable.waitingUntil))
+      .limit(WAITING_RUN_BATCH),
   listWaiting: () =>
     db
-      .select({
-        id: workflowRunTable.id,
-        waitingStepId: workflowRunTable.waitingStepId,
-        waitingUntil: workflowRunTable.waitingUntil,
-        startedAt: workflowRunTable.startedAt,
-      })
+      .select(waitingRunColumns)
       .from(workflowRunTable)
-      .where(eq(workflowRunTable.status, "waiting"))
-      .orderBy(workflowRunTable.startedAt)
+      .where(
+        and(
+          eq(workflowRunTable.status, "waiting"),
+          isNotNull(workflowRunTable.waitingStepId),
+        ),
+      )
+      .orderBy(asc(workflowRunTable.waitingUntil))
       .limit(WAITING_RUN_BATCH),
   checkpointExists: async (runId, stepId) => {
     if (cacheClient?.status !== "ready") return null;
@@ -163,60 +247,96 @@ export const waitingRunReaperDeps: WaitingRunReaperDeps = {
     return failed.length > 0;
   },
   clearCheckpoint: clearCollectCheckpoint,
+  closeWaitingStep: closeWaitingStepLog,
 };
+
+const CANCELLED_STEP_ERROR =
+  "The run was cancelled while this step was waiting";
 
 /** What cancelling a run needs, injectable for tests */
 type CancelRunDeps = {
-  /** Cancel a run that is still cancellable; false when it finished meanwhile */
-  markCancelled: (runId: string) => Promise<boolean>;
+  /**
+   * Cancel a run that is still cancellable, returning the step it was
+   * waiting on (null when it was not waiting), or null when it finished
+   * meanwhile
+   */
+  markCancelled: (
+    runId: string,
+  ) => Promise<{ waitingStepId: string | null } | null>;
   clearCheckpoint: (runId: string, stepId: string) => Promise<void>;
+  closeWaitingStep: (
+    runId: string,
+    stepId: string,
+    error: string,
+  ) => Promise<void>;
 };
 
 const defaultCancelDeps: CancelRunDeps = {
-  markCancelled: async (runId) => {
-    const cancelled = await db
-      .update(workflowRunTable)
-      .set({
-        status: "cancelled",
-        completedAt: new Date().toISOString(),
-        waitingStepId: null,
-        waitingUntil: null,
-      })
-      .where(
-        and(
-          eq(workflowRunTable.id, runId),
-          inArray(workflowRunTable.status, [...CANCELLABLE_RUN_STATUSES]),
-        ),
-      )
-      .returning({ id: workflowRunTable.id });
+  // Read the waiting step under a row lock, so a run that parked after the
+  // caller read it still has its wait cleaned up
+  markCancelled: (runId) =>
+    db.transaction(async (tx) => {
+      const [run] = await tx
+        .select({ waitingStepId: workflowRunTable.waitingStepId })
+        .from(workflowRunTable)
+        .where(
+          and(
+            eq(workflowRunTable.id, runId),
+            inArray(workflowRunTable.status, [...CANCELLABLE_RUN_STATUSES]),
+          ),
+        )
+        .for("update");
 
-    return cancelled.length > 0;
-  },
+      if (!run) return null;
+
+      await tx
+        .update(workflowRunTable)
+        .set({
+          status: "cancelled",
+          completedAt: new Date().toISOString(),
+          waitingStepId: null,
+          waitingUntil: null,
+        })
+        .where(eq(workflowRunTable.id, runId));
+
+      return run;
+    }),
   clearCheckpoint: clearCollectCheckpoint,
+  closeWaitingStep: closeWaitingStepLog,
 };
 
 /**
  * Cancel a running, pending, or waiting run. A waiting run's saved state is
- * cleared too, so a resume that arrives later does nothing
+ * cleared too, so a resume that arrives later does nothing, and its waiting
+ * step is closed
  */
 export async function cancelRun(
-  run: { id: string; status: string; waitingStepId: string | null },
+  run: { id: string; status: string },
   deps: CancelRunDeps = defaultCancelDeps,
 ): Promise<"cancelled" | "notCancellable"> {
   if (!CANCELLABLE_RUN_STATUSES.has(run.status)) return "notCancellable";
 
-  if (!(await deps.markCancelled(run.id))) return "notCancellable";
+  const cancelled = await deps.markCancelled(run.id);
+  if (!cancelled) return "notCancellable";
 
   // The run is cancelled either way: a resume cannot claim a cancelled run,
   // so the saved state is only cleaned up early
-  if (run.waitingStepId) {
-    try {
-      await deps.clearCheckpoint(run.id, run.waitingStepId);
-    } catch (err) {
-      logger.warn("Failed to clear a cancelled run's saved state", {
-        runId: run.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
+  const { waitingStepId } = cancelled;
+  if (waitingStepId) {
+    const cleanups = await Promise.allSettled([
+      deps.closeWaitingStep(run.id, waitingStepId, CANCELLED_STEP_ERROR),
+      deps.clearCheckpoint(run.id, waitingStepId),
+    ]);
+    for (const cleanup of cleanups) {
+      if (cleanup.status === "rejected") {
+        logger.warn("Failed to clean up a cancelled run's wait", {
+          runId: run.id,
+          error:
+            cleanup.reason instanceof Error
+              ? cleanup.reason.message
+              : String(cleanup.reason),
+        });
+      }
     }
   }
 

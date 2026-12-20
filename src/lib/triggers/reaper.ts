@@ -7,7 +7,7 @@
  * collect's deadline or their saved state is gone (see `lib/workflows/waitingRuns`)
  */
 
-import { and, inArray, lte } from "drizzle-orm";
+import { and, inArray, lte, sql } from "drizzle-orm";
 
 import {
   acquireReaperLock,
@@ -53,6 +53,10 @@ async function reapStaleRuns(): Promise<void> {
   try {
     const threshold = new Date(Date.now() - STALE_RUN_THRESHOLD_MS);
 
+    // A run resumed from a collect step keeps its first start; its wait ended
+    // at `waiting_until`, so it is timed from there, not from before the wait
+    const runningSince = sql`coalesce(${workflowRunTable.waitingUntil}, ${workflowRunTable.startedAt})`;
+
     const staleRuns = await db
       .update(workflowRunTable)
       .set({
@@ -63,7 +67,7 @@ async function reapStaleRuns(): Promise<void> {
       .where(
         and(
           inArray(workflowRunTable.status, ["running", "pending"]),
-          lte(workflowRunTable.startedAt, threshold.toISOString()),
+          lte(runningSince, threshold.toISOString()),
         ),
       )
       .returning({ id: workflowRunTable.id });
