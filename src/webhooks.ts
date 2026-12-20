@@ -13,6 +13,7 @@ import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
+import { hasEmailTrigger } from "lib/email/emailTriggerWorkflows";
 import { selectEmailWorkflows } from "lib/email/inboundRouting";
 import { entitlementsWebhook } from "lib/entitlements";
 import { reserveExecutions } from "lib/entitlements/enforce";
@@ -977,10 +978,12 @@ const emailWebhook = new Elysia().post(
         data: emailData,
       });
 
-      // Every workspace's workflows, paused ones included, since a paused
-      // workflow still claims its address. selectEmailWorkflows keeps only
-      // active ones whose trigger names a recipient no other workspace claims
+      // Every workspace's email-triggered workflows, paused ones included,
+      // since a paused workflow still claims its address. selectEmailWorkflows
+      // keeps only active ones whose trigger names a recipient no other
+      // workspace claims
       const workflows = await db.query.workflowTable.findMany({
+        where: hasEmailTrigger,
         columns: {
           id: true,
           organizationId: true,
