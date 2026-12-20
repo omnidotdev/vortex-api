@@ -57,6 +57,13 @@
       "when": 1797362135928,
       "tag": "0007_giant_ma_gnuci",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797751591858,
+      "tag": "0008_warm_masked_marvel",
+      "breakpoints": true
     }
   ]
 }

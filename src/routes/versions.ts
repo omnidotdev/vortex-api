@@ -10,6 +10,7 @@ import { userTable, workflowTable, workflowVersionTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { assertUnderLimit, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { invalidDurationError } from "lib/validation/durations";
 import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import saveWorkflowVersion from "lib/workflows/versioning";
@@ -233,6 +234,11 @@ const versionsRoutes = new Elysia({ prefix: "/workflows" })
         PLATFORM_ORG_ID,
       );
       if (pluginError) return status(403, { error: pluginError });
+
+      const durationError = invalidDurationError(
+        targetVersionRecord.definition,
+      );
+      if (durationError) return status(400, { error: durationError });
 
       // Enforce MAX_WORKFLOWS plan limit. Reverting can resurrect a
       // soft-deleted workflow, which would push the org over its limit

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import Valkey from "iovalkey";
 
@@ -14,6 +14,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import authorize from "lib/warden/authorize";
+import { cancelRun } from "lib/workflows/waitingRuns";
 
 const OMNI_CLAIMS_ORGANIZATIONS =
   "https://manifold.omni.dev/@omni/claims/organizations";
@@ -480,7 +481,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
   )
 
   /**
-   * Cancel a running or pending workflow run.
+   * Cancel a running, pending, or waiting workflow run.
    * POST /api/v1/runs/:runId/cancel
    *
    * Marks the run as cancelled and publishes a cancellation event
@@ -532,17 +533,13 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
         return status(404, { error: "Run not found" });
       }
 
-      if (run.status !== "running" && run.status !== "pending") {
+      // A waiting run's saved state is cleared too, so a late resume does
+      // nothing
+      if ((await cancelRun(run)) !== "cancelled") {
         return status(400, {
-          error: "Only running or pending runs can be cancelled",
+          error: "Only running, pending, or waiting runs can be cancelled",
         });
       }
-
-      // Update run status to cancelled
-      await db
-        .update(workflowRunTable)
-        .set({ status: "cancelled", completedAt: sql`now()` })
-        .where(eq(workflowRunTable.id, runId));
 
       // Publish cancellation event via Redis for real-time listeners
       if (cacheClient?.status === "ready") {
