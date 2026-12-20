@@ -8,12 +8,17 @@ import seedEventSubscriptions, {
   fractalSubscriptions,
   keystoneSubscriptions,
   runaSubscriptions,
+  synapseAiSamplesSubscriptions,
   vortexSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
 
 describe("retired event subscriptions", () => {
   test("the legacy aether-idp user.* subscription is retired", () => {
     expect(RETIRED_SUBSCRIPTIONS).toContain("aether-idp");
+  });
+
+  test("Facet's own consent delivery is retired, since Facet keeps no AI samples", () => {
+    expect(RETIRED_SUBSCRIPTIONS).toContain("facet-platform-consent");
   });
 
   test("a retired name is never one the seed still creates", () => {
@@ -24,6 +29,10 @@ describe("retired event subscriptions", () => {
       ...arborSubscriptions({ apiUrl: "https://ar", secret: "s" }),
       ...runaSubscriptions({ apiUrl: "https://r", secret: "s" }),
       ...vortexSubscriptions({ apiUrl: "https://v", secret: "s" }),
+      ...synapseAiSamplesSubscriptions({
+        gatewayUrl: "https://g",
+        secret: "s",
+      }),
     ].map((sub) => sub.name);
 
     for (const name of RETIRED_SUBSCRIPTIONS) {

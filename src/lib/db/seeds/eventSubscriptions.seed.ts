@@ -20,12 +20,10 @@ import {
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
   CONSENT_SOURCES_WEBHOOK_SECRET,
-  CONSENT_WEBHOOK_SECRET,
   CRYSTAL_API_URL,
   CRYSTAL_IDP_WEBHOOK_SECRET,
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
-  FACET_API_URL,
   FRACTAL_API_URL,
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
@@ -263,29 +261,6 @@ const heraldVerificationSubscription = () => ({
 });
 
 /**
- * Deliver platform consent changes to Facet, which erases a user's stored AI
- * training samples when they withdraw consent on any surface (e.g. the account
- * hub). omni-api is the authoritative ledger and the producer (source
- * omni.platform); Facet keys its data on the same identity-provider subject.
- * Signed with CONSENT_WEBHOOK_SECRET, which must equal Facet's
- * CONSENT_WEBHOOK_SECRET. payloadMode "envelope" so Facet reads the CloudEvents
- * type/subject/data directly. Kept until facet-api keeps no samples of its own
- * (facet-api#81); the follow-up that retires it merges after that is live
- */
-const facetConsentSubscription = () => ({
-  name: "facet-platform-consent",
-  description:
-    "Deliver platform.consent.changed to Facet for AI-training sample erasure on withdrawal",
-  sourcePattern: "omni.platform",
-  typePattern: "platform.consent.changed",
-  targetUrl: `${FACET_API_URL}/webhooks/consent`,
-  hmacSecret: CONSENT_WEBHOOK_SECRET as string,
-  signatureHeader: "x-vortex-signature",
-  payloadMode: "envelope",
-  transform: null,
-});
-
-/**
  * Deliver what the Synapse AI gateway needs to erase a person's opt-in AI
  * training samples: `platform.consent.changed` (the gateway acts on an
  * `ai_training` withdrawal, "Help improve Omni's AI" turned off on any surface)
@@ -293,9 +268,9 @@ const facetConsentSubscription = () => ({
  * ledger (source omni.platform). Both go to the gateway's
  * /webhooks/ai-samples, signed with AI_SAMPLES_WEBHOOK_SECRET, which must equal
  * the gateway's. Envelope mode so it reads the CloudEvents type and data
- * directly. Runs beside facet-platform-consent until Facet keeps no samples of
- * its own. Both retry for hours (`ERASURE_RETRY_POLICY`), so a gateway restart
- * does not lose an erasure
+ * directly. Replaces facet-platform-consent: Facet keeps no samples of its own.
+ * Both retry for hours (`ERASURE_RETRY_POLICY`), so a gateway restart does not
+ * lose an erasure
  */
 export const synapseAiSamplesSubscriptions = ({
   gatewayUrl,
@@ -1760,14 +1735,6 @@ const buildSubscriptions = () => {
     );
   }
 
-  if (FACET_API_URL && CONSENT_WEBHOOK_SECRET) {
-    subscriptions.push(facetConsentSubscription());
-  } else {
-    console.warn(
-      "FACET_API_URL / CONSENT_WEBHOOK_SECRET not set, Facet consent-withdrawal erasure delivery disabled",
-    );
-  }
-
   if (SYNAPSE_GATEWAY_URL && AI_SAMPLES_WEBHOOK_SECRET) {
     subscriptions.push(
       ...synapseAiSamplesSubscriptions({
@@ -2125,9 +2092,15 @@ export const upsertSeededSubscription = async (
  * retiring one is a reviewed change here rather than a manual DB edit.
  * `aether-idp` (gatekeeper.user.* to Aether, registered 2026-08) provisioned a
  * user-entity billing account on every sign-up, which no product bills any
- * more, and doubled user.deleted, which aether-idp-user-deleted delivers
+ * more, and doubled user.deleted, which aether-idp-user-deleted delivers.
+ * `facet-platform-consent` (platform.consent.changed to Facet) erased Facet's
+ * own AI training samples; Facet keeps none now, and the Synapse gateway
+ * erases them instead (synapse-ai-samples-consent)
  */
-export const RETIRED_SUBSCRIPTIONS: readonly string[] = ["aether-idp"];
+export const RETIRED_SUBSCRIPTIONS: readonly string[] = [
+  "aether-idp",
+  "facet-platform-consent",
+];
 
 /**
  * Seed system event subscriptions for the platform organization.
