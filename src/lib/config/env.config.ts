@@ -75,13 +75,6 @@ const FRACTAL_OPERATOR_WEBHOOK_SECRET =
 // must be set for the subscription to be seeded
 const HERALD_API_URL = process.env.HERALD_API_URL;
 const VERIFICATION_WEBHOOK_SECRET = process.env.VERIFICATION_WEBHOOK_SECRET;
-// Facet consent erasure: Vortex delivers platform.consent.changed to Facet's
-// webhook so a consent withdrawal on any surface erases the user's stored
-// samples. HMAC-signed, so both the URL and the secret must be set for the
-// subscription to be seeded. Retired once facet-api keeps no samples of its own
-// (facet-api#81), in a follow-up that merges after it is live
-const FACET_API_URL = process.env.FACET_API_URL;
-const CONSENT_WEBHOOK_SECRET = process.env.CONSENT_WEBHOOK_SECRET;
 // AI training sample erasure: Vortex delivers platform.consent.changed and
 // gatekeeper.user.deleted to the Synapse gateway's /webhooks/ai-samples, so
 // turning off "Help improve Omni's AI" or deleting the account erases the
@@ -458,10 +451,8 @@ export {
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
-  // Facet consent erasure delivery
   // omni-api marketing consent source delivery
   CONSENT_SOURCES_WEBHOOK_SECRET,
-  CONSENT_WEBHOOK_SECRET,
   CORS_ALLOWED_ORIGINS,
   CRYSTAL_API_URL,
   CRYSTAL_IDP_WEBHOOK_SECRET,
@@ -476,8 +467,6 @@ export {
   // Eyrie account-deletion delivery
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
-  // Facet consent erasure delivery
-  FACET_API_URL,
   FRACTAL_API_URL,
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
