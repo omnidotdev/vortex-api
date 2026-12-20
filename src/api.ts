@@ -26,6 +26,7 @@ import {
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
 import oauthRoutes from "lib/oauth/routes";
+import { invalidDurationError } from "lib/validation/durations";
 import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import authzRoutes from "routes/authz";
@@ -534,6 +535,9 @@ const api = new Elysia({ prefix: "/api/v1" })
       );
       if (pluginError) return status(403, { error: pluginError });
 
+      const durationError = invalidDurationError(body.definition);
+      if (durationError) return status(400, { error: durationError });
+
       // Verify Warden authorization (member required for create/update)
       if (authInfo.userId) {
         const allowed = await authorize(
@@ -701,6 +705,9 @@ const api = new Elysia({ prefix: "/api/v1" })
         PLATFORM_ORG_ID,
       );
       if (pluginError) return status(403, { error: pluginError });
+
+      const durationError = invalidDurationError(workflow.definition);
+      if (durationError) return status(400, { error: durationError });
 
       // Enforce workflow plan limit
       const [cloneLimit, existingForClone] = await Promise.all([

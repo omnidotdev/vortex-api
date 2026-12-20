@@ -6,6 +6,7 @@ import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { assertUnderLimit, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import { validateWorkflowDurations } from "lib/validation/durations";
 import { validateWorkflowPlugins } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import hasWorkflowGrant from "lib/warden/workflowGrant";
@@ -84,6 +85,7 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
       authorize,
       canMutateWorkflow,
       validateWorkflowPlugins,
+      validateWorkflowDurations,
       PLATFORM_ORG_ID,
     ): PlanWrapperFn =>
       (plan, _, fieldArgs) => {
@@ -124,6 +126,7 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
                 input.definition,
                 PLATFORM_ORG_ID,
               );
+              validateWorkflowDurations(input.definition);
             } else {
               // Delete: org admin OR an editor grant on this specific workflow
               const workflow = await db.query.workflowTable.findFirst({
@@ -155,6 +158,7 @@ const validatePermissions = (propName: string, scope: MutationScope) =>
       authorize,
       canMutateWorkflow,
       validateWorkflowPlugins,
+      validateWorkflowDurations,
       PLATFORM_ORG_ID,
     ],
   );
@@ -173,6 +177,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       logger,
       canMutateWorkflow,
       validateWorkflowPlugins,
+      validateWorkflowDurations,
       PLATFORM_ORG_ID,
     ): PlanWrapperFn =>
       (plan, _, fieldArgs) => {
@@ -207,6 +212,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
                 patch.definition,
                 PLATFORM_ORG_ID,
               );
+              validateWorkflowDurations(patch.definition);
             }
 
             // Auto-save version snapshot when definition changes
@@ -242,6 +248,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       logger,
       canMutateWorkflow,
       validateWorkflowPlugins,
+      validateWorkflowDurations,
       PLATFORM_ORG_ID,
     ],
   );
