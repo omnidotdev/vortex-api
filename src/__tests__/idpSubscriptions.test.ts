@@ -105,7 +105,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Fractal gets workspace deletions and updates, and member removals and role changes", () => {
+  test("Fractal gets workspace and account deletions, workspace updates, and member removals and role changes", () => {
     const subs = fractalSubscriptions({
       apiUrl: "https://api.fractal.omni.dev",
       secret: "f-secret",
@@ -114,6 +114,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     expect(subs.map((sub) => [sub.name, sub.typePattern])).toEqual([
       ["fractal-idp-organization-deleted", "gatekeeper.organization.deleted"],
       ["fractal-idp-member-removed", "gatekeeper.member.removed"],
+      ["fractal-idp-user-deleted", "gatekeeper.user.deleted"],
       ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
       ["fractal-idp-organization-updated", "gatekeeper.organization.updated"],
     ]);
