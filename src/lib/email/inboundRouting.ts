@@ -44,73 +44,150 @@ interface EmailTrigger {
 }
 
 /**
- * Pull a bare, lowercased address out of one mailbox, such as `user@host`,
- * `Name <user@host>`, `"Doe, Jane" <user@host>` or `user@host (Name)`. Quoted
- * display names and comments are dropped first, so an address-like display
- * name is never mistaken for the address
+ * Longest address header (`From`, `To`, all entries together) that is parsed.
+ * Real headers are far shorter; a longer one yields no addresses at all, since
+ * a truncated list could end in a cut-off, wrong address
  */
-const normalizeAddress = (raw: string): string | null => {
-  const stripped = raw
-    .replace(/"(?:[^"\\]|\\.)*"/g, " ")
-    .replace(/\([^()]*\)/g, " ");
-  const bracketed = stripped.match(/<([^<>]+)>/);
-  const address = (bracketed?.[1] ?? stripped).trim().toLowerCase();
-  return /^[^\s@<>"(),]+@[^\s@<>"(),]+$/.test(address) ? address : null;
+export const MAX_ADDRESS_HEADER_LENGTH = 8 * 1024;
+
+/** A bare address: no whitespace and none of the characters that delimit one */
+const BARE_ADDRESS = /^[^\s@<>"(),:;\\]+@[^\s@<>"(),:;\\]+$/;
+
+/** Lowercase a candidate address, or drop it when it is not a bare address */
+const toAddress = (candidate: string): string | null => {
+  const address = candidate.trim().toLowerCase();
+  return BARE_ADDRESS.test(address) ? address : null;
 };
 
 /**
- * Split an address list on the commas that separate mailboxes, leaving commas
- * inside quoted display names, comments and angle brackets alone
+ * Read the mailboxes of one address list in a single pass, with no
+ * backtracking. Handles `user@host`, `Name <user@host>`, `"Doe, Jane"
+ * <user@host>`, `user@host (Name (nested))` and group syntax (`Team: a@x,
+ * b@x;`). Quoted display names and comments never count as the address.
+ *
+ * With `lenient`, quotes and comments are ordinary characters. That pass is
+ * used for the rest of a list after an unclosed `"` or `(`, so one bad mailbox
+ * cannot swallow the mailboxes after it. An unclosed `<` ends at the next `,`
+ * or `;`, and its mailbox is dropped
  */
-const splitAddressList = (list: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuotes = false;
-  let escaped = false;
-  let commentDepth = 0;
-  let angleDepth = 0;
+const scanAddressList = (
+  list: string,
+  lenient: boolean,
+): { addresses: string[]; resumeAt: number | null } => {
+  const addresses: string[] = [];
 
-  for (const char of list) {
+  // Text of the current mailbox outside quotes, comments and angle brackets
+  let bare = "";
+  // Content of the current mailbox's angle brackets, once closed
+  let angle: string | null = null;
+  let angleCount = 0;
+  let angleBuffer = "";
+  let inAngle = false;
+  let inQuotes = false;
+  let commentDepth = 0;
+  let escaped = false;
+  // Where the current mailbox began, to resume from after an unclosed `"`/`(`
+  let mailboxStart = 0;
+
+  const endMailbox = (next: number) => {
+    // An unclosed `<` or more than one angle-addr is malformed
+    const candidate = inAngle || angleCount > 1 ? null : (angle ?? bare);
+    const address = candidate === null ? null : toAddress(candidate);
+    if (address) addresses.push(address);
+
+    bare = "";
+    angle = null;
+    angleCount = 0;
+    angleBuffer = "";
+    inAngle = false;
+    mailboxStart = next;
+  };
+
+  for (let i = 0; i < list.length; i++) {
+    const char = list.charAt(i);
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+
     if (inQuotes) {
-      current += char;
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
+      if (char === "\\") escaped = true;
       else if (char === '"') inQuotes = false;
       continue;
     }
 
-    if (char === "," && commentDepth === 0 && angleDepth === 0) {
-      parts.push(current);
-      current = "";
+    if (commentDepth > 0) {
+      if (char === "\\") escaped = true;
+      else if (char === "(") commentDepth++;
+      else if (char === ")") commentDepth--;
       continue;
     }
 
-    if (char === '"') inQuotes = true;
-    else if (char === "(") commentDepth++;
-    else if (char === ")" && commentDepth > 0) commentDepth--;
-    else if (char === "<") angleDepth++;
-    else if (char === ">" && angleDepth > 0) angleDepth--;
+    if (char === "," || char === ";") {
+      endMailbox(i + 1);
+      continue;
+    }
 
-    current += char;
+    if (inAngle) {
+      if (char === ">") {
+        inAngle = false;
+        angle = angleBuffer;
+      } else {
+        angleBuffer += char;
+      }
+      continue;
+    }
+
+    if (!lenient && char === '"') {
+      inQuotes = true;
+      bare += " ";
+    } else if (!lenient && char === "(") {
+      commentDepth = 1;
+      bare += " ";
+    } else if (char === "<") {
+      inAngle = true;
+      angleCount++;
+      angleBuffer = "";
+    } else if (char === ":") {
+      // Group syntax: what came before the colon is the group's name
+      bare = "";
+    } else {
+      bare += char;
+    }
   }
 
-  parts.push(current);
+  if (inQuotes || commentDepth > 0)
+    return { addresses, resumeAt: mailboxStart };
 
-  return parts;
+  endMailbox(list.length);
+
+  return { addresses, resumeAt: null };
+};
+
+/** Every address in one address list, recovering from an unclosed `"`/`(` */
+const parseAddressList = (list: string): string[] => {
+  const strict = scanAddressList(list, false);
+  if (strict.resumeAt === null) return strict.addresses;
+
+  // At most two passes, so parsing stays linear in the header length
+  return [
+    ...strict.addresses,
+    ...scanAddressList(list.slice(strict.resumeAt), true).addresses,
+  ];
 };
 
 /**
  * Every address in an address header (`From`, `To`), normalized. Accepts one
- * header value, a comma-separated list, or an array of either
+ * header value, a comma-separated list, or an array of either. A header longer
+ * than {@link MAX_ADDRESS_HEADER_LENGTH} yields no addresses
  */
 export const parseAddresses = (header: string | string[]): string[] => {
-  const parts = (Array.isArray(header) ? header : [header]).flatMap((entry) =>
-    splitAddressList(String(entry)),
-  );
-  const addresses = parts
-    .map(normalizeAddress)
-    .filter((address): address is string => address !== null);
-  return [...new Set(addresses)];
+  const entries = (Array.isArray(header) ? header : [header]).map(String);
+  const length = entries.reduce((total, entry) => total + entry.length, 0);
+  if (length > MAX_ADDRESS_HEADER_LENGTH) return [];
+
+  return [...new Set(entries.flatMap(parseAddressList))];
 };
 
 /**
@@ -137,8 +214,10 @@ const readEmailTrigger = (definition: unknown): EmailTrigger | null => {
   if (trigger?.type !== "email") return null;
 
   const rawAddress = trigger.config?.address ?? trigger.address;
-  const address =
-    typeof rawAddress === "string" ? normalizeAddress(rawAddress) : null;
+  // A trigger names exactly one address; anything else never matches
+  const parsed =
+    typeof rawAddress === "string" ? parseAddresses(rawAddress) : [];
+  const address = parsed.length === 1 ? (parsed[0] ?? null) : null;
 
   return {
     address,
@@ -146,12 +225,53 @@ const readEmailTrigger = (definition: unknown): EmailTrigger | null => {
   };
 };
 
-/** Case-insensitive glob match where `*` matches any run of characters */
-const globMatches = (pattern: string, value: string): boolean =>
-  new RegExp(
-    `^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-    "i",
-  ).test(value);
+/** Longest `from`/`subject` filter pattern that can match anything */
+export const MAX_FILTER_PATTERN_LENGTH = 256;
+
+/** Longest value (a subject or an address) a filter is matched against */
+export const MAX_FILTER_VALUE_LENGTH = 4 * 1024;
+
+/**
+ * Case-insensitive glob match where `*` matches any run of characters. Runs in
+ * O(pattern x value) time with no regex, and both lengths are capped, so
+ * neither a tenant's pattern nor a sender's header can make it backtrack. An
+ * over-long pattern or value matches nothing
+ */
+const globMatches = (rawPattern: string, rawValue: string): boolean => {
+  if (
+    rawPattern.length > MAX_FILTER_PATTERN_LENGTH ||
+    rawValue.length > MAX_FILTER_VALUE_LENGTH
+  )
+    return false;
+
+  const pattern = rawPattern.toLowerCase();
+  const value = rawValue.toLowerCase();
+
+  let p = 0;
+  let v = 0;
+  // Last `*` seen in the pattern, and the value position it was tried from
+  let star = -1;
+  let starValue = 0;
+
+  while (v < value.length) {
+    if (p < pattern.length && pattern[p] === "*") {
+      star = p++;
+      starValue = v;
+    } else if (p < pattern.length && pattern[p] === value[v]) {
+      p++;
+      v++;
+    } else if (star !== -1) {
+      p = star + 1;
+      v = ++starValue;
+    } else {
+      return false;
+    }
+  }
+
+  while (p < pattern.length && pattern[p] === "*") p++;
+
+  return p === pattern.length;
+};
 
 /**
  * Whether a `from` filter matches the sender. The pattern is matched against
@@ -199,9 +319,19 @@ export const selectEmailWorkflows = <W extends EmailRoutableWorkflow>(
     .filter(({ trigger }) => !contested.includes(trigger.address as string))
     .filter(({ trigger }) => {
       const { filters } = trigger;
-      if (filters?.from && !senderMatches(filters.from, email.from))
+      // Filters come from stored JSON, so a non-string filter matches nothing
+      const from: unknown = filters?.from;
+      const subject: unknown = filters?.subject;
+      if (
+        from &&
+        (typeof from !== "string" || !senderMatches(from, email.from))
+      )
         return false;
-      if (filters?.subject && !globMatches(filters.subject, email.subject))
+      if (
+        subject &&
+        (typeof subject !== "string" ||
+          !globMatches(subject, String(email.subject)))
+      )
         return false;
       return true;
     })
