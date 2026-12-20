@@ -297,8 +297,8 @@ const heraldMarketingConsentSubscription = () => ({
  *   the person has no `marketing_email` record yet
  * - `gatekeeper.user.deleted` withdraws every consent purpose for the deleted
  *   account (source `account_deletion`), and each withdrawal omni-api
- *   announces makes the products erase what they kept under it (Facet its AI
- *   improvement samples)
+ *   announces makes the products erase what they kept under it (the Synapse
+ *   gateway, which also erases on the deletion itself, its AI training samples)
  * - `herald.contact.unsubscribed` carries an email unsubscribe; omni-api
  *   records an `email_unsubscribe` withdrawal only for the Omni marketing
  *   tenant and audience
