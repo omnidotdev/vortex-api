@@ -254,6 +254,20 @@ describe.skipIf(!databaseAvailable)("cross-tenant references", () => {
       })
       .returning({ id: integrationTable.id });
     ids.attackerIntegration = attackerIntegration!.id;
+
+    // Rows already linked across tenants, as written before the guard
+    await db.insert(integrationTable).values({
+      organizationId: ORG_ATTACKER,
+      type: `linked-${randomUUID()}`,
+      name: "linked integration",
+      mcpServerId: ids.victimMcpServer,
+    });
+    await db.insert(workflowTable).values({
+      organizationId: ORG_ATTACKER,
+      name: "credited to the victim",
+      definition: {},
+      createdBy: victimUserId,
+    });
   });
 
   afterAll(async () => {
@@ -359,6 +373,43 @@ describe.skipIf(!databaseAvailable)("cross-tenant references", () => {
   });
 
   describe("reads through relations", () => {
+    test("an integration linked to another organization's MCP server reads it as null", async () => {
+      const result = await execute(
+        "{ integrations { nodes { mcpServerId mcpServer { rowId name } } } }",
+      );
+
+      expect(result.errors).toBeUndefined();
+      const nodes = (
+        result.data as {
+          integrations: {
+            nodes: { mcpServerId: string | null; mcpServer: unknown }[];
+          };
+        }
+      ).integrations.nodes;
+      const linked = nodes.find(
+        (node) => node.mcpServerId === ids.victimMcpServer,
+      );
+      expect(linked).toBeDefined();
+      expect(linked?.mcpServer).toBeNull();
+      expect(JSON.stringify(result)).not.toContain("victim mcp");
+    });
+
+    test("a user outside the caller's organizations reads as null", async () => {
+      const result = await execute(
+        "{ workflows { nodes { name user { email } } } }",
+      );
+
+      expect(result.errors).toBeUndefined();
+      expectNoVictimData(result);
+      const credited = (
+        result.data as {
+          workflows: { nodes: { name: string; user: unknown }[] };
+        }
+      ).workflows.nodes.find((node) => node.name === "credited to the victim");
+      expect(credited).toBeDefined();
+      expect(credited?.user).toBeNull();
+    });
+
     test("a rule linked to another organization's workflow reads it as null", async () => {
       const result = await execute(`{
         eventRoutingRules { nodes { rowId workflow { rowId name webhookSecret } } }
@@ -404,7 +455,7 @@ describe.skipIf(!databaseAvailable)("cross-tenant references", () => {
       expect(
         (result.data as { workflows: { totalCount: number } }).workflows
           .totalCount,
-      ).toBe(1);
+      ).toBe(2);
     });
   });
 

@@ -103,17 +103,27 @@ const assertReferencesInOrganization = async (
   }
 };
 
+/**
+ * Whether the caller belongs to `organizationId`. The guard only answers for
+ * the caller's own organizations; any other write is refused by the entity
+ * authorization plugin, so the guard never reveals another tenant's rows
+ */
+const isMember = (organizationIds: unknown, organizationId: string) =>
+  Array.isArray(organizationIds) && organizationIds.includes(organizationId);
+
 /** Guard a create mutation: references must belong to the new row's org */
 const guardCreate =
   (rule: ReferenceRule): PlanWrapperFn =>
   (plan, _, fieldArgs) => {
     const $row = fieldArgs.getRaw(["input", rule.inputField]);
     const $db = context().get("db");
+    const $organizationIds = context().get("organizationIds");
 
-    sideEffect([$row, $db], async ([row, db]) => {
+    sideEffect([$row, $db, $organizationIds], async ([row, db, orgIds]) => {
       const values = row as Record<string, unknown> | null;
       const organizationId = values?.organizationId;
       if (typeof organizationId !== "string") return;
+      if (!isMember(orgIds, organizationId)) return;
 
       await assertReferencesInOrganization(
         db,
@@ -133,25 +143,30 @@ const guardUpdate =
     const $rowId = fieldArgs.getRaw(["input", "rowId"]);
     const $patch = fieldArgs.getRaw(["input", "patch"]);
     const $db = context().get("db");
+    const $organizationIds = context().get("organizationIds");
 
-    sideEffect([$rowId, $patch, $db], async ([rowId, patch, db]) => {
-      const values = patch as Record<string, unknown> | null;
-      const touchesReference = Object.keys(rule.references).some(
-        (field) => values?.[field] !== undefined && values?.[field] !== null,
-      );
-      if (!touchesReference || typeof rowId !== "string") return;
+    sideEffect(
+      [$rowId, $patch, $db, $organizationIds],
+      async ([rowId, patch, db, orgIds]) => {
+        const values = patch as Record<string, unknown> | null;
+        const touchesReference = Object.keys(rule.references).some(
+          (field) => values?.[field] !== undefined && values?.[field] !== null,
+        );
+        if (!touchesReference || typeof rowId !== "string") return;
 
-      const organizationId = await organizationOf(db, rule.table, rowId);
-      // A missing row is the entity authorization plugin's "not found"
-      if (!organizationId) return;
+        const organizationId = await organizationOf(db, rule.table, rowId);
+        // A missing row, or another tenant's, is the entity authorization
+        // plugin's refusal
+        if (!organizationId || !isMember(orgIds, organizationId)) return;
 
-      await assertReferencesInOrganization(
-        db,
-        rule.references,
-        values,
-        organizationId,
-      );
-    });
+        await assertReferencesInOrganization(
+          db,
+          rule.references,
+          values,
+          organizationId,
+        );
+      },
+    );
 
     return plan();
   };

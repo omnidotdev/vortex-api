@@ -191,6 +191,31 @@ describe("GraphQL schema surface", () => {
     }
   });
 
+  test("no list is ordered by a relation's aggregates", () => {
+    // `INTEGRATIONS_BY_DEFINITION_ID_COUNT_DESC` would count other tenants'
+    // rows from a shared catalog, and cursors carry the sort values
+    for (const type of Object.values(schema.getTypeMap())) {
+      if (!type.name.endsWith("OrderBy")) continue;
+
+      const values =
+        (type as { getValues?: () => { name: string }[] }).getValues?.() ?? [];
+      for (const { name } of values) {
+        expect(name).not.toMatch(/_BY_.*_(COUNT|SUM|MIN|MAX|AVERAGE)/);
+        expect(name).not.toMatch(/^[A-Z_]+S_(COUNT|DISTINCT_COUNT)_/);
+      }
+    }
+  });
+
+  test("event schema version links are reference checked", () => {
+    // Not a foreign key, so the walk below cannot see it
+    expect(
+      GUARDED_REFERENCE_FIELDS.EventSchemaInput?.has("previousVersionId"),
+    ).toBe(true);
+    expect(
+      GUARDED_REFERENCE_FIELDS.EventSchemaPatch?.has("previousVersionId"),
+    ).toBe(true);
+  });
+
   test("webhook secrets cannot be filtered, matched, sorted or aggregated", () => {
     for (const type of [
       "WorkflowFilter",

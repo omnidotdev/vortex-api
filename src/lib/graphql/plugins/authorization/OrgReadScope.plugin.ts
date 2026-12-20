@@ -177,7 +177,9 @@ const OrgReadScopePlugin: GraphileConfig.Plugin = {
  * release of the connection filter plugin ignores its
  * `connectionFilterRelations` option, so the behavior is removed here. Filters
  * on a row's own columns are unaffected, and vortex-app filters through no
- * relation
+ * relation. Ordering by a relation's aggregates (`orderBy:
+ * INTEGRATIONS_BY_DEFINITION_ID_COUNT_DESC`) builds the same kind of unscoped
+ * subquery, and cursors carry the sort values, so it is removed too
  */
 export const NoRelationFiltersPlugin: GraphileConfig.Plugin = {
   name: "NoRelationFiltersPlugin",
@@ -189,7 +191,12 @@ export const NoRelationFiltersPlugin: GraphileConfig.Plugin = {
         // `filterBy` the connection filter plugin adds to each relation
         override: {
           provides: ["NoRelationFiltersPlugin"],
-          callback: (behavior) => [behavior, "-filterBy"],
+          callback: (behavior) => [
+            behavior,
+            "-filterBy",
+            // Declared by pg-aggregates, whose behavior types are not loaded here
+            "-manyRelation:aggregates:orderBy" as GraphileBuild.BehaviorString,
+          ],
         },
       },
     },
