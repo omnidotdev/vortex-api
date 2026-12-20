@@ -1,10 +1,8 @@
 /**
  * Prepare an OAuth authorization URL for connecting an integration.
  *
- * Shared by `GET /:provider/authorize` (API-key clients, which follow the
- * redirect) and `POST /:provider/authorize-url` (the browser app, which sends
- * its session in the Authorization header and then navigates to the returned
- * provider URL). Both run the same checks in the same order
+ * Used by `POST /:provider/authorize-url`: the browser app sends its session
+ * in the Authorization header, then navigates to the returned provider URL
  */
 
 import { eq } from "drizzle-orm";

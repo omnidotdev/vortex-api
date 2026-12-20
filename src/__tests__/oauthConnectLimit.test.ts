@@ -87,23 +87,20 @@ describe("OAuth routes", () => {
     expect(src).not.toContain("sso_enabled");
   });
 
-  it("run the shared connect checks on both authorization entry points", async () => {
+  it("run the shared connect checks on the authorization entry point", async () => {
     const src = await source();
 
-    const redirectRoute = section(
-      src,
-      '"/:provider/authorize"',
-      '"/:provider/authorize-url"',
-    );
     const urlRoute = section(
       src,
       '"/:provider/authorize-url"',
       '"/:provider/callback"',
     );
 
-    expect(redirectRoute).toContain("prepareAuthorizationUrl(");
     expect(urlRoute).toContain("prepareAuthorizationUrl(");
     expect(urlRoute).toContain("{ url: result.url }");
+    // The redirecting GET entry point is gone (its browser binding could
+    // never reach the callback)
+    expect(src).not.toContain('"/:provider/authorize",');
   });
 
   it("re-check the connected-accounts limit in the callback before inserting", async () => {

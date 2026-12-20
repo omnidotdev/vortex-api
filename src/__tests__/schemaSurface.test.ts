@@ -286,6 +286,26 @@ describe("GraphQL schema surface", () => {
     }
   });
 
+  test("integration config cannot be filtered, matched, sorted or aggregated", () => {
+    for (const type of [
+      "IntegrationFilter",
+      "IntegrationCondition",
+      "IntegrationDistinctCountAggregates",
+    ]) {
+      expect(fieldsOf(type), type).not.toContain("config");
+    }
+    for (const type of ["IntegrationOrderBy", "IntegrationGroupBy"]) {
+      const values = (
+        schema.getType(type) as { getValues?: () => { name: string }[] }
+      )
+        ?.getValues?.()
+        .map((value) => value.name);
+      expect(values?.some((value) => /(^|_)CONFIG(_|$)/.test(value))).toBe(
+        false,
+      );
+    }
+  });
+
   test("MCP server credentials are writable but never read back", () => {
     for (const field of ["env", "headers"]) {
       for (const type of [

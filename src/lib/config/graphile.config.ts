@@ -20,6 +20,7 @@ import {
   ReferenceScopePlugin,
   WorkflowPlugin,
 } from "lib/graphql/plugins/authorization";
+import IntegrationConfigRedactionPlugin from "lib/graphql/plugins/encryption/IntegrationConfigRedaction.plugin";
 import IntegrationEncryptionPlugin from "lib/graphql/plugins/encryption/IntegrationEncryption.plugin";
 import PublishEventPlugin from "lib/graphql/plugins/publishEvent.plugin";
 import { DATABASE_URL, isDevEnv, isProdEnv } from "./env.config";
@@ -42,7 +43,10 @@ const authorizationPlugins = [
 ];
 
 /** Encryption plugins for sensitive data */
-const encryptionPlugins = [IntegrationEncryptionPlugin];
+const encryptionPlugins = [
+  IntegrationEncryptionPlugin,
+  IntegrationConfigRedactionPlugin,
+];
 
 /** Custom mutation plugins */
 const mutationPlugins = [PublishEventPlugin];
@@ -221,6 +225,16 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
   // An MCP server's environment and request headers carry its credentials.
   // Admins still set them on create and update, but nobody reads them back
   // through GraphQL (vortex-app never does)
+  // An integration's config holds its credentials. It resolves to an empty
+  // object (IntegrationConfigRedaction) and no filter, sort, grouping or
+  // aggregate may test it
+  {
+    kind: "attribute" as const,
+    match: "public.integration.config",
+    tags: {
+      behavior: ["-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
   {
     kind: "attribute" as const,
     match: "public.mcp_server.env",

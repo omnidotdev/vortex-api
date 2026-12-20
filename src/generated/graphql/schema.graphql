@@ -5462,9 +5462,6 @@ type IntegrationDistinctCountAggregates {
   """Distinct count of isEnabled across the matching connection"""
   isEnabled: BigInt
 
-  """Distinct count of config across the matching connection"""
-  config: BigInt
-
   """Distinct count of authMethod across the matching connection"""
   authMethod: BigInt
 
@@ -5489,7 +5486,6 @@ enum IntegrationGroupBy {
   TYPE
   NAME
   IS_ENABLED
-  CONFIG
   AUTH_METHOD
   OAUTH_STATUS
   OAUTH_CONNECTED_AT

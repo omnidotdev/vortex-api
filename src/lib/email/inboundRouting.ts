@@ -12,12 +12,15 @@
  * - a trigger only matches mail sent to its exact address (case-insensitive)
  * - an address named by triggers in more than one workspace belongs to none of
  *   them, so its mail is delivered nowhere rather than to every claimant
+ * - a paused workflow still claims its address, so pausing it never hands the
+ *   address to another workspace; only active workflows receive mail
  */
 
 /** The fields of a workflow this module reads */
 interface EmailRoutableWorkflow {
   organizationId: string;
   definition: unknown;
+  isActive: boolean;
 }
 
 /** The fields of an inbound email this module reads */
@@ -101,9 +104,10 @@ const globMatches = (pattern: string, value: string): boolean =>
 /**
  * Pick the workflows an inbound email is delivered to.
  *
- * `workflows` are the active workflows of every workspace. Ownership of an
- * address is decided before any sender or subject filter runs, so a filter
- * never changes which workspace an address belongs to
+ * `workflows` are the workflows of every workspace, active or paused.
+ * Ownership of an address is decided across all of them, and before any
+ * sender or subject filter runs, so neither pausing a workflow nor a filter
+ * changes which workspace an address belongs to
  */
 export const selectEmailWorkflows = <W extends EmailRoutableWorkflow>(
   workflows: W[],
@@ -122,7 +126,8 @@ export const selectEmailWorkflows = <W extends EmailRoutableWorkflow>(
     orgs.add(workflow.organizationId);
     claimants.set(trigger.address, orgs);
 
-    if (recipients.has(trigger.address)) candidates.push({ workflow, trigger });
+    if (workflow.isActive && recipients.has(trigger.address))
+      candidates.push({ workflow, trigger });
   }
 
   const contested = [...recipients].filter(

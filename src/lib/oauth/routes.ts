@@ -2,7 +2,6 @@
  * OAuth API Routes
  *
  * Provides endpoints for OAuth2 authorization flow:
- * - GET /api/v1/oauth/:provider/authorize - Start authorization (redirects)
  * - POST /api/v1/oauth/:provider/authorize-url - Start authorization (returns the provider URL)
  * - GET /api/v1/oauth/:provider/callback - Handle callback
  * - POST /api/v1/oauth/:provider/disconnect - Disconnect integration
@@ -42,7 +41,7 @@ const stateCookieOptions = (provider: string) => ({
   secure: isSecureCallbackUrl(getOAuthCallbackUrl(provider)),
 });
 
-/** Fields both authorization entry points accept */
+/** Fields the authorization entry point accepts */
 const authorizationInput = t.Object({
   organizationId: t.String(),
   definitionId: t.String(),
@@ -55,47 +54,15 @@ const authorizationInput = t.Object({
  */
 const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
   /**
-   * Start OAuth authorization flow.
-   * Redirects to provider's authorization page.
-   *
-   * GET /api/v1/oauth/:provider/authorize
-   */
-  .get(
-    "/:provider/authorize",
-    async ({ params, query, headers, redirect, set }) => {
-      const result = await prepareAuthorizationUrl({
-        authorization: headers.authorization,
-        provider: params.provider,
-        ...query,
-      });
-
-      if (!result.ok) {
-        set.status = result.status;
-        return { error: result.error };
-      }
-
-      // Bind the state to this browser, then redirect to provider
-      set.headers["set-cookie"] = buildStateCookie(
-        result.state,
-        stateCookieOptions(params.provider),
-      );
-      return redirect(result.url);
-    },
-    {
-      params: t.Object({
-        provider: t.String(),
-      }),
-      query: authorizationInput,
-    },
-  )
-
-  /**
-   * Build the provider authorization URL without redirecting.
+   * Start an authorization: build the provider authorization URL.
    *
    * Browsers cannot attach an Authorization header to a top-level navigation,
    * so the app calls this with its session, then navigates to the returned
    * provider URL itself. The caller's credentials stay in the header and never
-   * appear in a URL
+   * appear in a URL. The response also binds the flow to this browser (see
+   * `stateCookie`). There is no redirecting GET entry point: it could only be
+   * called with an API key, by a client that is not the browser finishing the
+   * flow, so its binding could never reach the callback
    *
    * POST /api/v1/oauth/:provider/authorize-url
    */

@@ -977,15 +977,16 @@ const emailWebhook = new Elysia().post(
         data: emailData,
       });
 
-      // Active workflows of every workspace; selectEmailWorkflows keeps only
-      // those whose trigger names a recipient address no other workspace claims
+      // Every workspace's workflows, paused ones included, since a paused
+      // workflow still claims its address. selectEmailWorkflows keeps only
+      // active ones whose trigger names a recipient no other workspace claims
       const workflows = await db.query.workflowTable.findMany({
-        where: eq(workflowTable.isActive, true),
         columns: {
           id: true,
           organizationId: true,
           definition: true,
           executor: true,
+          isActive: true,
         },
       });
 

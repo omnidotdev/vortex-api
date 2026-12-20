@@ -120,7 +120,17 @@ describe("authorization entry points", () => {
     "utf-8",
   );
 
-  it("bind the state to the browser on both entry points", () => {
-    expect(source.match(/buildStateCookie\(\s*result\.state/g)).toHaveLength(2);
+  it("binds the state to the browser when a flow starts", () => {
+    expect(source.match(/buildStateCookie\(\s*result\.state/g)).toHaveLength(1);
+  });
+
+  it("has no redirecting GET entry point the browser binding cannot follow", async () => {
+    const response = await oauthRoutes.handle(
+      new Request(
+        "http://localhost/api/v1/oauth/github/authorize?organizationId=o&definitionId=github",
+      ),
+    );
+
+    expect(response.status).toBe(404);
   });
 });

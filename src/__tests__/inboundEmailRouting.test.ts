@@ -16,6 +16,7 @@ interface TestWorkflow {
   id: string;
   organizationId: string;
   definition: unknown;
+  isActive: boolean;
 }
 
 const emailWorkflow = (
@@ -23,9 +24,11 @@ const emailWorkflow = (
   organizationId: string,
   config: Record<string, unknown>,
   triggerExtras: Record<string, unknown> = {},
+  isActive = true,
 ): TestWorkflow => ({
   id,
   organizationId,
+  isActive,
   definition: {
     steps: [
       {
@@ -92,6 +95,30 @@ describe("selectEmailWorkflows", () => {
 
     expect(ids(result.matched)).toEqual(["c"]);
     expect(result.contested).toEqual(["shared@inbound.test"]);
+  });
+
+  it("a paused workflow keeps its address claimed and receives nothing", () => {
+    const workflows = [
+      emailWorkflow(
+        "paused",
+        "org-a",
+        { address: "a@inbound.test" },
+        {},
+        false,
+      ),
+      emailWorkflow("b", "org-b", { address: "a@inbound.test" }),
+    ];
+
+    const result = selectEmailWorkflows(workflows, email("a@inbound.test"));
+
+    expect(result.matched).toEqual([]);
+    expect(result.contested).toEqual(["a@inbound.test"]);
+    expect(
+      selectEmailWorkflows(
+        [workflows[0] as TestWorkflow],
+        email("a@inbound.test"),
+      ).matched,
+    ).toEqual([]);
   });
 
   it("delivers to every workflow of one workspace that names the address", () => {
@@ -168,11 +195,17 @@ describe("selectEmailWorkflows", () => {
       {
         id: "webhook",
         organizationId: "org-a",
+        isActive: true,
         definition: {
           steps: [{ type: "trigger", trigger: { type: "webhook" } }],
         },
       },
-      { id: "empty", organizationId: "org-a", definition: null },
+      {
+        id: "empty",
+        organizationId: "org-a",
+        isActive: true,
+        definition: null,
+      },
     ];
 
     expect(

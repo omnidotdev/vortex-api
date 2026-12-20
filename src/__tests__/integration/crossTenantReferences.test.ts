@@ -548,6 +548,30 @@ describe.skipIf(!databaseAvailable)("cross-tenant references", () => {
     });
   });
 
+  describe("integration credentials", () => {
+    test("an integration's stored config is never returned", async () => {
+      const sealed = `sealed-credentials-${randomUUID()}`;
+      await db
+        .update(integrationTable)
+        .set({ config: { sealed } })
+        .where(eq(integrationTable.id, ids.attackerIntegration));
+
+      const result = await execute(
+        `query ($rowId: UUID!) {
+          integration(rowId: $rowId) { rowId config }
+          integrations { nodes { rowId config } }
+        }`,
+        { rowId: ids.attackerIntegration },
+      );
+
+      expect(result.errors).toBeUndefined();
+      expect(JSON.stringify(result)).not.toContain(sealed);
+      expect(
+        (result.data?.integration as { config?: unknown } | null)?.config,
+      ).toEqual({});
+    });
+  });
+
   describe("webhook secrets", () => {
     test("cannot be filtered, matched or sorted on", async () => {
       for (const query of [
