@@ -29,9 +29,12 @@ export interface AuthorizationRequest {
   returnUrl?: string;
 }
 
-/** Either the provider URL to send the user to, or an HTTP error */
+/**
+ * Either the provider URL to send the user to, plus the state the caller binds
+ * to the browser, or an HTTP error
+ */
 export type AuthorizationResult =
-  | { ok: true; url: string }
+  | { ok: true; url: string; state: string }
   | { ok: false; status: number; error: string };
 
 /**
@@ -194,5 +197,5 @@ export const prepareAuthorizationUrl = async (
     }
   }
 
-  return { ok: true, url: authUrl.toString() };
+  return { ok: true, url: authUrl.toString(), state };
 };

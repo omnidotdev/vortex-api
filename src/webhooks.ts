@@ -13,6 +13,7 @@ import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
+import { selectEmailWorkflows } from "lib/email/inboundRouting";
 import { entitlementsWebhook } from "lib/entitlements";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
@@ -906,7 +907,9 @@ const cdcWebhook = new Elysia().post(
  * Inbound email webhook handler.
  *
  * Receives inbound email events from Resend and triggers matching
- * workflows with `trigger.type === "email"`.
+ * workflows with `trigger.type === "email"`. The secret is platform-wide, so
+ * it identifies the forwarder, not a workspace: delivery is decided by the
+ * recipient address alone (see `selectEmailWorkflows`).
  *
  * Configure Resend to forward inbound emails to:
  * POST /webhooks/email/:secret
@@ -974,7 +977,8 @@ const emailWebhook = new Elysia().post(
         data: emailData,
       });
 
-      // Find active workflows with email triggers matching this recipient
+      // Active workflows of every workspace; selectEmailWorkflows keeps only
+      // those whose trigger names a recipient address no other workspace claims
       const workflows = await db.query.workflowTable.findMany({
         where: eq(workflowTable.isActive, true),
         columns: {
@@ -985,47 +989,17 @@ const emailWebhook = new Elysia().post(
         },
       });
 
-      const matchingWorkflows = workflows.filter((w) => {
-        const def = w.definition as {
-          steps?: Array<{
-            type: string;
-            trigger?: { type: string; config: Record<string, unknown> };
-          }>;
-        };
-        const triggerStep = def?.steps?.find((s) => s.type === "trigger");
-        if (triggerStep?.trigger?.type !== "email") return false;
+      const { matched: matchingWorkflows, contested } = selectEmailWorkflows(
+        workflows,
+        emailData,
+      );
 
-        const config = triggerStep.trigger.config;
-
-        // Match recipient address
-        const address = config.address as string | undefined;
-        if (address && address !== emailData.to) return false;
-
-        // Apply optional sender/subject glob filters
-        const filters = config.filters as
-          | { from?: string; subject?: string }
-          | undefined;
-
-        if (filters?.from) {
-          const fromPattern = filters.from;
-          const fromRegex = new RegExp(
-            `^${fromPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-            "i",
-          );
-          if (!fromRegex.test(emailData.from)) return false;
-        }
-
-        if (filters?.subject) {
-          const subjectPattern = filters.subject;
-          const subjectRegex = new RegExp(
-            `^${subjectPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-            "i",
-          );
-          if (!subjectRegex.test(emailData.subject)) return false;
-        }
-
-        return true;
-      });
+      if (contested.length > 0) {
+        logger.warn("Inbound email address claimed by several workspaces", {
+          messageId: emailData.messageId,
+          contestedCount: contested.length,
+        });
+      }
 
       let triggeredCount = 0;
 

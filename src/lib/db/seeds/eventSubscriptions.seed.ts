@@ -206,9 +206,10 @@ export const HALCYON_CHRONICLE_SUBSCRIPTIONS = HALCYON_AUDIT_EVENT_TYPES.map(
 /**
  * Deliver a Fractal billing event to the operator's webhook so it scales the
  * owner's workspaces to zero (on suspend) or restores them (on resume). The
- * operator does not verify HMAC on these in-cluster routes, but hmacSecret is
- * NOT NULL, so a non-empty secret is still required to sign. payloadMode "data"
- * (the column default) delivers the flat event.data the operator deserializes.
+ * operator verifies the HMAC signature on these routes and refuses unsigned or
+ * mismatched deliveries, so the secret must match the operator's
+ * FRACTAL_PLATFORM_WEBHOOK_SECRET. payloadMode "data" (the column default)
+ * delivers the flat event.data the operator deserializes.
  */
 const operatorBillingSubscription = (
   name: string,

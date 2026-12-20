@@ -61,8 +61,9 @@ const CHRONICLE_API_URL = process.env.CHRONICLE_API_URL;
 const CHRONICLE_WEBHOOK_SECRET = process.env.CHRONICLE_WEBHOOK_SECRET;
 // Fractal operator billing webhooks: Vortex delivers aether.billing.suspended /
 // .suspension_lifted to the operator so paused/suspended workspaces scale to zero
-// and resume. In-cluster delivery (operator does not verify HMAC), so the URL
-// defaults to the in-cluster service and the secret only needs to be non-empty.
+// and resume. Delivered in-cluster, so the URL defaults to the in-cluster
+// service. The operator verifies the HMAC signature, so the secret must match
+// its FRACTAL_PLATFORM_WEBHOOK_SECRET
 const FRACTAL_OPERATOR_WEBHOOK_URL =
   process.env.FRACTAL_OPERATOR_WEBHOOK_URL ??
   "http://fractal-operator-webhook.fractal-system.svc.cluster.local:8082";
