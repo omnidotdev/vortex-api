@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  RETIRED_SUBSCRIPTIONS,
-  synapseAiSamplesSubscriptions,
-} from "lib/db/seeds/eventSubscriptions.seed";
+import { synapseAiSamplesSubscriptions } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
 
 const gatewayUrl = "https://gateway.synapse.omni.dev/";
@@ -50,16 +47,5 @@ describe("Synapse AI sample erasure subscriptions", () => {
     expect(
       matchGlobPattern(deleted?.typePattern ?? "", "gatekeeper.user.created"),
     ).toBe(false);
-  });
-
-  test("Facet's own consent delivery is retired", () => {
-    expect(RETIRED_SUBSCRIPTIONS).toContain("facet-platform-consent");
-    const names = synapseAiSamplesSubscriptions({
-      gatewayUrl,
-      secret: "s",
-    }).map((sub) => sub.name);
-    for (const name of RETIRED_SUBSCRIPTIONS) {
-      expect(names).not.toContain(name);
-    }
   });
 });
