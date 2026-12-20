@@ -25,10 +25,18 @@ export const workflowRunTable = pgTable(
     // Engine identifiers (Hatchet, Temporal, etc.)
     engineWorkflowId: text().notNull(),
     engineRunId: text().notNull(),
-    // Execution status (text for flexibility - pending, running, completed, failed, cancelled, etc.)
+    // Execution status (text for flexibility - pending, running, waiting, completed, failed, cancelled, etc.)
     status: text().notNull().default("pending"),
     startedAt: generateDefaultDate(),
     completedAt: timestamp({
+      precision: 6,
+      mode: "string",
+      withTimezone: true,
+    }),
+    // A run parked on a collect step: the step it waits on and the collect's
+    // deadline. The stale run reaper fails a run still waiting well past it
+    waitingStepId: text(),
+    waitingUntil: timestamp({
       precision: 6,
       mode: "string",
       withTimezone: true,

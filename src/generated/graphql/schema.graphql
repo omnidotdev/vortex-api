@@ -2331,6 +2331,12 @@ input WorkflowRunFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
+  """Filter by the object’s `waitingStepId` field."""
+  waitingStepId: StringFilter
+
+  """Filter by the object’s `waitingUntil` field."""
+  waitingUntil: DatetimeFilter
+
   """Checks for all expressions in this list."""
   and: [WorkflowRunFilter!]
 
@@ -3370,6 +3376,8 @@ type WorkflowRun implements Node {
   output: JSON
   error: String
   createdAt: Datetime
+  waitingStepId: String
+  waitingUntil: Datetime
 
   """Reads a single `Workflow` that is related to this `WorkflowRun`."""
   workflow: Workflow
@@ -4326,6 +4334,12 @@ type WorkflowRunDistinctCountAggregates {
 
   """Distinct count of createdAt across the matching connection"""
   createdAt: BigInt
+
+  """Distinct count of waitingStepId across the matching connection"""
+  waitingStepId: BigInt
+
+  """Distinct count of waitingUntil across the matching connection"""
+  waitingUntil: BigInt
 }
 
 """Grouping methods for `WorkflowRun` for usage during aggregation."""
@@ -4346,6 +4360,10 @@ enum WorkflowRunGroupBy {
   CREATED_AT
   CREATED_AT_TRUNCATED_TO_HOUR
   CREATED_AT_TRUNCATED_TO_DAY
+  WAITING_STEP_ID
+  WAITING_UNTIL
+  WAITING_UNTIL_TRUNCATED_TO_HOUR
+  WAITING_UNTIL_TRUNCATED_TO_DAY
 }
 
 """Conditions for `WorkflowRun` aggregates."""
@@ -4367,54 +4385,63 @@ input WorkflowRunHavingSumInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingDistinctCountInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingMinInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingMaxInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingAverageInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingStddevSampleInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingStddevPopulationInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingVarianceSampleInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 input WorkflowRunHavingVariancePopulationInput {
   startedAt: HavingDatetimeFilter
   completedAt: HavingDatetimeFilter
   createdAt: HavingDatetimeFilter
+  waitingUntil: HavingDatetimeFilter
 }
 
 """
@@ -4448,6 +4475,12 @@ input WorkflowRunCondition {
 
   """Checks for equality with the object’s `createdAt` field."""
   createdAt: Datetime
+
+  """Checks for equality with the object’s `waitingStepId` field."""
+  waitingStepId: String
+
+  """Checks for equality with the object’s `waitingUntil` field."""
+  waitingUntil: Datetime
 }
 
 """Methods to use when ordering `WorkflowRun`."""
@@ -4473,6 +4506,10 @@ enum WorkflowRunOrderBy {
   ERROR_DESC
   CREATED_AT_ASC
   CREATED_AT_DESC
+  WAITING_STEP_ID_ASC
+  WAITING_STEP_ID_DESC
+  WAITING_UNTIL_ASC
+  WAITING_UNTIL_DESC
 }
 
 """A connection to a list of `WorkflowVersion` values."""

@@ -2,7 +2,9 @@
  * Stale Run Reaper
  *
  * Periodically checks for workflow runs stuck in "running" or "pending" status
- * and marks them as failed after exceeding the maximum execution time.
+ * and marks them as failed after exceeding the maximum execution time. Runs
+ * stuck "waiting" on a collect step are failed once they are well past the
+ * collect's deadline or their saved state is gone (see `lib/workflows/waitingRuns`)
  */
 
 import { and, inArray, lte } from "drizzle-orm";
@@ -15,6 +17,10 @@ import {
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable } from "lib/db/schema";
 import logger from "lib/logger";
+import {
+  reapWaitingRuns,
+  waitingRunReaperDeps,
+} from "lib/workflows/waitingRuns";
 
 const { STALE_RUN_THRESHOLD_MS: STALE_RUN_THRESHOLD_ENV, NODE_ENV } =
   process.env;
@@ -27,6 +33,13 @@ const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const STALE_RUN_THRESHOLD_MS = STALE_RUN_THRESHOLD_ENV
   ? Number(STALE_RUN_THRESHOLD_ENV)
   : 3_600_000;
+
+/**
+ * How long past its collect's deadline a run may still be waiting before it
+ * is failed. The worker resumes a timed out collect within seconds, so this
+ * only covers a resume that is late or lost
+ */
+const WAITING_RUN_GRACE_MS = 15 * 60 * 1000;
 
 let reaperInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -59,6 +72,18 @@ async function reapStaleRuns(): Promise<void> {
       logger.info("Reaped stale runs", {
         count: staleRuns.length,
         runIds: staleRuns.map((r) => r.id),
+      });
+    }
+
+    const waitingRuns = await reapWaitingRuns(waitingRunReaperDeps, {
+      graceMs: WAITING_RUN_GRACE_MS,
+      staleMs: STALE_RUN_THRESHOLD_MS,
+    });
+
+    if (waitingRuns.length > 0) {
+      logger.info("Reaped waiting runs that could not resume", {
+        count: waitingRuns.length,
+        runIds: waitingRuns,
       });
     }
   } catch (err) {
