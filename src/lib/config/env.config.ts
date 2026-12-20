@@ -436,7 +436,6 @@ export {
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
-  // Facet consent erasure delivery
   // omni-api marketing consent source delivery
   CONSENT_SOURCES_WEBHOOK_SECRET,
   CORS_ALLOWED_ORIGINS,
@@ -453,7 +452,6 @@ export {
   // Eyrie account-deletion delivery
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
-  // Facet consent erasure delivery
   FRACTAL_API_URL,
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
