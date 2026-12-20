@@ -1832,9 +1832,6 @@ input ApprovalRequestFilter {
   """Filter by the object’s `decidedAt` field."""
   decidedAt: DatetimeFilter
 
-  """Filter by the object’s `workflow` relation."""
-  workflow: WorkflowFilter
-
   """Checks for all expressions in this list."""
   and: [ApprovalRequestFilter!]
 
@@ -2089,9 +2086,6 @@ input WorkflowFilter {
   """Filter by the object’s `cronExpression` field."""
   cronExpression: StringFilter
 
-  """Filter by the object’s `webhookSecret` field."""
-  webhookSecret: StringFilter
-
   """Filter by the object’s `lastRunAt` field."""
   lastRunAt: DatetimeFilter
 
@@ -2106,30 +2100,6 @@ input WorkflowFilter {
 
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
-
-  """Filter by the object’s `approvalRequests` relation."""
-  approvalRequests: WorkflowToManyApprovalRequestFilter
-
-  """Some related `approvalRequests` exist."""
-  approvalRequestsExist: Boolean
-
-  """Filter by the object’s `eventRoutingRules` relation."""
-  eventRoutingRules: WorkflowToManyEventRoutingRuleFilter
-
-  """Some related `eventRoutingRules` exist."""
-  eventRoutingRulesExist: Boolean
-
-  """Filter by the object’s `workflowRuns` relation."""
-  workflowRuns: WorkflowToManyWorkflowRunFilter
-
-  """Some related `workflowRuns` exist."""
-  workflowRunsExist: Boolean
-
-  """Filter by the object’s `workflowVersions` relation."""
-  workflowVersions: WorkflowToManyWorkflowVersionFilter
-
-  """Some related `workflowVersions` exist."""
-  workflowVersionsExist: Boolean
 
   """Checks for all expressions in this list."""
   and: [WorkflowFilter!]
@@ -2226,129 +2196,6 @@ input IntFilter {
 }
 
 """
-A filter to be used against many `ApprovalRequest` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowToManyApprovalRequestFilter {
-  """
-  Every related `ApprovalRequest` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: ApprovalRequestFilter
-
-  """
-  Some related `ApprovalRequest` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: ApprovalRequestFilter
-
-  """
-  No related `ApprovalRequest` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: ApprovalRequestFilter
-
-  """Aggregates across related `ApprovalRequest` match the filter criteria."""
-  aggregates: ApprovalRequestAggregatesFilter
-}
-
-"""
-A filter to be used against aggregates of `ApprovalRequest` object types.
-"""
-input ApprovalRequestAggregatesFilter {
-  """
-  A filter that must pass for the relevant `ApprovalRequest` object to be included within the aggregate.
-  """
-  filter: ApprovalRequestFilter
-
-  """Distinct count aggregate over matching `ApprovalRequest` objects."""
-  distinctCount: ApprovalRequestDistinctCountAggregateFilter
-}
-
-input ApprovalRequestDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  organizationId: BigIntFilter
-  workflowId: BigIntFilter
-  runId: BigIntFilter
-  stepId: BigIntFilter
-  gateType: BigIntFilter
-  title: BigIntFilter
-  approvers: BigIntFilter
-  status: BigIntFilter
-  decidedBy: BigIntFilter
-  reason: BigIntFilter
-  signalName: BigIntFilter
-  signalData: BigIntFilter
-  timeoutMs: BigIntFilter
-  timeoutAction: BigIntFilter
-  createdAt: BigIntFilter
-  decidedAt: BigIntFilter
-}
-
-"""
-A filter to be used against BigInt fields. All fields are combined with a logical ‘and.’
-"""
-input BigIntFilter {
-  """
-  Is null (if `true` is specified) or is not null (if `false` is specified).
-  """
-  isNull: Boolean
-
-  """Equal to the specified value."""
-  equalTo: BigInt
-
-  """Not equal to the specified value."""
-  notEqualTo: BigInt
-
-  """
-  Not equal to the specified value, treating null like an ordinary value.
-  """
-  distinctFrom: BigInt
-
-  """Equal to the specified value, treating null like an ordinary value."""
-  notDistinctFrom: BigInt
-
-  """Included in the specified list."""
-  in: [BigInt!]
-
-  """Not included in the specified list."""
-  notIn: [BigInt!]
-
-  """Less than the specified value."""
-  lessThan: BigInt
-
-  """Less than or equal to the specified value."""
-  lessThanOrEqualTo: BigInt
-
-  """Greater than the specified value."""
-  greaterThan: BigInt
-
-  """Greater than or equal to the specified value."""
-  greaterThanOrEqualTo: BigInt
-}
-
-"""
-A filter to be used against many `EventRoutingRule` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowToManyEventRoutingRuleFilter {
-  """
-  Every related `EventRoutingRule` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: EventRoutingRuleFilter
-
-  """
-  Some related `EventRoutingRule` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: EventRoutingRuleFilter
-
-  """
-  No related `EventRoutingRule` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: EventRoutingRuleFilter
-
-  """
-  Aggregates across related `EventRoutingRule` match the filter criteria.
-  """
-  aggregates: EventRoutingRuleAggregatesFilter
-}
-
-"""
 A filter to be used against `EventRoutingRule` object types. All fields are combined with a logical ‘and.’
 """
 input EventRoutingRuleFilter {
@@ -2388,15 +2235,6 @@ input EventRoutingRuleFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `deadLetterEventsByRoutingRuleId` relation."""
-  deadLetterEventsByRoutingRuleId: EventRoutingRuleToManyDeadLetterEventFilter
-
-  """Some related `deadLetterEventsByRoutingRuleId` exist."""
-  deadLetterEventsByRoutingRuleIdExist: Boolean
-
-  """Filter by the object’s `workflow` relation."""
-  workflow: WorkflowFilter
-
   """Checks for all expressions in this list."""
   and: [EventRoutingRuleFilter!]
 
@@ -2405,29 +2243,6 @@ input EventRoutingRuleFilter {
 
   """Negates the expression."""
   not: EventRoutingRuleFilter
-}
-
-"""
-A filter to be used against many `DeadLetterEvent` object types. All fields are combined with a logical ‘and.’
-"""
-input EventRoutingRuleToManyDeadLetterEventFilter {
-  """
-  Every related `DeadLetterEvent` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: DeadLetterEventFilter
-
-  """
-  Some related `DeadLetterEvent` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: DeadLetterEventFilter
-
-  """
-  No related `DeadLetterEvent` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: DeadLetterEventFilter
-
-  """Aggregates across related `DeadLetterEvent` match the filter criteria."""
-  aggregates: DeadLetterEventAggregatesFilter
 }
 
 """
@@ -2470,9 +2285,6 @@ input DeadLetterEventFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
-  """Filter by the object’s `routingRule` relation."""
-  routingRule: EventRoutingRuleFilter
-
   """Checks for all expressions in this list."""
   and: [DeadLetterEventFilter!]
 
@@ -2484,254 +2296,9 @@ input DeadLetterEventFilter {
 }
 
 """
-A filter to be used against aggregates of `DeadLetterEvent` object types.
-"""
-input DeadLetterEventAggregatesFilter {
-  """
-  A filter that must pass for the relevant `DeadLetterEvent` object to be included within the aggregate.
-  """
-  filter: DeadLetterEventFilter
-
-  """Sum aggregate over matching `DeadLetterEvent` objects."""
-  sum: DeadLetterEventSumAggregateFilter
-
-  """Distinct count aggregate over matching `DeadLetterEvent` objects."""
-  distinctCount: DeadLetterEventDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `DeadLetterEvent` objects."""
-  min: DeadLetterEventMinAggregateFilter
-
-  """Maximum aggregate over matching `DeadLetterEvent` objects."""
-  max: DeadLetterEventMaxAggregateFilter
-
-  """Mean average aggregate over matching `DeadLetterEvent` objects."""
-  average: DeadLetterEventAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `DeadLetterEvent` objects.
-  """
-  stddevSample: DeadLetterEventStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `DeadLetterEvent` objects.
-  """
-  stddevPopulation: DeadLetterEventStddevPopulationAggregateFilter
-
-  """Sample variance aggregate over matching `DeadLetterEvent` objects."""
-  varianceSample: DeadLetterEventVarianceSampleAggregateFilter
-
-  """Population variance aggregate over matching `DeadLetterEvent` objects."""
-  variancePopulation: DeadLetterEventVariancePopulationAggregateFilter
-}
-
-input DeadLetterEventSumAggregateFilter {
-  attempts: BigIntFilter
-}
-
-input DeadLetterEventDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  originalEventId: BigIntFilter
-  eventType: BigIntFilter
-  eventSource: BigIntFilter
-  eventData: BigIntFilter
-  error: BigIntFilter
-  errorCode: BigIntFilter
-  routingRuleId: BigIntFilter
-  attempts: BigIntFilter
-  lastAttemptAt: BigIntFilter
-  resolvedAt: BigIntFilter
-  organizationId: BigIntFilter
-  createdAt: BigIntFilter
-}
-
-input DeadLetterEventMinAggregateFilter {
-  attempts: IntFilter
-}
-
-input DeadLetterEventMaxAggregateFilter {
-  attempts: IntFilter
-}
-
-input DeadLetterEventAverageAggregateFilter {
-  attempts: BigFloatFilter
-}
-
-"""
-A filter to be used against BigFloat fields. All fields are combined with a logical ‘and.’
-"""
-input BigFloatFilter {
-  """
-  Is null (if `true` is specified) or is not null (if `false` is specified).
-  """
-  isNull: Boolean
-
-  """Equal to the specified value."""
-  equalTo: BigFloat
-
-  """Not equal to the specified value."""
-  notEqualTo: BigFloat
-
-  """
-  Not equal to the specified value, treating null like an ordinary value.
-  """
-  distinctFrom: BigFloat
-
-  """Equal to the specified value, treating null like an ordinary value."""
-  notDistinctFrom: BigFloat
-
-  """Included in the specified list."""
-  in: [BigFloat!]
-
-  """Not included in the specified list."""
-  notIn: [BigFloat!]
-
-  """Less than the specified value."""
-  lessThan: BigFloat
-
-  """Less than or equal to the specified value."""
-  lessThanOrEqualTo: BigFloat
-
-  """Greater than the specified value."""
-  greaterThan: BigFloat
-
-  """Greater than or equal to the specified value."""
-  greaterThanOrEqualTo: BigFloat
-}
-
-"""
 A floating point number that requires more precision than IEEE 754 binary 64
 """
 scalar BigFloat
-
-input DeadLetterEventStddevSampleAggregateFilter {
-  attempts: BigFloatFilter
-}
-
-input DeadLetterEventStddevPopulationAggregateFilter {
-  attempts: BigFloatFilter
-}
-
-input DeadLetterEventVarianceSampleAggregateFilter {
-  attempts: BigFloatFilter
-}
-
-input DeadLetterEventVariancePopulationAggregateFilter {
-  attempts: BigFloatFilter
-}
-
-"""
-A filter to be used against aggregates of `EventRoutingRule` object types.
-"""
-input EventRoutingRuleAggregatesFilter {
-  """
-  A filter that must pass for the relevant `EventRoutingRule` object to be included within the aggregate.
-  """
-  filter: EventRoutingRuleFilter
-
-  """Sum aggregate over matching `EventRoutingRule` objects."""
-  sum: EventRoutingRuleSumAggregateFilter
-
-  """Distinct count aggregate over matching `EventRoutingRule` objects."""
-  distinctCount: EventRoutingRuleDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `EventRoutingRule` objects."""
-  min: EventRoutingRuleMinAggregateFilter
-
-  """Maximum aggregate over matching `EventRoutingRule` objects."""
-  max: EventRoutingRuleMaxAggregateFilter
-
-  """Mean average aggregate over matching `EventRoutingRule` objects."""
-  average: EventRoutingRuleAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `EventRoutingRule` objects.
-  """
-  stddevSample: EventRoutingRuleStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `EventRoutingRule` objects.
-  """
-  stddevPopulation: EventRoutingRuleStddevPopulationAggregateFilter
-
-  """Sample variance aggregate over matching `EventRoutingRule` objects."""
-  varianceSample: EventRoutingRuleVarianceSampleAggregateFilter
-
-  """
-  Population variance aggregate over matching `EventRoutingRule` objects.
-  """
-  variancePopulation: EventRoutingRuleVariancePopulationAggregateFilter
-}
-
-input EventRoutingRuleSumAggregateFilter {
-  priority: BigIntFilter
-}
-
-input EventRoutingRuleDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  organizationId: BigIntFilter
-  workflowId: BigIntFilter
-  sourcePattern: BigIntFilter
-  typePattern: BigIntFilter
-  condition: BigIntFilter
-  celCondition: BigIntFilter
-  batch: BigIntFilter
-  transform: BigIntFilter
-  priority: BigIntFilter
-  enabled: BigIntFilter
-  createdAt: BigIntFilter
-  updatedAt: BigIntFilter
-}
-
-input EventRoutingRuleMinAggregateFilter {
-  priority: IntFilter
-}
-
-input EventRoutingRuleMaxAggregateFilter {
-  priority: IntFilter
-}
-
-input EventRoutingRuleAverageAggregateFilter {
-  priority: BigFloatFilter
-}
-
-input EventRoutingRuleStddevSampleAggregateFilter {
-  priority: BigFloatFilter
-}
-
-input EventRoutingRuleStddevPopulationAggregateFilter {
-  priority: BigFloatFilter
-}
-
-input EventRoutingRuleVarianceSampleAggregateFilter {
-  priority: BigFloatFilter
-}
-
-input EventRoutingRuleVariancePopulationAggregateFilter {
-  priority: BigFloatFilter
-}
-
-"""
-A filter to be used against many `WorkflowRun` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowToManyWorkflowRunFilter {
-  """
-  Every related `WorkflowRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: WorkflowRunFilter
-
-  """
-  Some related `WorkflowRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: WorkflowRunFilter
-
-  """
-  No related `WorkflowRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: WorkflowRunFilter
-
-  """Aggregates across related `WorkflowRun` match the filter criteria."""
-  aggregates: WorkflowRunAggregatesFilter
-}
 
 """
 A filter to be used against `WorkflowRun` object types. All fields are combined with a logical ‘and.’
@@ -2764,24 +2331,6 @@ input WorkflowRunFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
-  """Filter by the object’s `sagaRuns` relation."""
-  sagaRuns: WorkflowRunToManySagaRunFilter
-
-  """Some related `sagaRuns` exist."""
-  sagaRunsExist: Boolean
-
-  """Filter by the object’s `workflowStepLogs` relation."""
-  workflowStepLogs: WorkflowRunToManyWorkflowStepLogFilter
-
-  """Some related `workflowStepLogs` exist."""
-  workflowStepLogsExist: Boolean
-
-  """Filter by the object’s `workflow` relation."""
-  workflow: WorkflowFilter
-
-  """A related `workflow` exists."""
-  workflowExists: Boolean
-
   """Checks for all expressions in this list."""
   and: [WorkflowRunFilter!]
 
@@ -2790,29 +2339,6 @@ input WorkflowRunFilter {
 
   """Negates the expression."""
   not: WorkflowRunFilter
-}
-
-"""
-A filter to be used against many `SagaRun` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowRunToManySagaRunFilter {
-  """
-  Every related `SagaRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: SagaRunFilter
-
-  """
-  Some related `SagaRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: SagaRunFilter
-
-  """
-  No related `SagaRun` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: SagaRunFilter
-
-  """Aggregates across related `SagaRun` match the filter criteria."""
-  aggregates: SagaRunAggregatesFilter
 }
 
 """
@@ -2846,15 +2372,6 @@ input SagaRunFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `sagaStepLogs` relation."""
-  sagaStepLogs: SagaRunToManySagaStepLogFilter
-
-  """Some related `sagaStepLogs` exist."""
-  sagaStepLogsExist: Boolean
-
-  """Filter by the object’s `workflowRun` relation."""
-  workflowRun: WorkflowRunFilter
-
   """Checks for all expressions in this list."""
   and: [SagaRunFilter!]
 
@@ -2863,29 +2380,6 @@ input SagaRunFilter {
 
   """Negates the expression."""
   not: SagaRunFilter
-}
-
-"""
-A filter to be used against many `SagaStepLog` object types. All fields are combined with a logical ‘and.’
-"""
-input SagaRunToManySagaStepLogFilter {
-  """
-  Every related `SagaStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: SagaStepLogFilter
-
-  """
-  Some related `SagaStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: SagaStepLogFilter
-
-  """
-  No related `SagaStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: SagaStepLogFilter
-
-  """Aggregates across related `SagaStepLog` match the filter criteria."""
-  aggregates: SagaStepLogAggregatesFilter
 }
 
 """
@@ -2922,9 +2416,6 @@ input SagaStepLogFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
-  """Filter by the object’s `sagaRun` relation."""
-  sagaRun: SagaRunFilter
-
   """Checks for all expressions in this list."""
   and: [SagaStepLogFilter!]
 
@@ -2933,80 +2424,6 @@ input SagaStepLogFilter {
 
   """Negates the expression."""
   not: SagaStepLogFilter
-}
-
-"""A filter to be used against aggregates of `SagaStepLog` object types."""
-input SagaStepLogAggregatesFilter {
-  """
-  A filter that must pass for the relevant `SagaStepLog` object to be included within the aggregate.
-  """
-  filter: SagaStepLogFilter
-
-  """Distinct count aggregate over matching `SagaStepLog` objects."""
-  distinctCount: SagaStepLogDistinctCountAggregateFilter
-}
-
-input SagaStepLogDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  sagaRunId: BigIntFilter
-  stepName: BigIntFilter
-  idempotencyKey: BigIntFilter
-  executeStatus: BigIntFilter
-  compensateStatus: BigIntFilter
-  executeInput: BigIntFilter
-  executeOutput: BigIntFilter
-  compensateInput: BigIntFilter
-  compensateOutput: BigIntFilter
-  error: BigIntFilter
-  startedAt: BigIntFilter
-  completedAt: BigIntFilter
-  createdAt: BigIntFilter
-}
-
-"""A filter to be used against aggregates of `SagaRun` object types."""
-input SagaRunAggregatesFilter {
-  """
-  A filter that must pass for the relevant `SagaRun` object to be included within the aggregate.
-  """
-  filter: SagaRunFilter
-
-  """Distinct count aggregate over matching `SagaRun` objects."""
-  distinctCount: SagaRunDistinctCountAggregateFilter
-}
-
-input SagaRunDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  workflowRunId: BigIntFilter
-  organizationId: BigIntFilter
-  status: BigIntFilter
-  startedAt: BigIntFilter
-  completedAt: BigIntFilter
-  error: BigIntFilter
-  createdAt: BigIntFilter
-  updatedAt: BigIntFilter
-}
-
-"""
-A filter to be used against many `WorkflowStepLog` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowRunToManyWorkflowStepLogFilter {
-  """
-  Every related `WorkflowStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: WorkflowStepLogFilter
-
-  """
-  Some related `WorkflowStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: WorkflowStepLogFilter
-
-  """
-  No related `WorkflowStepLog` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: WorkflowStepLogFilter
-
-  """Aggregates across related `WorkflowStepLog` match the filter criteria."""
-  aggregates: WorkflowStepLogAggregatesFilter
 }
 
 """
@@ -3043,9 +2460,6 @@ input WorkflowStepLogFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
-  """Filter by the object’s `workflowRun` relation."""
-  workflowRun: WorkflowRunFilter
-
   """Checks for all expressions in this list."""
   and: [WorkflowStepLogFilter!]
 
@@ -3054,82 +2468,6 @@ input WorkflowStepLogFilter {
 
   """Negates the expression."""
   not: WorkflowStepLogFilter
-}
-
-"""
-A filter to be used against aggregates of `WorkflowStepLog` object types.
-"""
-input WorkflowStepLogAggregatesFilter {
-  """
-  A filter that must pass for the relevant `WorkflowStepLog` object to be included within the aggregate.
-  """
-  filter: WorkflowStepLogFilter
-
-  """Distinct count aggregate over matching `WorkflowStepLog` objects."""
-  distinctCount: WorkflowStepLogDistinctCountAggregateFilter
-}
-
-input WorkflowStepLogDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  workflowRunId: BigIntFilter
-  stepId: BigIntFilter
-  stepType: BigIntFilter
-  stepName: BigIntFilter
-  status: BigIntFilter
-  startedAt: BigIntFilter
-  completedAt: BigIntFilter
-  input: BigIntFilter
-  output: BigIntFilter
-  error: BigIntFilter
-  createdAt: BigIntFilter
-}
-
-"""A filter to be used against aggregates of `WorkflowRun` object types."""
-input WorkflowRunAggregatesFilter {
-  """
-  A filter that must pass for the relevant `WorkflowRun` object to be included within the aggregate.
-  """
-  filter: WorkflowRunFilter
-
-  """Distinct count aggregate over matching `WorkflowRun` objects."""
-  distinctCount: WorkflowRunDistinctCountAggregateFilter
-}
-
-input WorkflowRunDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  workflowId: BigIntFilter
-  engineWorkflowId: BigIntFilter
-  engineRunId: BigIntFilter
-  status: BigIntFilter
-  startedAt: BigIntFilter
-  completedAt: BigIntFilter
-  input: BigIntFilter
-  output: BigIntFilter
-  error: BigIntFilter
-  createdAt: BigIntFilter
-}
-
-"""
-A filter to be used against many `WorkflowVersion` object types. All fields are combined with a logical ‘and.’
-"""
-input WorkflowToManyWorkflowVersionFilter {
-  """
-  Every related `WorkflowVersion` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: WorkflowVersionFilter
-
-  """
-  Some related `WorkflowVersion` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: WorkflowVersionFilter
-
-  """
-  No related `WorkflowVersion` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: WorkflowVersionFilter
-
-  """Aggregates across related `WorkflowVersion` match the filter criteria."""
-  aggregates: WorkflowVersionAggregatesFilter
 }
 
 """
@@ -3154,9 +2492,6 @@ input WorkflowVersionFilter {
   """Filter by the object’s `changeNote` field."""
   changeNote: StringFilter
 
-  """Filter by the object’s `workflow` relation."""
-  workflow: WorkflowFilter
-
   """Checks for all expressions in this list."""
   and: [WorkflowVersionFilter!]
 
@@ -3165,89 +2500,6 @@ input WorkflowVersionFilter {
 
   """Negates the expression."""
   not: WorkflowVersionFilter
-}
-
-"""
-A filter to be used against aggregates of `WorkflowVersion` object types.
-"""
-input WorkflowVersionAggregatesFilter {
-  """
-  A filter that must pass for the relevant `WorkflowVersion` object to be included within the aggregate.
-  """
-  filter: WorkflowVersionFilter
-
-  """Sum aggregate over matching `WorkflowVersion` objects."""
-  sum: WorkflowVersionSumAggregateFilter
-
-  """Distinct count aggregate over matching `WorkflowVersion` objects."""
-  distinctCount: WorkflowVersionDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `WorkflowVersion` objects."""
-  min: WorkflowVersionMinAggregateFilter
-
-  """Maximum aggregate over matching `WorkflowVersion` objects."""
-  max: WorkflowVersionMaxAggregateFilter
-
-  """Mean average aggregate over matching `WorkflowVersion` objects."""
-  average: WorkflowVersionAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `WorkflowVersion` objects.
-  """
-  stddevSample: WorkflowVersionStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `WorkflowVersion` objects.
-  """
-  stddevPopulation: WorkflowVersionStddevPopulationAggregateFilter
-
-  """Sample variance aggregate over matching `WorkflowVersion` objects."""
-  varianceSample: WorkflowVersionVarianceSampleAggregateFilter
-
-  """Population variance aggregate over matching `WorkflowVersion` objects."""
-  variancePopulation: WorkflowVersionVariancePopulationAggregateFilter
-}
-
-input WorkflowVersionSumAggregateFilter {
-  version: BigIntFilter
-}
-
-input WorkflowVersionDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  workflowId: BigIntFilter
-  version: BigIntFilter
-  definition: BigIntFilter
-  createdBy: BigIntFilter
-  createdAt: BigIntFilter
-  changeNote: BigIntFilter
-}
-
-input WorkflowVersionMinAggregateFilter {
-  version: IntFilter
-}
-
-input WorkflowVersionMaxAggregateFilter {
-  version: IntFilter
-}
-
-input WorkflowVersionAverageAggregateFilter {
-  version: BigFloatFilter
-}
-
-input WorkflowVersionStddevSampleAggregateFilter {
-  version: BigFloatFilter
-}
-
-input WorkflowVersionStddevPopulationAggregateFilter {
-  version: BigFloatFilter
-}
-
-input WorkflowVersionVarianceSampleAggregateFilter {
-  version: BigFloatFilter
-}
-
-input WorkflowVersionVariancePopulationAggregateFilter {
-  version: BigFloatFilter
 }
 
 """Methods to use when ordering `ApprovalRequest`."""
@@ -6007,9 +5259,6 @@ input PluginUsageFilter {
   """Filter by the object’s `executedAt` field."""
   executedAt: DatetimeFilter
 
-  """Filter by the object’s `plugin` relation."""
-  plugin: PluginFilter
-
   """Checks for all expressions in this list."""
   and: [PluginUsageFilter!]
 
@@ -6063,12 +5312,6 @@ input PluginFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `pluginUsages` relation."""
-  pluginUsages: PluginToManyPluginUsageFilter
-
-  """Some related `pluginUsages` exist."""
-  pluginUsagesExist: Boolean
-
   """Checks for all expressions in this list."""
   and: [PluginFilter!]
 
@@ -6077,113 +5320,6 @@ input PluginFilter {
 
   """Negates the expression."""
   not: PluginFilter
-}
-
-"""
-A filter to be used against many `PluginUsage` object types. All fields are combined with a logical ‘and.’
-"""
-input PluginToManyPluginUsageFilter {
-  """
-  Every related `PluginUsage` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: PluginUsageFilter
-
-  """
-  Some related `PluginUsage` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: PluginUsageFilter
-
-  """
-  No related `PluginUsage` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: PluginUsageFilter
-
-  """Aggregates across related `PluginUsage` match the filter criteria."""
-  aggregates: PluginUsageAggregatesFilter
-}
-
-"""A filter to be used against aggregates of `PluginUsage` object types."""
-input PluginUsageAggregatesFilter {
-  """
-  A filter that must pass for the relevant `PluginUsage` object to be included within the aggregate.
-  """
-  filter: PluginUsageFilter
-
-  """Sum aggregate over matching `PluginUsage` objects."""
-  sum: PluginUsageSumAggregateFilter
-
-  """Distinct count aggregate over matching `PluginUsage` objects."""
-  distinctCount: PluginUsageDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `PluginUsage` objects."""
-  min: PluginUsageMinAggregateFilter
-
-  """Maximum aggregate over matching `PluginUsage` objects."""
-  max: PluginUsageMaxAggregateFilter
-
-  """Mean average aggregate over matching `PluginUsage` objects."""
-  average: PluginUsageAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `PluginUsage` objects.
-  """
-  stddevSample: PluginUsageStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `PluginUsage` objects.
-  """
-  stddevPopulation: PluginUsageStddevPopulationAggregateFilter
-
-  """Sample variance aggregate over matching `PluginUsage` objects."""
-  varianceSample: PluginUsageVarianceSampleAggregateFilter
-
-  """Population variance aggregate over matching `PluginUsage` objects."""
-  variancePopulation: PluginUsageVariancePopulationAggregateFilter
-}
-
-input PluginUsageSumAggregateFilter {
-  durationMs: BigIntFilter
-}
-
-input PluginUsageDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  pluginId: BigIntFilter
-  organizationId: BigIntFilter
-  workflowId: BigIntFilter
-  runId: BigIntFilter
-  functionName: BigIntFilter
-  durationMs: BigIntFilter
-  success: BigIntFilter
-  invocationSource: BigIntFilter
-  executedAt: BigIntFilter
-}
-
-input PluginUsageMinAggregateFilter {
-  durationMs: IntFilter
-}
-
-input PluginUsageMaxAggregateFilter {
-  durationMs: IntFilter
-}
-
-input PluginUsageAverageAggregateFilter {
-  durationMs: BigFloatFilter
-}
-
-input PluginUsageStddevSampleAggregateFilter {
-  durationMs: BigFloatFilter
-}
-
-input PluginUsageStddevPopulationAggregateFilter {
-  durationMs: BigFloatFilter
-}
-
-input PluginUsageVarianceSampleAggregateFilter {
-  durationMs: BigFloatFilter
-}
-
-input PluginUsageVariancePopulationAggregateFilter {
-  durationMs: BigFloatFilter
 }
 
 """Methods to use when ordering `PluginUsage`."""
@@ -6640,18 +5776,6 @@ input IntegrationFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `oauthTokens` relation."""
-  oauthTokens: IntegrationToManyOauthTokenFilter
-
-  """Some related `oauthTokens` exist."""
-  oauthTokensExist: Boolean
-
-  """Filter by the object’s `mcpServer` relation."""
-  mcpServer: McpServerFilter
-
-  """A related `mcpServer` exists."""
-  mcpServerExists: Boolean
-
   """Checks for all expressions in this list."""
   and: [IntegrationFilter!]
 
@@ -6660,29 +5784,6 @@ input IntegrationFilter {
 
   """Negates the expression."""
   not: IntegrationFilter
-}
-
-"""
-A filter to be used against many `OauthToken` object types. All fields are combined with a logical ‘and.’
-"""
-input IntegrationToManyOauthTokenFilter {
-  """
-  Every related `OauthToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: OauthTokenFilter
-
-  """
-  Some related `OauthToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: OauthTokenFilter
-
-  """
-  No related `OauthToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: OauthTokenFilter
-
-  """Aggregates across related `OauthToken` match the filter criteria."""
-  aggregates: OauthTokenAggregatesFilter
 }
 
 """
@@ -6716,9 +5817,6 @@ input OauthTokenFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `integration` relation."""
-  integration: IntegrationFilter
-
   """Checks for all expressions in this list."""
   and: [OauthTokenFilter!]
 
@@ -6727,29 +5825,6 @@ input OauthTokenFilter {
 
   """Negates the expression."""
   not: OauthTokenFilter
-}
-
-"""A filter to be used against aggregates of `OauthToken` object types."""
-input OauthTokenAggregatesFilter {
-  """
-  A filter that must pass for the relevant `OauthToken` object to be included within the aggregate.
-  """
-  filter: OauthTokenFilter
-
-  """Distinct count aggregate over matching `OauthToken` objects."""
-  distinctCount: OauthTokenDistinctCountAggregateFilter
-}
-
-input OauthTokenDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  integrationId: BigIntFilter
-  organizationId: BigIntFilter
-  provider: BigIntFilter
-  tokenType: BigIntFilter
-  scope: BigIntFilter
-  expiresAt: BigIntFilter
-  createdAt: BigIntFilter
-  updatedAt: BigIntFilter
 }
 
 """
@@ -6789,12 +5864,6 @@ input McpServerFilter {
   """Filter by the object’s `updatedAt` field."""
   updatedAt: DatetimeFilter
 
-  """Filter by the object’s `integrations` relation."""
-  integrations: McpServerToManyIntegrationFilter
-
-  """Some related `integrations` exist."""
-  integrationsExist: Boolean
-
   """Checks for all expressions in this list."""
   and: [McpServerFilter!]
 
@@ -6803,56 +5872,6 @@ input McpServerFilter {
 
   """Negates the expression."""
   not: McpServerFilter
-}
-
-"""
-A filter to be used against many `Integration` object types. All fields are combined with a logical ‘and.’
-"""
-input McpServerToManyIntegrationFilter {
-  """
-  Every related `Integration` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: IntegrationFilter
-
-  """
-  Some related `Integration` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: IntegrationFilter
-
-  """
-  No related `Integration` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: IntegrationFilter
-
-  """Aggregates across related `Integration` match the filter criteria."""
-  aggregates: IntegrationAggregatesFilter
-}
-
-"""A filter to be used against aggregates of `Integration` object types."""
-input IntegrationAggregatesFilter {
-  """
-  A filter that must pass for the relevant `Integration` object to be included within the aggregate.
-  """
-  filter: IntegrationFilter
-
-  """Distinct count aggregate over matching `Integration` objects."""
-  distinctCount: IntegrationDistinctCountAggregateFilter
-}
-
-input IntegrationDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  organizationId: BigIntFilter
-  definitionId: BigIntFilter
-  mcpServerId: BigIntFilter
-  type: BigIntFilter
-  name: BigIntFilter
-  isEnabled: BigIntFilter
-  config: BigIntFilter
-  authMethod: BigIntFilter
-  oauthStatus: BigIntFilter
-  oauthConnectedAt: BigIntFilter
-  createdAt: BigIntFilter
-  updatedAt: BigIntFilter
 }
 
 """Methods to use when ordering `Integration`."""
@@ -7809,17 +6828,6 @@ input SubscriptionDeliveryFilter {
   """Filter by the object’s `lastAttemptAt` field."""
   lastAttemptAt: DatetimeFilter
 
-  """
-  Filter by the object’s `subscriptionDeliveryAttemptsByDeliveryId` relation.
-  """
-  subscriptionDeliveryAttemptsByDeliveryId: SubscriptionDeliveryToManySubscriptionDeliveryAttemptFilter
-
-  """Some related `subscriptionDeliveryAttemptsByDeliveryId` exist."""
-  subscriptionDeliveryAttemptsByDeliveryIdExist: Boolean
-
-  """Filter by the object’s `subscription` relation."""
-  subscription: EventSubscriptionFilter
-
   """Checks for all expressions in this list."""
   and: [SubscriptionDeliveryFilter!]
 
@@ -7828,31 +6836,6 @@ input SubscriptionDeliveryFilter {
 
   """Negates the expression."""
   not: SubscriptionDeliveryFilter
-}
-
-"""
-A filter to be used against many `SubscriptionDeliveryAttempt` object types. All fields are combined with a logical ‘and.’
-"""
-input SubscriptionDeliveryToManySubscriptionDeliveryAttemptFilter {
-  """
-  Every related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: SubscriptionDeliveryAttemptFilter
-
-  """
-  Some related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: SubscriptionDeliveryAttemptFilter
-
-  """
-  No related `SubscriptionDeliveryAttempt` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: SubscriptionDeliveryAttemptFilter
-
-  """
-  Aggregates across related `SubscriptionDeliveryAttempt` match the filter criteria.
-  """
-  aggregates: SubscriptionDeliveryAttemptAggregatesFilter
 }
 
 """
@@ -7898,9 +6881,6 @@ input SubscriptionDeliveryAttemptFilter {
   """Filter by the object’s `createdAt` field."""
   createdAt: DatetimeFilter
 
-  """Filter by the object’s `delivery` relation."""
-  delivery: SubscriptionDeliveryFilter
-
   """Checks for all expressions in this list."""
   and: [SubscriptionDeliveryAttemptFilter!]
 
@@ -7909,119 +6889,6 @@ input SubscriptionDeliveryAttemptFilter {
 
   """Negates the expression."""
   not: SubscriptionDeliveryAttemptFilter
-}
-
-"""
-A filter to be used against aggregates of `SubscriptionDeliveryAttempt` object types.
-"""
-input SubscriptionDeliveryAttemptAggregatesFilter {
-  """
-  A filter that must pass for the relevant `SubscriptionDeliveryAttempt` object to be included within the aggregate.
-  """
-  filter: SubscriptionDeliveryAttemptFilter
-
-  """Sum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
-  sum: SubscriptionDeliveryAttemptSumAggregateFilter
-
-  """
-  Distinct count aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  distinctCount: SubscriptionDeliveryAttemptDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
-  min: SubscriptionDeliveryAttemptMinAggregateFilter
-
-  """Maximum aggregate over matching `SubscriptionDeliveryAttempt` objects."""
-  max: SubscriptionDeliveryAttemptMaxAggregateFilter
-
-  """
-  Mean average aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  average: SubscriptionDeliveryAttemptAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  stddevSample: SubscriptionDeliveryAttemptStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  stddevPopulation: SubscriptionDeliveryAttemptStddevPopulationAggregateFilter
-
-  """
-  Sample variance aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  varianceSample: SubscriptionDeliveryAttemptVarianceSampleAggregateFilter
-
-  """
-  Population variance aggregate over matching `SubscriptionDeliveryAttempt` objects.
-  """
-  variancePopulation: SubscriptionDeliveryAttemptVariancePopulationAggregateFilter
-}
-
-input SubscriptionDeliveryAttemptSumAggregateFilter {
-  attempt: BigIntFilter
-  httpStatus: BigIntFilter
-  durationMs: BigIntFilter
-}
-
-input SubscriptionDeliveryAttemptDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  deliveryId: BigIntFilter
-  subscriptionId: BigIntFilter
-  organizationId: BigIntFilter
-  attempt: BigIntFilter
-  outcome: BigIntFilter
-  httpStatus: BigIntFilter
-  errorClass: BigIntFilter
-  error: BigIntFilter
-  durationMs: BigIntFilter
-  startedAt: BigIntFilter
-  finishedAt: BigIntFilter
-  createdAt: BigIntFilter
-}
-
-input SubscriptionDeliveryAttemptMinAggregateFilter {
-  attempt: IntFilter
-  httpStatus: IntFilter
-  durationMs: IntFilter
-}
-
-input SubscriptionDeliveryAttemptMaxAggregateFilter {
-  attempt: IntFilter
-  httpStatus: IntFilter
-  durationMs: IntFilter
-}
-
-input SubscriptionDeliveryAttemptAverageAggregateFilter {
-  attempt: BigFloatFilter
-  httpStatus: BigFloatFilter
-  durationMs: BigFloatFilter
-}
-
-input SubscriptionDeliveryAttemptStddevSampleAggregateFilter {
-  attempt: BigFloatFilter
-  httpStatus: BigFloatFilter
-  durationMs: BigFloatFilter
-}
-
-input SubscriptionDeliveryAttemptStddevPopulationAggregateFilter {
-  attempt: BigFloatFilter
-  httpStatus: BigFloatFilter
-  durationMs: BigFloatFilter
-}
-
-input SubscriptionDeliveryAttemptVarianceSampleAggregateFilter {
-  attempt: BigFloatFilter
-  httpStatus: BigFloatFilter
-  durationMs: BigFloatFilter
-}
-
-input SubscriptionDeliveryAttemptVariancePopulationAggregateFilter {
-  attempt: BigFloatFilter
-  httpStatus: BigFloatFilter
-  durationMs: BigFloatFilter
 }
 
 """
@@ -8079,14 +6946,6 @@ input EventSubscriptionFilter {
   """Filter by the object’s `targetHint` field."""
   targetHint: StringFilter
 
-  """
-  Filter by the object’s `subscriptionDeliveriesBySubscriptionId` relation.
-  """
-  subscriptionDeliveriesBySubscriptionId: EventSubscriptionToManySubscriptionDeliveryFilter
-
-  """Some related `subscriptionDeliveriesBySubscriptionId` exist."""
-  subscriptionDeliveriesBySubscriptionIdExist: Boolean
-
   """Checks for all expressions in this list."""
   and: [EventSubscriptionFilter!]
 
@@ -8095,135 +6954,6 @@ input EventSubscriptionFilter {
 
   """Negates the expression."""
   not: EventSubscriptionFilter
-}
-
-"""
-A filter to be used against many `SubscriptionDelivery` object types. All fields are combined with a logical ‘and.’
-"""
-input EventSubscriptionToManySubscriptionDeliveryFilter {
-  """
-  Every related `SubscriptionDelivery` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: SubscriptionDeliveryFilter
-
-  """
-  Some related `SubscriptionDelivery` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: SubscriptionDeliveryFilter
-
-  """
-  No related `SubscriptionDelivery` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: SubscriptionDeliveryFilter
-
-  """
-  Aggregates across related `SubscriptionDelivery` match the filter criteria.
-  """
-  aggregates: SubscriptionDeliveryAggregatesFilter
-}
-
-"""
-A filter to be used against aggregates of `SubscriptionDelivery` object types.
-"""
-input SubscriptionDeliveryAggregatesFilter {
-  """
-  A filter that must pass for the relevant `SubscriptionDelivery` object to be included within the aggregate.
-  """
-  filter: SubscriptionDeliveryFilter
-
-  """Sum aggregate over matching `SubscriptionDelivery` objects."""
-  sum: SubscriptionDeliverySumAggregateFilter
-
-  """Distinct count aggregate over matching `SubscriptionDelivery` objects."""
-  distinctCount: SubscriptionDeliveryDistinctCountAggregateFilter
-
-  """Minimum aggregate over matching `SubscriptionDelivery` objects."""
-  min: SubscriptionDeliveryMinAggregateFilter
-
-  """Maximum aggregate over matching `SubscriptionDelivery` objects."""
-  max: SubscriptionDeliveryMaxAggregateFilter
-
-  """Mean average aggregate over matching `SubscriptionDelivery` objects."""
-  average: SubscriptionDeliveryAverageAggregateFilter
-
-  """
-  Sample standard deviation aggregate over matching `SubscriptionDelivery` objects.
-  """
-  stddevSample: SubscriptionDeliveryStddevSampleAggregateFilter
-
-  """
-  Population standard deviation aggregate over matching `SubscriptionDelivery` objects.
-  """
-  stddevPopulation: SubscriptionDeliveryStddevPopulationAggregateFilter
-
-  """
-  Sample variance aggregate over matching `SubscriptionDelivery` objects.
-  """
-  varianceSample: SubscriptionDeliveryVarianceSampleAggregateFilter
-
-  """
-  Population variance aggregate over matching `SubscriptionDelivery` objects.
-  """
-  variancePopulation: SubscriptionDeliveryVariancePopulationAggregateFilter
-}
-
-input SubscriptionDeliverySumAggregateFilter {
-  attempts: BigIntFilter
-  httpStatus: BigIntFilter
-}
-
-input SubscriptionDeliveryDistinctCountAggregateFilter {
-  rowId: BigIntFilter
-  subscriptionId: BigIntFilter
-  eventId: BigIntFilter
-  eventType: BigIntFilter
-  organizationId: BigIntFilter
-  payload: BigIntFilter
-  status: BigIntFilter
-  attempts: BigIntFilter
-  httpStatus: BigIntFilter
-  error: BigIntFilter
-  nextRetryAt: BigIntFilter
-  completedAt: BigIntFilter
-  createdAt: BigIntFilter
-  event: BigIntFilter
-  errorClass: BigIntFilter
-  lastAttemptAt: BigIntFilter
-}
-
-input SubscriptionDeliveryMinAggregateFilter {
-  attempts: IntFilter
-  httpStatus: IntFilter
-}
-
-input SubscriptionDeliveryMaxAggregateFilter {
-  attempts: IntFilter
-  httpStatus: IntFilter
-}
-
-input SubscriptionDeliveryAverageAggregateFilter {
-  attempts: BigFloatFilter
-  httpStatus: BigFloatFilter
-}
-
-input SubscriptionDeliveryStddevSampleAggregateFilter {
-  attempts: BigFloatFilter
-  httpStatus: BigFloatFilter
-}
-
-input SubscriptionDeliveryStddevPopulationAggregateFilter {
-  attempts: BigFloatFilter
-  httpStatus: BigFloatFilter
-}
-
-input SubscriptionDeliveryVarianceSampleAggregateFilter {
-  attempts: BigFloatFilter
-  httpStatus: BigFloatFilter
-}
-
-input SubscriptionDeliveryVariancePopulationAggregateFilter {
-  attempts: BigFloatFilter
-  httpStatus: BigFloatFilter
 }
 
 """Methods to use when ordering `SubscriptionDelivery`."""
@@ -12183,9 +10913,6 @@ type WorkflowDistinctCountAggregates {
   """Distinct count of cronExpression across the matching connection"""
   cronExpression: BigInt
 
-  """Distinct count of webhookSecret across the matching connection"""
-  webhookSecret: BigInt
-
   """Distinct count of lastRunAt across the matching connection"""
   lastRunAt: BigInt
 
@@ -12249,7 +10976,6 @@ enum WorkflowGroupBy {
   EXECUTOR
   VERSION
   CRON_EXPRESSION
-  WEBHOOK_SECRET
   LAST_RUN_AT
   LAST_RUN_AT_TRUNCATED_TO_HOUR
   LAST_RUN_AT_TRUNCATED_TO_DAY
@@ -12370,9 +11096,6 @@ input WorkflowCondition {
   """Checks for equality with the object’s `cronExpression` field."""
   cronExpression: String
 
-  """Checks for equality with the object’s `webhookSecret` field."""
-  webhookSecret: String
-
   """Checks for equality with the object’s `lastRunAt` field."""
   lastRunAt: Datetime
 
@@ -12410,8 +11133,6 @@ enum WorkflowOrderBy {
   VERSION_DESC
   CRON_EXPRESSION_ASC
   CRON_EXPRESSION_DESC
-  WEBHOOK_SECRET_ASC
-  WEBHOOK_SECRET_DESC
   LAST_RUN_AT_ASC
   LAST_RUN_AT_DESC
   LAST_RUN_STATUS_ASC
@@ -14311,7 +13032,6 @@ input PluginInput {
   isVerified: Boolean
   edgeCapable: Boolean
   config: JSON
-  authorId: UUID
   createdAt: Datetime
   updatedAt: Datetime
 }
@@ -14365,7 +13085,6 @@ input WorkflowInput {
   webhookSecret: String
   lastRunAt: Datetime
   lastRunStatus: String
-  createdBy: UUID
   createdAt: Datetime
   updatedAt: Datetime
 }
@@ -14649,7 +13368,6 @@ input PluginPatch {
   isVerified: Boolean
   edgeCapable: Boolean
   config: JSON
-  authorId: UUID
   createdAt: Datetime
   updatedAt: Datetime
 }
@@ -14707,7 +13425,6 @@ input WorkflowPatch {
   webhookSecret: String
   lastRunAt: Datetime
   lastRunStatus: String
-  createdBy: UUID
   createdAt: Datetime
   updatedAt: Datetime
 }

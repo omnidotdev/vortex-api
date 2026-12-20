@@ -1135,7 +1135,9 @@ const api = new Elysia({ prefix: "/api/v1" })
           });
         }
 
-        // If version > 1, verify previous version exists
+        // If version > 1, verify the caller's own previous version exists:
+        // versions chain within one organization, so another tenant's schema
+        // of the same name is neither linked nor revealed
         let previousVersionId: string | undefined;
 
         if (body.version > 1) {
@@ -1143,6 +1145,7 @@ const api = new Elysia({ prefix: "/api/v1" })
             where: and(
               eq(eventSchemaTable.name, body.name),
               eq(eventSchemaTable.version, body.version - 1),
+              eq(eventSchemaTable.organizationId, authInfo.organizationId),
             ),
           });
 
