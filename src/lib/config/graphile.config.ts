@@ -13,10 +13,14 @@ import {
   EventSubscriptionPlugin,
   IntegrationPlugin,
   McpServerPlugin,
+  NoRelationFiltersPlugin,
+  OrgReadScopePlugin,
   OrganizationScopePlugin,
   PluginPlugin,
+  ReferenceScopePlugin,
   WorkflowPlugin,
 } from "lib/graphql/plugins/authorization";
+import IntegrationConfigRedactionPlugin from "lib/graphql/plugins/encryption/IntegrationConfigRedaction.plugin";
 import IntegrationEncryptionPlugin from "lib/graphql/plugins/encryption/IntegrationEncryption.plugin";
 import PublishEventPlugin from "lib/graphql/plugins/publishEvent.plugin";
 import { DATABASE_URL, isDevEnv, isProdEnv } from "./env.config";
@@ -30,13 +34,19 @@ const authorizationPlugins = [
   EventSubscriptionPlugin,
   IntegrationPlugin,
   McpServerPlugin,
+  NoRelationFiltersPlugin,
+  OrgReadScopePlugin,
   OrganizationScopePlugin,
   PluginPlugin,
+  ReferenceScopePlugin,
   WorkflowPlugin,
 ];
 
 /** Encryption plugins for sensitive data */
-const encryptionPlugins = [IntegrationEncryptionPlugin];
+const encryptionPlugins = [
+  IntegrationEncryptionPlugin,
+  IntegrationConfigRedactionPlugin,
+];
 
 /** Custom mutation plugins */
 const mutationPlugins = [PublishEventPlugin];
@@ -192,6 +202,53 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     match: "organization_id",
     tags: { behavior: ["-update"] },
   },
+  // A row's primary key is fixed: patches cannot rename a row (the update
+  // mutation's `rowId` argument still names the row to update)
+  {
+    kind: "attribute" as const,
+    match: "id",
+    tags: { behavior: ["-update"] },
+  },
+  // An in-flight OAuth state and its PKCE verifier let whoever holds them
+  // finish the connection, so no member may read, filter or sort by them.
+  // The table is already mutation-locked
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.state",
+    tags: { behavior: ["-*"] },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.oauth_state.code_verifier",
+    tags: { behavior: ["-*"] },
+  },
+  // An MCP server's environment and request headers carry its credentials.
+  // Admins still set them on create and update, but nobody reads them back
+  // through GraphQL (vortex-app never does)
+  // An integration's config holds its credentials. It resolves to an empty
+  // object (IntegrationConfigRedaction) and no filter, sort, grouping or
+  // aggregate may test it
+  {
+    kind: "attribute" as const,
+    match: "public.integration.config",
+    tags: {
+      behavior: ["-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.env",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.mcp_server.headers",
+    tags: {
+      behavior: ["-select", "-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
   // Never expose the encrypted OAuth access/refresh tokens through GraphQL,
   // in output or in connection filters
   {
@@ -224,6 +281,29 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
   {
     kind: "attribute" as const,
     match: "public.event_subscription.target_hint",
+    tags: { behavior: ["-insert", "-update"] },
+  },
+  // A workflow's webhook secret triggers the workflow. Members read it to
+  // show the webhook URL in the editor, but no filter, condition, ordering,
+  // grouping or aggregate may test it, so it cannot be probed a value at a time
+  {
+    kind: "attribute" as const,
+    match: "public.workflow.webhook_secret",
+    tags: {
+      behavior: ["-filterBy", "-orderBy", "-groupBy", "-aggregate"],
+    },
+  },
+  // A row's author is the user who wrote it, never a value a caller picks:
+  // pointing it at another user would read that user back through the
+  // `author`/`user` relation
+  {
+    kind: "attribute" as const,
+    match: "public.workflow.created_by",
+    tags: { behavior: ["-insert", "-update"] },
+  },
+  {
+    kind: "attribute" as const,
+    match: "public.plugin.author_id",
     tags: { behavior: ["-insert", "-update"] },
   },
   // Created only through the REST API (target validation, sealing, and the

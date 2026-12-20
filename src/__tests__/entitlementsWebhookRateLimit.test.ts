@@ -58,7 +58,7 @@ const delivery = (signed = true) => {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "cf-connecting-ip": WORKER_IP,
+      "x-forwarded-for": WORKER_IP,
       "x-billing-signature": signature,
     },
     body,
@@ -68,7 +68,7 @@ const delivery = (signed = true) => {
 const graphql = () =>
   new Request("http://localhost/graphql", {
     method: "POST",
-    headers: { "cf-connecting-ip": WORKER_IP },
+    headers: { "x-forwarded-for": WORKER_IP },
   });
 
 describe("entitlement deliveries and the rate limit", () => {
@@ -103,5 +103,57 @@ describe("entitlement deliveries and the rate limit", () => {
     for (let i = 0; i < MAX * 2; i++) {
       expect((await app.handle(delivery(false))).status).toBe(401);
     }
+  });
+});
+
+describe("the rate limit's client address", () => {
+  /** A route behind the limit, for one request per client */
+  const createKeyedApp = () =>
+    new Elysia()
+      .use(createRateLimit({ max: 1 }))
+      .post("/graphql", () => ({ data: null }));
+
+  const from = (headers: Record<string, string>) =>
+    new Request("http://localhost/graphql", { method: "POST", headers });
+
+  it("gives each client the ingress recorded its own budget", async () => {
+    const app = createKeyedApp();
+
+    expect(
+      (await app.handle(from({ "x-forwarded-for": "198.51.100.1" }))).status,
+    ).toBe(200);
+    expect(
+      (await app.handle(from({ "x-forwarded-for": "198.51.100.1" }))).status,
+    ).toBe(429);
+    expect(
+      (await app.handle(from({ "x-forwarded-for": "198.51.100.2" }))).status,
+    ).toBe(200);
+  });
+
+  it("ignores client-written entries, x-real-ip and cf-connecting-ip", async () => {
+    const app = createKeyedApp();
+
+    expect(
+      (
+        await app.handle(
+          from({
+            "x-forwarded-for": "1.1.1.1, 198.51.100.3",
+            "x-real-ip": "10.0.0.1",
+            "cf-connecting-ip": "10.0.1.1",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.handle(
+          from({
+            "x-forwarded-for": "2.2.2.2, 198.51.100.3",
+            "x-real-ip": "10.0.0.2",
+            "cf-connecting-ip": "10.0.1.2",
+          }),
+        )
+      ).status,
+    ).toBe(429);
   });
 });

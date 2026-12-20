@@ -221,9 +221,10 @@ export const HALCYON_CHRONICLE_SUBSCRIPTIONS = HALCYON_AUDIT_EVENT_TYPES.map(
 /**
  * Deliver a Fractal billing event to the operator's webhook so it scales the
  * owner's workspaces to zero (on suspend) or restores them (on resume). The
- * operator does not verify HMAC on these in-cluster routes, but hmacSecret is
- * NOT NULL, so a non-empty secret is still required to sign. payloadMode "data"
- * (the column default) delivers the flat event.data the operator deserializes.
+ * operator verifies the HMAC signature on these routes and refuses unsigned or
+ * mismatched deliveries, so the secret must match the operator's
+ * FRACTAL_PLATFORM_WEBHOOK_SECRET. payloadMode "data" (the column default)
+ * delivers the flat event.data the operator deserializes.
  */
 const operatorBillingSubscription = (
   name: string,
@@ -1306,7 +1307,9 @@ export const aetherSubscriptions = ({
 
 /**
  * Fractal: a deleted workspace's projects are deleted (services sleep, then
- * the operator purges them). A member who leaves a workspace has the API
+ * the operator purges them), and so are its API tokens. A deleted account's
+ * API tokens are deleted in every workspace (Gatekeeper sends no
+ * `member.removed` for a deleted workspace or account). A member who leaves a workspace has the API
  * tokens they made for it revoked, and a member whose role changes has the
  * workspace's admin rights taken off their tokens unless they still own or
  * administer it (fractal-api re-reads the role from Gatekeeper, so the event
@@ -1328,11 +1331,15 @@ export const fractalSubscriptions = ({
     events: [
       {
         type: "gatekeeper.organization.deleted",
-        purpose: "delete the workspace's projects",
+        purpose: "delete the workspace's projects and API tokens",
       },
       {
         type: "gatekeeper.member.removed",
         purpose: "revoke the API tokens the departed member made for it",
+      },
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete every API token the account made",
       },
       {
         type: "gatekeeper.member.role_changed",
@@ -1469,6 +1476,9 @@ export const workspaceDeletionReceivers = () => [
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose:
       "delete the workspace's saved sites, audits, findings, fixes, and usage records",
+    memberPurpose:
+      "revoke the API keys a removed member created for the workspace",
+    accountPurpose: "revoke every API key the deleted account created",
   },
   {
     product: "chronicle",

@@ -105,7 +105,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     }
   });
 
-  test("Fractal gets workspace deletions and updates, and member removals and role changes", () => {
+  test("Fractal gets workspace and account deletions, workspace updates, and member removals and role changes", () => {
     const subs = fractalSubscriptions({
       apiUrl: "https://api.fractal.omni.dev",
       secret: "f-secret",
@@ -114,6 +114,7 @@ describe("Keystone and Fractal identity subscriptions", () => {
     expect(subs.map((sub) => [sub.name, sub.typePattern])).toEqual([
       ["fractal-idp-organization-deleted", "gatekeeper.organization.deleted"],
       ["fractal-idp-member-removed", "gatekeeper.member.removed"],
+      ["fractal-idp-user-deleted", "gatekeeper.user.deleted"],
       ["fractal-idp-member-role-changed", "gatekeeper.member.role_changed"],
       ["fractal-idp-organization-updated", "gatekeeper.organization.updated"],
     ]);
@@ -547,20 +548,20 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, and Signet so its API keys are revoked", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, and Signet and Halcyon so their API keys are revoked", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["signet", "crystal", "halo"]);
+    ).toEqual(["signet", "crystal", "halo", "halcyon"]);
   });
 
-  test("Signet and Halo get member removals so a departed member's API keys and store ownership are revoked", () => {
+  test("Signet, Halo and Halcyon get member removals so a departed member's API keys and store ownership are revoked", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "memberPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["signet", "halo"]);
+    ).toEqual(["signet", "halo", "halcyon"]);
   });
 
   test("covers every product that deletes workspace data on this event", () => {
@@ -636,7 +637,7 @@ describe("workspace-deletion subscriptions", () => {
     ]);
   });
 
-  test("Halcyon gets workspace deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
+  test("Halcyon gets workspace deletions, member removals and account deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
     const halcyon = workspaceDeletionReceivers().find(
       (r) => r.product === "halcyon",
     );
@@ -645,6 +646,9 @@ describe("workspace-deletion subscriptions", () => {
       receiverSecret: "IDP_WEBHOOK_SECRET",
       purpose:
         "delete the workspace's saved sites, audits, findings, fixes, and usage records",
+      memberPurpose:
+        "revoke the API keys a removed member created for the workspace",
+      accountPurpose: "revoke every API key the deleted account created",
     });
 
     const subs = workspaceDeletionSubscriptions(
@@ -652,6 +656,8 @@ describe("workspace-deletion subscriptions", () => {
         {
           ...receiver("halcyon", "https://api.halcyon.omni.dev", "hc-secret"),
           purpose: halcyon?.purpose ?? "",
+          memberPurpose: halcyon?.memberPurpose,
+          accountPurpose: halcyon?.accountPurpose,
         },
       ],
       () => {},
@@ -666,7 +672,23 @@ describe("workspace-deletion subscriptions", () => {
         "https://api.halcyon.omni.dev/webhooks/idp",
         "hc-secret",
       ],
+      [
+        "halcyon-idp-member-removed",
+        "gatekeeper.member.removed",
+        "https://api.halcyon.omni.dev/webhooks/idp",
+        "hc-secret",
+      ],
+      [
+        "halcyon-idp-user-deleted",
+        "gatekeeper.user.deleted",
+        "https://api.halcyon.omni.dev/webhooks/idp",
+        "hc-secret",
+      ],
     ]);
+    // The flat shape halcyon-api dispatches on, with the removal time
+    for (const sub of subs) {
+      expect(sub.transform).toBe(IDP_EVENT_TRANSFORM);
+    }
   });
 
   test("Halcyon is left out, with a warning, until its URL and secret are set", () => {

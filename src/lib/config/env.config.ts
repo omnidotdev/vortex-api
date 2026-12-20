@@ -14,6 +14,17 @@ const PORT = process.env.PORT ?? "4000";
 const HOST = process.env.HOST ?? "0.0.0.0";
 const DATABASE_URL = process.env.DATABASE_URL;
 const AUTH_BASE_URL = process.env.AUTH_BASE_URL;
+// Comma-separated audiences a JWT access token must carry (defaults to
+// https://api.vortex.omni.dev). Opaque tokens carry none and are checked by
+// userinfo
+const AUTH_AUDIENCE = process.env.AUTH_AUDIENCE;
+// Comma-separated OAuth client ids of Vortex's own sign-in clients. An opaque
+// token from any other client is logged or refused (see AUTH_AUDIENCE_MODE).
+// Unset accepts opaque tokens from any client
+const AUTH_CLIENT_IDS = process.env.AUTH_CLIENT_IDS;
+// `log` (default) accepts a token issued for another API or client and logs
+// it; `enforce` refuses it
+const AUTH_AUDIENCE_MODE = process.env.AUTH_AUDIENCE_MODE;
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY;
 // Unset uses the armor plugin default sized to the app's largest query
 const GRAPHQL_MAX_COMPLEXITY_COST = process.env.GRAPHQL_MAX_COMPLEXITY_COST;
@@ -50,8 +61,9 @@ const CHRONICLE_API_URL = process.env.CHRONICLE_API_URL;
 const CHRONICLE_WEBHOOK_SECRET = process.env.CHRONICLE_WEBHOOK_SECRET;
 // Fractal operator billing webhooks: Vortex delivers aether.billing.suspended /
 // .suspension_lifted to the operator so paused/suspended workspaces scale to zero
-// and resume. In-cluster delivery (operator does not verify HMAC), so the URL
-// defaults to the in-cluster service and the secret only needs to be non-empty.
+// and resume. Delivered in-cluster, so the URL defaults to the in-cluster
+// service. The operator verifies the HMAC signature, so the secret must match
+// its FRACTAL_PLATFORM_WEBHOOK_SECRET
 const FRACTAL_OPERATOR_WEBHOOK_URL =
   process.env.FRACTAL_OPERATOR_WEBHOOK_URL ??
   "http://fractal-operator-webhook.fractal-system.svc.cluster.local:8082";
@@ -411,7 +423,10 @@ export {
   AUTHZ_SERVICE_KEY,
   // AuthZ sync webhook
   AUTHZ_WEBHOOK_SECRET,
+  AUTH_AUDIENCE,
+  AUTH_AUDIENCE_MODE,
   AUTH_BASE_URL,
+  AUTH_CLIENT_IDS,
   AUTH_DEBUG,
   // auth webhooks
   AUTH_WEBHOOK_SECRET,
