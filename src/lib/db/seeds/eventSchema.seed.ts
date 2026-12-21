@@ -362,6 +362,25 @@ const privateEvents: Omit<
     ),
   },
   {
+    name: "gatekeeper.user.referred",
+    source: "omni.gatekeeper",
+    description:
+      "New user account created through a partner referral code (once per account)",
+    // Mirrors what Gatekeeper's emitUserReferred sends; the email arrives
+    // hashed so a consumer can refuse a self-referral without receiving it
+    payloadSchema: schema(
+      {
+        userId: str("Referred user ID"),
+        code: str("Normalized partner referral code"),
+        emailSha256: str(
+          "Hex SHA-256 of the user's trimmed, lowercased email address",
+        ),
+        referredAt: iso("When the referral was recorded"),
+      },
+      ["userId", "code", "emailSha256", "referredAt"],
+    ),
+  },
+  {
     name: "gatekeeper.user.updated",
     source: "omni.gatekeeper",
     description:
