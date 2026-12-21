@@ -43,6 +43,7 @@ import {
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
   MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
+  MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET,
   MANTLE_SIGNET_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MYFI_API_URL,
@@ -532,6 +533,63 @@ export const mantleKeystoneFormSubscription = ({
   payloadMode: "envelope",
   transform: null,
 });
+
+/**
+ * Deliver the events Omni's own partner program runs on to Mantle:
+ * `gatekeeper.user.referred` records a sign-up through a partner's link,
+ * `aether.invoice.paid` credits a referred customer's paid invoice and
+ * `aether.invoice.refunded` undoes it. mantle-api records them in the
+ * workspace named by its OMNI_PARTNERS_ORGANIZATION_ID and acks the rest.
+ * One subscription per type, since a type pattern is one glob.
+ *
+ * Signed `x-vortex-signature` with MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET, which
+ * must equal mantle-api's OMNI_PARTNERS_WEBHOOK_SECRET. payloadMode
+ * "envelope" so mantle-api reads the CloudEvents type, time and data directly.
+ * The referral carries a hash of the email, never the address
+ */
+export const mantleOmniPartnersSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => {
+  const targetUrl = `${apiUrl.replace(/\/+$/, "")}/webhooks/omni-partners`;
+  const shared = {
+    targetUrl,
+    hmacSecret: secret,
+    signatureHeader: "x-vortex-signature",
+    payloadMode: "envelope",
+    transform: null,
+  };
+
+  return [
+    {
+      name: "mantle-omni-partners-referrals",
+      description:
+        "Deliver gatekeeper.user.referred to mantle-api to record a sign-up through an Omni partner's link",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.referred",
+      ...shared,
+    },
+    {
+      name: "mantle-omni-partners-invoices-paid",
+      description:
+        "Deliver aether.invoice.paid to mantle-api to credit an Omni partner for a referred customer's paid invoice",
+      sourcePattern: "omni.aether",
+      typePattern: "aether.invoice.paid",
+      ...shared,
+    },
+    {
+      name: "mantle-omni-partners-invoices-refunded",
+      description:
+        "Deliver aether.invoice.refunded to mantle-api to reverse an Omni partner's credit for a refunded invoice",
+      sourcePattern: "omni.aether",
+      typePattern: "aether.invoice.refunded",
+      ...shared,
+    },
+  ];
+};
 
 /**
  * Deliver Signet's document outcomes to Mantle, which records a partner's
@@ -1841,6 +1899,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "MANTLE_API_URL / MANTLE_SIGNET_WEBHOOK_SECRET not set, Mantle partner onboarding outcomes from Signet disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...mantleOmniPartnersSubscriptions({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET not set, Omni partner program referrals and invoice credits in Mantle disabled",
     );
   }
 

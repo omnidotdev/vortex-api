@@ -216,6 +216,12 @@ const MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET =
 // equal mantle-api's SIGNET_EVENTS_WEBHOOK_SECRET; seeded only when it and
 // MANTLE_API_URL are set
 const MANTLE_SIGNET_WEBHOOK_SECRET = process.env.MANTLE_SIGNET_WEBHOOK_SECRET;
+// Omni's partner program: Vortex delivers gatekeeper.user.referred,
+// aether.invoice.paid and aether.invoice.refunded to mantle-api's
+// /webhooks/omni-partners. The secret must equal mantle-api's
+// OMNI_PARTNERS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
+const MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET =
+  process.env.MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET;
 const MYFI_IDP_WEBHOOK_SECRET = process.env.MYFI_IDP_WEBHOOK_SECRET;
 const MANTLE_API_URL = process.env.MANTLE_API_URL;
 const MANTLE_IDP_WEBHOOK_SECRET = process.env.MANTLE_IDP_WEBHOOK_SECRET;
@@ -504,6 +510,8 @@ export {
   MANTLE_IDP_WEBHOOK_SECRET,
   // Mantle people from Keystone site form messages
   MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
+  // Omni partner program referrals and invoices to Mantle
+  MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET,
   // Mantle partner onboarding outcomes from Signet
   MANTLE_SIGNET_WEBHOOK_SECRET,
   // Herald marketing_email opt-out delivery
