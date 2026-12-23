@@ -222,6 +222,12 @@ const MANTLE_SIGNET_WEBHOOK_SECRET = process.env.MANTLE_SIGNET_WEBHOOK_SECRET;
 // OMNI_PARTNERS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
 const MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET =
   process.env.MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET;
+// Partner codes on Halo orders: Vortex delivers halo.order.confirmed,
+// halo.order.cancelled and halo.payment.refunded to mantle-api's
+// /webhooks/halo-partners. The secret must equal mantle-api's
+// HALO_PARTNERS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
+const MANTLE_HALO_PARTNERS_WEBHOOK_SECRET =
+  process.env.MANTLE_HALO_PARTNERS_WEBHOOK_SECRET;
 const MYFI_IDP_WEBHOOK_SECRET = process.env.MYFI_IDP_WEBHOOK_SECRET;
 const MANTLE_API_URL = process.env.MANTLE_API_URL;
 const MANTLE_IDP_WEBHOOK_SECRET = process.env.MANTLE_IDP_WEBHOOK_SECRET;
@@ -505,6 +511,8 @@ export {
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
+  // Partner codes on Halo orders to Mantle
+  MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
   // Mantle consent withdrawal on Herald unsubscribes
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,

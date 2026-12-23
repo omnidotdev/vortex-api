@@ -40,6 +40,7 @@ import {
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
+  MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
   MANTLE_IDP_WEBHOOK_SECRET,
   MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET,
@@ -586,6 +587,101 @@ export const mantleOmniPartnersSubscriptions = ({
         "Deliver aether.invoice.refunded to mantle-api to reverse an Omni partner's credit for a refunded invoice",
       sourcePattern: "omni.aether",
       typePattern: "aether.invoice.refunded",
+      ...shared,
+    },
+  ];
+};
+
+/**
+ * What Mantle's Halo partner orders read from a Halo order event: the
+ * order, its store and the store's workspace, the code and the money for a
+ * confirmed order with, per line, only its product, quantity, total and the
+ * code's coverage and share of the discount (so commission is paid on the
+ * items the code covers), and the running refunded total for a refund.
+ * Envelope mode with this transform, so no buyer email or address, and no
+ * line title, reaches Mantle. `id` is the event id (stable across retries).
+ * Fields the event does not carry are omitted
+ */
+export const MANTLE_HALO_PARTNERS_TRANSFORM = [
+  "{",
+  '  "id": id,',
+  '  "type": type,',
+  '  "time": time,',
+  '  "data": {',
+  '    "orderId": data.orderId,',
+  '    "storeId": data.storeId,',
+  '    "organizationId": data.organizationId,',
+  '    "discountCode": data.discountCode,',
+  '    "currency": data.currency,',
+  '    "subtotal": data.subtotal,',
+  '    "discountTotal": data.discountTotal,',
+  '    "shippingTotal": data.shippingTotal,',
+  '    "taxTotal": data.taxTotal,',
+  '    "total": data.total,',
+  '    "lines": data.lines ? [data.lines.{',
+  '      "productId": productId,',
+  '      "quantity": quantity,',
+  '      "total": total,',
+  '      "discountApplied": discountApplied,',
+  '      "discountAmount": discountAmount',
+  "    }],",
+  '    "refundedAmount": data.refundedAmount,',
+  '    "full": data.full',
+  "  }",
+  "}",
+].join("\n");
+
+/**
+ * Deliver Halo order outcomes to Mantle, for partner programs that sell on
+ * Halo: `halo.order.confirmed` (only an order with a discount code) credits
+ * the partner whose code it used, `halo.order.cancelled` and
+ * `halo.payment.refunded` undo it. mantle-api records each in the program
+ * naming the order's Halo store in the store's own workspace and acks the
+ * rest. One subscription per type, since a type pattern is one glob.
+ *
+ * Signed `x-vortex-signature` with MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
+ * which must equal mantle-api's HALO_PARTNERS_WEBHOOK_SECRET. Envelope mode
+ * with {@link MANTLE_HALO_PARTNERS_TRANSFORM}, so mantle-api reads the
+ * CloudEvents type, time and data directly and gets no buyer details
+ */
+export const mantleHaloPartnersSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => {
+  const shared = {
+    sourcePattern: "omni.halo",
+    targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/halo-partners`,
+    hmacSecret: secret,
+    signatureHeader: "x-vortex-signature",
+    payloadMode: "envelope",
+    transform: MANTLE_HALO_PARTNERS_TRANSFORM,
+  };
+
+  return [
+    {
+      name: "mantle-halo-partners-orders-confirmed",
+      description:
+        "Deliver halo.order.confirmed with a discount code to mantle-api to credit the partner whose code the order used",
+      typePattern: "halo.order.confirmed",
+      condition:
+        "has(event.data.discountCode) && event.data.discountCode != null",
+      ...shared,
+    },
+    {
+      name: "mantle-halo-partners-orders-cancelled",
+      description:
+        "Deliver halo.order.cancelled to mantle-api to reverse a partner's credit for a cancelled order",
+      typePattern: "halo.order.cancelled",
+      ...shared,
+    },
+    {
+      name: "mantle-halo-partners-payments-refunded",
+      description:
+        "Deliver halo.payment.refunded to mantle-api to reverse or review a partner's credit for a refunded order",
+      typePattern: "halo.payment.refunded",
       ...shared,
     },
   ];
@@ -1912,6 +2008,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "MANTLE_API_URL / MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET not set, Omni partner program referrals and invoice credits in Mantle disabled",
+    );
+  }
+
+  if (MANTLE_API_URL && MANTLE_HALO_PARTNERS_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...mantleHaloPartnersSubscriptions({
+        apiUrl: MANTLE_API_URL,
+        secret: MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MANTLE_API_URL / MANTLE_HALO_PARTNERS_WEBHOOK_SECRET not set, partner codes on Halo orders in Mantle disabled",
     );
   }
 
