@@ -71,7 +71,7 @@ describe("Mantle Halo partners subscriptions", () => {
     secret: "halo-partners-secret",
   });
 
-  test("deliver confirmed and cancelled orders and refunds, signed, to the Halo partners webhook", () => {
+  test("deliver confirmed and cancelled orders, refunds and disputes, signed, to the Halo partners webhook", () => {
     expect(subs.map((s) => [s.name, s.sourcePattern, s.typePattern])).toEqual([
       [
         "mantle-halo-partners-orders-confirmed",
@@ -88,6 +88,11 @@ describe("Mantle Halo partners subscriptions", () => {
         "omni.halo",
         "halo.payment.refunded",
       ],
+      [
+        "mantle-halo-partners-payments-disputed",
+        "omni.halo",
+        "halo.payment.disputed",
+      ],
     ]);
     for (const sub of subs)
       expect(sub).toMatchObject({
@@ -99,13 +104,14 @@ describe("Mantle Halo partners subscriptions", () => {
       });
   });
 
-  test("match only those three Halo events", () => {
+  test("match only those four Halo events", () => {
     const matches = (type: string) =>
       subs.some((sub) => matchGlobPattern(sub.typePattern, type));
 
     expect(matches("halo.order.confirmed")).toBe(true);
     expect(matches("halo.order.cancelled")).toBe(true);
     expect(matches("halo.payment.refunded")).toBe(true);
+    expect(matches("halo.payment.disputed")).toBe(true);
     expect(matches("halo.order.completed")).toBe(false);
     expect(matches("halo.payment.captured")).toBe(false);
   });
@@ -183,6 +189,47 @@ describe("Mantle Halo partners subscriptions", () => {
         refundedAmount: 5512,
         currency: "USD",
         full: true,
+      },
+    });
+  });
+
+  test("deliver every dispute state, with no condition", () => {
+    const disputed = subs.find(
+      (sub) => sub.typePattern === "halo.payment.disputed",
+    );
+    expect(disputed).toBeDefined();
+    expect(disputed && "condition" in disputed).toBe(false);
+  });
+
+  test("the transform keeps the dispute and nothing about the buyer", async () => {
+    const delivered = await jsonata(MANTLE_HALO_PARTNERS_TRANSFORM).evaluate(
+      envelope("halo.payment.disputed", {
+        orderId: "order-1",
+        storeId: "store-1",
+        organizationId: "org-1",
+        disputeId: "dp_1",
+        status: "needs_response",
+        amountDisputed: 5512,
+        currency: "USD",
+        disputedAt: "2026-12-20T09:30:00.000Z",
+        // Never sent by Halo, but stripped if it ever were
+        buyerEmail: "buyer@example.com",
+      }),
+    );
+
+    expect(delivered).toEqual({
+      id: "evt-1",
+      type: "halo.payment.disputed",
+      time: "2026-12-21T12:00:00.000Z",
+      data: {
+        orderId: "order-1",
+        storeId: "store-1",
+        organizationId: "org-1",
+        disputeId: "dp_1",
+        status: "needs_response",
+        amountDisputed: 5512,
+        currency: "USD",
+        disputedAt: "2026-12-20T09:30:00.000Z",
       },
     });
   });
