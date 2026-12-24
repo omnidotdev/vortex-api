@@ -548,12 +548,55 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, and Signet and Halcyon so their API keys are revoked", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, and Mantle so the account leaves Omni's partner program", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["signet", "crystal", "halo", "halcyon"]);
+    ).toEqual(["signet", "mantle", "crystal", "halo", "halcyon"]);
+  });
+
+  test("Mantle gets account deletions at its /webhooks/idp, alongside workspace deletions, verified with its IDP_WEBHOOK_SECRET", () => {
+    const mantle = workspaceDeletionReceivers().find(
+      (r) => r.product === "mantle",
+    );
+    expect(mantle).toMatchObject({ receiverSecret: "IDP_WEBHOOK_SECRET" });
+
+    const subs = workspaceDeletionSubscriptions(
+      [
+        {
+          ...receiver("mantle", "https://api.mantle.omni.dev/", "m-secret"),
+          purpose: mantle?.purpose ?? "",
+          accountPurpose: mantle?.accountPurpose,
+        },
+      ],
+      () => {},
+    );
+
+    expect(
+      subs.map((s) => [s.name, s.typePattern, s.targetUrl, s.hmacSecret]),
+    ).toEqual([
+      [
+        "mantle-idp-organization-deleted",
+        "gatekeeper.organization.deleted",
+        "https://api.mantle.omni.dev/webhooks/idp",
+        "m-secret",
+      ],
+      [
+        "mantle-idp-user-deleted",
+        "gatekeeper.user.deleted",
+        "https://api.mantle.omni.dev/webhooks/idp",
+        "m-secret",
+      ],
+    ]);
+    for (const sub of subs) {
+      expect(sub).toMatchObject({
+        sourcePattern: "omni.gatekeeper",
+        signatureHeader: "x-idp-signature",
+        payloadMode: "envelope",
+        transform: IDP_EVENT_TRANSFORM,
+      });
+    }
   });
 
   test("Signet, Halo and Halcyon get member removals so a departed member's API keys and store ownership are revoked", () => {
