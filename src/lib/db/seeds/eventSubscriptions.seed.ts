@@ -1642,6 +1642,8 @@ export const workspaceDeletionReceivers = () => [
     secret: MANTLE_IDP_WEBHOOK_SECRET,
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose: "delete the workspace's clients, catalog, quotes, and invoices",
+    accountPurpose:
+      "remove the deleted account's records from Omni's partner program",
   },
   {
     product: "crystal",
