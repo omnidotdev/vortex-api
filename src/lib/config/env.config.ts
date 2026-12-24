@@ -217,14 +217,14 @@ const MANTLE_KEYSTONE_EVENTS_WEBHOOK_SECRET =
 // MANTLE_API_URL are set
 const MANTLE_SIGNET_WEBHOOK_SECRET = process.env.MANTLE_SIGNET_WEBHOOK_SECRET;
 // Omni's partner program: Vortex delivers gatekeeper.user.referred,
-// aether.invoice.paid and aether.invoice.refunded to mantle-api's
-// /webhooks/omni-partners. The secret must equal mantle-api's
+// aether.invoice.paid, aether.invoice.refunded and aether.invoice.disputed to
+// mantle-api's /webhooks/omni-partners. The secret must equal mantle-api's
 // OMNI_PARTNERS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
 const MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET =
   process.env.MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET;
 // Partner codes on Halo orders: Vortex delivers halo.order.confirmed,
-// halo.order.cancelled and halo.payment.refunded to mantle-api's
-// /webhooks/halo-partners. The secret must equal mantle-api's
+// halo.order.cancelled, halo.payment.refunded and halo.payment.disputed to
+// mantle-api's /webhooks/halo-partners. The secret must equal mantle-api's
 // HALO_PARTNERS_WEBHOOK_SECRET; seeded only when it and MANTLE_API_URL are set
 const MANTLE_HALO_PARTNERS_WEBHOOK_SECRET =
   process.env.MANTLE_HALO_PARTNERS_WEBHOOK_SECRET;

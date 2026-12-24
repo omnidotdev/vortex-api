@@ -538,10 +538,11 @@ export const mantleKeystoneFormSubscription = ({
 /**
  * Deliver the events Omni's own partner program runs on to Mantle:
  * `gatekeeper.user.referred` records a sign-up through a partner's link,
- * `aether.invoice.paid` credits a referred customer's paid invoice and
- * `aether.invoice.refunded` undoes it. mantle-api records them in the
- * workspace named by its OMNI_PARTNERS_ORGANIZATION_ID and acks the rest.
- * One subscription per type, since a type pattern is one glob.
+ * `aether.invoice.paid` credits a referred customer's paid invoice,
+ * `aether.invoice.refunded` undoes it and `aether.invoice.disputed` reports a
+ * chargeback on it. mantle-api records them in the workspace named by its
+ * OMNI_PARTNERS_ORGANIZATION_ID and acks the rest. One subscription per type,
+ * since a type pattern is one glob.
  *
  * Signed `x-vortex-signature` with MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET, which
  * must equal mantle-api's OMNI_PARTNERS_WEBHOOK_SECRET. payloadMode
@@ -589,6 +590,14 @@ export const mantleOmniPartnersSubscriptions = ({
       typePattern: "aether.invoice.refunded",
       ...shared,
     },
+    {
+      name: "mantle-omni-partners-invoices-disputed",
+      description:
+        "Deliver aether.invoice.disputed to mantle-api so an Omni partner earns nothing on a charged-back invoice",
+      sourcePattern: "omni.aether",
+      typePattern: "aether.invoice.disputed",
+      ...shared,
+    },
   ];
 };
 
@@ -597,7 +606,8 @@ export const mantleOmniPartnersSubscriptions = ({
  * order, its store and the store's workspace, the code and the money for a
  * confirmed order with, per line, only its product, quantity, total and the
  * code's coverage and share of the discount (so commission is paid on the
- * items the code covers), and the running refunded total for a refund.
+ * items the code covers), the running refunded total for a refund, and the
+ * dispute's id, Stripe status, disputed amount and open time for a dispute.
  * Envelope mode with this transform, so no buyer email or address, and no
  * line title, reaches Mantle. `id` is the event id (stable across retries).
  * Fields the event does not carry are omitted
@@ -626,7 +636,11 @@ export const MANTLE_HALO_PARTNERS_TRANSFORM = [
   '      "discountAmount": discountAmount',
   "    }],",
   '    "refundedAmount": data.refundedAmount,',
-  '    "full": data.full',
+  '    "full": data.full,',
+  '    "disputeId": data.disputeId,',
+  '    "status": data.status,',
+  '    "amountDisputed": data.amountDisputed,',
+  '    "disputedAt": data.disputedAt',
   "  }",
   "}",
 ].join("\n");
@@ -635,7 +649,8 @@ export const MANTLE_HALO_PARTNERS_TRANSFORM = [
  * Deliver Halo order outcomes to Mantle, for partner programs that sell on
  * Halo: `halo.order.confirmed` (only an order with a discount code) credits
  * the partner whose code it used, `halo.order.cancelled` and
- * `halo.payment.refunded` undo it. mantle-api records each in the program
+ * `halo.payment.refunded` undo it, and `halo.payment.disputed` reports a
+ * chargeback on it. mantle-api records each in the program
  * naming the order's Halo store in the store's own workspace and acks the
  * rest. One subscription per type, since a type pattern is one glob.
  *
@@ -682,6 +697,13 @@ export const mantleHaloPartnersSubscriptions = ({
       description:
         "Deliver halo.payment.refunded to mantle-api to reverse or review a partner's credit for a refunded order",
       typePattern: "halo.payment.refunded",
+      ...shared,
+    },
+    {
+      name: "mantle-halo-partners-payments-disputed",
+      description:
+        "Deliver halo.payment.disputed to mantle-api so a partner earns nothing on a charged-back order",
+      typePattern: "halo.payment.disputed",
       ...shared,
     },
   ];

@@ -20,7 +20,7 @@ describe("Mantle Omni partners subscriptions", () => {
     secret: "omni-partners-secret",
   });
 
-  test("deliver referrals and paid and refunded invoices, signed, as the untransformed envelope", () => {
+  test("deliver referrals and paid, refunded and disputed invoices, signed, as the untransformed envelope", () => {
     const shared = {
       targetUrl: "https://api.mantle.omni.dev/webhooks/omni-partners",
       hmacSecret: "omni-partners-secret",
@@ -29,7 +29,7 @@ describe("Mantle Omni partners subscriptions", () => {
       transform: null,
     };
 
-    expect(subs).toHaveLength(3);
+    expect(subs).toHaveLength(4);
     expect(subs[0]).toMatchObject({
       ...shared,
       name: "mantle-omni-partners-referrals",
@@ -48,15 +48,22 @@ describe("Mantle Omni partners subscriptions", () => {
       sourcePattern: "omni.aether",
       typePattern: "aether.invoice.refunded",
     });
+    expect(subs[3]).toMatchObject({
+      ...shared,
+      name: "mantle-omni-partners-invoices-disputed",
+      sourcePattern: "omni.aether",
+      typePattern: "aether.invoice.disputed",
+    });
   });
 
-  test("match only referrals and paid and refunded invoices", () => {
+  test("match only referrals and paid, refunded and disputed invoices", () => {
     const matches = (type: string) =>
       subs.some((sub) => matchGlobPattern(sub.typePattern, type));
 
     expect(matches("gatekeeper.user.referred")).toBe(true);
     expect(matches("aether.invoice.paid")).toBe(true);
     expect(matches("aether.invoice.refunded")).toBe(true);
+    expect(matches("aether.invoice.disputed")).toBe(true);
     expect(matches("gatekeeper.user.created")).toBe(false);
     expect(matches("aether.subscription.changed")).toBe(false);
   });
@@ -81,6 +88,7 @@ describe("Mantle Omni partners subscriptions", () => {
       ["mantle-omni-partners-referrals", null],
       ["mantle-omni-partners-invoices-paid", null],
       ["mantle-omni-partners-invoices-refunded", null],
+      ["mantle-omni-partners-invoices-disputed", null],
     ]);
   });
 });
