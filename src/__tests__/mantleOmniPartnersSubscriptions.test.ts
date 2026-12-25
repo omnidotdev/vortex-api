@@ -94,7 +94,7 @@ describe("Mantle Omni partners subscriptions", () => {
 });
 
 describe("gatekeeper.user.referred schema", () => {
-  test("accepts exactly what Gatekeeper's emitUserReferred sends", async () => {
+  test("accepts exactly what Gatekeeper sends, old payload included", async () => {
     let rows: { name: string; payloadSchema: Record<string, unknown> }[] = [];
     await seedEventSchemas(
       {
@@ -123,7 +123,18 @@ describe("gatekeeper.user.referred schema", () => {
       referredAt: "2026-12-21T12:00:00.000Z",
     };
 
+    // An event staged before Gatekeeper sent recent codes and the canonical
+    // hash still validates
     expect(validate(event)).toBe(true);
+    const current = {
+      ...event,
+      codes: ["partner-code", "site-tag"],
+      emailCanonicalSha256: "b".repeat(64),
+    };
+    expect(validate(current)).toBe(true);
+    expect(validate({ ...current, codes: [] })).toBe(false);
+    expect(validate({ ...current, codes: ["a", "b", "c", "d"] })).toBe(false);
+    expect(validate({ ...current, codes: "partner-code" })).toBe(false);
     // The address itself never travels with a referral
     expect(validate({ ...event, email: "someone@example.com" })).toBe(false);
     const { code: _code, ...withoutCode } = event;
