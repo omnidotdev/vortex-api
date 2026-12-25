@@ -18,13 +18,29 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { Elysia, t } from "elysia";
 
-import { IDP_WEBHOOK_SECRET } from "lib/config/env.config";
+import { IDP_WEBHOOK_SECRET, PLATFORM_ORG_ID } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
 
 import type { MembershipStore } from "lib/idp/membershipStore";
+
+/**
+ * What a failure was, for the log: its class and Postgres error code only. A
+ * failed query's message carries the query's params (emails, names), so it is
+ * never logged
+ */
+const errorFields = (err: unknown) => {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return {
+    errorName: err instanceof Error ? err.name : typeof err,
+    errorCode:
+      cause && typeof cause === "object" && "code" in cause
+        ? String(cause.code)
+        : undefined,
+  };
+};
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -45,7 +61,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
   }
 }
@@ -116,6 +132,39 @@ type IdpWebhookPayload =
 /** Gatekeeper user ids are UUIDs, as is the column they are stored in */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Workspace ids Gatekeeper issues; anything else is refused before any delete */
+const ORGANIZATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const isUserId = (value: unknown) =>
+  typeof value === "string" && UUID.test(value);
+const isOrganizationId = (value: unknown) =>
+  typeof value === "string" && ORGANIZATION_ID.test(value);
+
+/**
+ * The id a known event is missing or carries malformed, if any. A signed event
+ * without one is refused (400, so it dead-letters) rather than acknowledged
+ * with nothing done
+ */
+const invalidEventId = (body: unknown): "userId" | "organizationId" | null => {
+  const event: Record<string, unknown> =
+    body && typeof body === "object" ? { ...body } : {};
+  switch (event.eventType) {
+    case "user.deleted":
+      return isUserId(event.userId) ? null : "userId";
+    case "organization.created":
+    case "organization.deleted":
+    case "organization.updated":
+      return isOrganizationId(event.organizationId) ? null : "organizationId";
+    case "member.added":
+    case "member.removed":
+    case "member.role_changed":
+      if (!isOrganizationId(event.organizationId)) return "organizationId";
+      return isUserId(event.userId) ? null : "userId";
+    default:
+      return null;
+  }
+};
+
 /**
  * Verify HMAC-SHA256 signature from IDP.
  */
@@ -147,6 +196,8 @@ interface IdpWebhookOptions {
   secret?: string;
   /** Membership store the handlers write through, for tests */
   store?: MembershipStore;
+  /** The platform workspace, which no event deletes (defaults to PLATFORM_ORG_ID) */
+  platformOrgId?: string;
 }
 
 /**
@@ -193,6 +244,12 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
 
         const body = JSON.parse(rawBody) as IdpWebhookPayload;
 
+        const invalidId = invalidEventId(body);
+        if (invalidId) {
+          set.status = 400;
+          return { error: `Invalid ${invalidId}` };
+        }
+
         await publishEventBestEffort({
           type: "idp.event",
           source: "idp",
@@ -204,10 +261,6 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
 
         switch (body.eventType) {
           case "user.deleted":
-            if (typeof body.userId !== "string" || !UUID.test(body.userId)) {
-              set.status = 400;
-              return { error: "Invalid userId" };
-            }
             await handleUserDeleted(body, deps);
             break;
           case "organization.created":
@@ -215,6 +268,17 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
             // workspace until a member signs in
             break;
           case "organization.deleted":
+            // The platform workspace holds every product's subscriptions and
+            // schemas, so no event deletes it
+            if (
+              (options.platformOrgId ?? PLATFORM_ORG_ID) === body.organizationId
+            ) {
+              logger.error("Refusing to delete the platform workspace's data", {
+                organizationId: body.organizationId,
+              });
+              set.status = 400;
+              return { error: "Invalid organizationId" };
+            }
             await handleOrganizationDeleted(body, deps);
             break;
           case "organization.updated":
@@ -237,7 +301,7 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
         return { received: true };
       } catch (err) {
         logger.error("Error processing IDP webhook", {
-          error: err instanceof Error ? err.message : String(err),
+          ...errorFields(err),
         });
         set.status = 500;
         return { error: "Internal Server Error" };
@@ -291,7 +355,7 @@ export async function handleUserDeleted(
   } catch (err) {
     logger.error("Failed to delete the account's Vortex data", {
       idpUserId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -300,7 +364,9 @@ export async function handleUserDeleted(
 /**
  * Handle organization deleted event.
  * Cleans up everything Vortex keeps for the organization. Its members' role
- * tuples are Gatekeeper's to revoke (see the module doc)
+ * tuples are Gatekeeper's to revoke (see the module doc). Deletes only, so a
+ * redelivery, or a `user.deleted` for the personal workspace's owner landing
+ * before or after it, finds less to delete and changes nothing more
  */
 export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,
@@ -313,7 +379,7 @@ export async function handleOrganizationDeleted(
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -346,7 +412,7 @@ export async function handleOrganizationUpdated(
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -402,7 +468,7 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
     logger.error("Failed to add member to organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -463,7 +529,7 @@ export async function handleMemberRemoved(
     logger.error("Failed to remove member from organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -521,7 +587,7 @@ export async function handleMemberRoleChanged(
     logger.error("Failed to update member role in organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }

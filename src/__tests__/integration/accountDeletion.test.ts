@@ -49,8 +49,12 @@ const databaseAvailable = await (async () => {
   }
 })();
 
-const pool = new Pool({ connectionString: DATABASE_URL, max: 2 });
+const pool = new Pool({ connectionString: DATABASE_URL, max: 8 });
 const db = drizzle({ client: pool, schema, casing: "snake_case" });
+
+afterAll(async () => {
+  await pool.end();
+});
 
 const PERSONAL = `org-personal-${randomUUID()}`;
 const TEAM = `org-team-${randomUUID()}`;
@@ -184,7 +188,6 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
         .delete(userTable)
         .where(inArray(userTable.id, [alice.id, bob.id]));
     }
-    await pool.end();
   });
 
   test("deletes the account and its personal workspace, keeps team work detached", async () => {
@@ -276,3 +279,94 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
     expect(await snapshot()).toEqual(before);
   });
 });
+
+describe.skipIf(!databaseAvailable)(
+  "a personal workspace's deletion and its owner's, in either order",
+  () => {
+    /** An account with a personal workspace holding a workflow */
+    const seedAccount = async () => {
+      const user = {
+        id: randomUUID(),
+        identityProviderId: randomUUID(),
+        email: `carol-${randomUUID()}@example.test`,
+        name: "Carol",
+      };
+      const organizationId = `org-personal-${randomUUID()}`;
+      await db.insert(userTable).values(user);
+      await db.insert(userOrganizationTable).values({
+        userId: user.id,
+        organizationId,
+        slug: `carol-${user.id.slice(0, 8)}`,
+        type: "personal",
+        role: "owner",
+      });
+      await db.insert(workflowTable).values({
+        organizationId,
+        name: "Carol's own",
+        definition,
+        createdBy: user.id,
+      });
+      return { user, organizationId };
+    };
+
+    const remaining = async (userId: string, organizationId: string) => ({
+      users: await db.select().from(userTable).where(eq(userTable.id, userId)),
+      memberships: await db
+        .select()
+        .from(userOrganizationTable)
+        .where(eq(userOrganizationTable.organizationId, organizationId)),
+      workflows: await db
+        .select()
+        .from(workflowTable)
+        .where(eq(workflowTable.organizationId, organizationId)),
+    });
+
+    const gone = { users: [], memberships: [], workflows: [] };
+
+    test("account first, then the workspace, then both again", async () => {
+      const store = createMembershipStore(db as never);
+      const { user, organizationId } = await seedAccount();
+
+      expect(await store.deleteAccountData(user.identityProviderId)).toBe(true);
+      await store.deleteOrganizationData(organizationId);
+      expect(await store.deleteAccountData(user.identityProviderId)).toBe(
+        false,
+      );
+      await store.deleteOrganizationData(organizationId);
+
+      expect(await remaining(user.id, organizationId)).toEqual(gone);
+    });
+
+    test("both at once, as Gatekeeper sends them, never deadlock", async () => {
+      const store = createMembershipStore(db as never);
+      const accounts = await Promise.all(
+        Array.from({ length: 8 }, () => seedAccount()),
+      );
+
+      await Promise.all(
+        accounts.flatMap(({ user, organizationId }) => [
+          store.deleteAccountData(user.identityProviderId),
+          store.deleteOrganizationData(organizationId),
+        ]),
+      );
+
+      for (const { user, organizationId } of accounts) {
+        expect(await remaining(user.id, organizationId)).toEqual(gone);
+      }
+    });
+
+    test("workspace first, then the account, then both again", async () => {
+      const store = createMembershipStore(db as never);
+      const { user, organizationId } = await seedAccount();
+
+      await store.deleteOrganizationData(organizationId);
+      expect(await store.deleteAccountData(user.identityProviderId)).toBe(true);
+      await store.deleteOrganizationData(organizationId);
+      expect(await store.deleteAccountData(user.identityProviderId)).toBe(
+        false,
+      );
+
+      expect(await remaining(user.id, organizationId)).toEqual(gone);
+    });
+  },
+);

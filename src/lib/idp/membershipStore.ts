@@ -85,8 +85,11 @@ export interface MembershipStore {
 
 type Db = Pick<
   typeof dbPool,
-  "query" | "select" | "update" | "delete" | "insert"
+  "query" | "select" | "update" | "delete" | "insert" | "transaction"
 >;
+
+/** A transaction on the store's database */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
  * How long a removal record is kept: far longer than any claims are cached
@@ -96,13 +99,38 @@ type Db = Pick<
 const REMOVAL_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Delete everything vortex keeps for an organization. Workflow deletes cascade
- * to runs, step logs, approvals, routing rules, and per-workflow grants;
- * integrations to their OAuth tokens; plugins to their usage; subscriptions to
- * their deliveries. Usage counters stay: they hold no personal data and back
- * the period's billing
+ * Lock the organizations' workflow rows, then their membership rows, each by
+ * id. Gatekeeper sends `user.deleted` and the personal workspace's
+ * `organization.deleted` at once, and both delete that workspace's rows: taking
+ * the locks in this one order first, in both paths, makes the second wait for
+ * the first instead of deadlocking with it
  */
-const deleteOrganizationData = async (db: Db, organizationId: string) => {
+const lockOrganizations = async (tx: Tx, organizationIds: string[]) => {
+  if (organizationIds.length === 0) return;
+
+  await tx
+    .select({ id: workflowTable.id })
+    .from(workflowTable)
+    .where(inArray(workflowTable.organizationId, organizationIds))
+    .orderBy(workflowTable.id)
+    .for("update");
+  await tx
+    .select({ id: userOrganizationTable.id })
+    .from(userOrganizationTable)
+    .where(inArray(userOrganizationTable.organizationId, organizationIds))
+    .orderBy(userOrganizationTable.id)
+    .for("update");
+};
+
+/**
+ * Delete everything vortex keeps for an organization, inside a transaction
+ * that already holds its locks (see lockOrganizations). Workflow deletes
+ * cascade to runs, step logs, approvals, routing rules, and per-workflow
+ * grants; integrations to their OAuth tokens; plugins to their usage;
+ * subscriptions to their deliveries. Usage counters stay: they hold no
+ * personal data and back the period's billing
+ */
+const deleteOrganizationRows = async (tx: Tx, organizationId: string) => {
   for (const table of [
     workflowTable,
     eventRoutingRuleTable,
@@ -119,7 +147,7 @@ const deleteOrganizationData = async (db: Db, organizationId: string) => {
     workflowExecutorConfigTable,
     userOrganizationTable,
   ]) {
-    await db.delete(table).where(eq(table.organizationId, organizationId));
+    await tx.delete(table).where(eq(table.organizationId, organizationId));
   }
 };
 
@@ -244,7 +272,10 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
   },
 
   deleteOrganizationData: (organizationId) =>
-    deleteOrganizationData(db, organizationId),
+    db.transaction(async (tx) => {
+      await lockOrganizations(tx, [organizationId]);
+      await deleteOrganizationRows(tx, organizationId);
+    }),
 
   deleteAccountData: async (idpUserId) => {
     const user = await db.query.userTable.findFirst({
@@ -253,30 +284,39 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
     });
     if (!user) return false;
 
-    // A personal workspace has its owner as its only member, and Gatekeeper
-    // deletes it with the account
-    const personal = await db
-      .select({ organizationId: userOrganizationTable.organizationId })
-      .from(userOrganizationTable)
-      .where(
-        and(
-          eq(userOrganizationTable.userId, user.id),
-          eq(userOrganizationTable.type, "personal"),
-          eq(userOrganizationTable.role, "owner"),
-        ),
-      );
-    for (const { organizationId } of personal) {
-      await deleteOrganizationData(db, organizationId);
-    }
+    return db.transaction(async (tx) => {
+      // A personal workspace has its owner as its only member, and Gatekeeper
+      // deletes it with the account
+      const personal = await tx
+        .select({ organizationId: userOrganizationTable.organizationId })
+        .from(userOrganizationTable)
+        .where(
+          and(
+            eq(userOrganizationTable.userId, user.id),
+            eq(userOrganizationTable.type, "personal"),
+            eq(userOrganizationTable.role, "owner"),
+          ),
+        );
+      const personalIds = personal.map((p) => p.organizationId).sort();
 
-    // Keyed by the local user id without a foreign key, so nothing cascades
-    await db
-      .delete(membershipRemovalTable)
-      .where(eq(membershipRemovalTable.userId, user.id));
+      // Same order as organization.deleted (see lockOrganizations)
+      await lockOrganizations(tx, personalIds);
+      for (const organizationId of personalIds) {
+        await deleteOrganizationRows(tx, organizationId);
+      }
 
-    // Last, so a failed step above is retried in full on the next delivery
-    await db.delete(userTable).where(eq(userTable.id, user.id));
+      // Keyed by the local user id without a foreign key, so nothing cascades
+      await tx
+        .delete(membershipRemovalTable)
+        .where(eq(membershipRemovalTable.userId, user.id));
 
-    return true;
+      // A concurrent delivery may have deleted it already: then nothing is left
+      const deleted = await tx
+        .delete(userTable)
+        .where(eq(userTable.id, user.id))
+        .returning({ id: userTable.id });
+
+      return deleted.length > 0;
+    });
   },
 });
