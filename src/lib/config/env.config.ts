@@ -167,6 +167,9 @@ const EYRIE_API_URL = process.env.EYRIE_API_URL;
 // history, memories, and settings. The secret must equal the gateway's
 // IDP_WEBHOOK_SECRET; seeded only when both are set
 const BEACON_GATEWAY_URL = process.env.BEACON_GATEWAY_URL;
+// beacon-api's /webhooks/idp also gets the deletion (same secret), deleting
+// the account's synced memories; left out when unset
+const BEACON_API_URL = process.env.BEACON_API_URL;
 const BEACON_IDP_WEBHOOK_SECRET = process.env.BEACON_IDP_WEBHOOK_SECRET;
 const EYRIE_IDP_WEBHOOK_SECRET = process.env.EYRIE_IDP_WEBHOOK_SECRET;
 // Workspace teardown in more products: Vortex delivers
@@ -445,6 +448,7 @@ export {
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
   // Beacon account-deletion delivery
+  BEACON_API_URL,
   BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
   // Bifrost workspace billing + identity delivery
