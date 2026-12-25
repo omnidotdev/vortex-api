@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import jsonata from "jsonata";
+
 import {
   IDP_EVENT_TRANSFORM,
   MEMBER_EVENT_TRANSFORM,
@@ -8,9 +10,11 @@ import {
   aetherSubscriptions,
   arborSubscriptions,
   beaconSubscriptions,
+  blinkSubscriptions,
   crystalOrgUpdatedSubscription,
   eyrieSubscriptions,
   fractalSubscriptions,
+  gaiaSubscriptions,
   heraldMemberSubscriptions,
   keystoneHaloSubscriptions,
   keystoneSubscriptions,
@@ -345,6 +349,158 @@ describe("Arbor identity subscriptions", () => {
       for (const other of others)
         expect(matchGlobPattern(pattern, other)).toBe(false);
     }
+  });
+});
+
+/**
+ * Render a subscription's body the way vortex-worker builds it for
+ * `payloadMode: "envelope"`: the CloudEvents envelope, then the transform
+ */
+const renderEnvelope = async (
+  transform: string | null | undefined,
+  event: { type: string; data: Record<string, unknown> },
+) => {
+  const envelope = {
+    specversion: "1.0",
+    id: "evt-1",
+    type: event.type,
+    source: "omni.gatekeeper",
+    subject: "subject-1",
+    time: "2026-12-24T12:00:00.000Z",
+    data: event.data,
+    organizationid: "omni-org",
+    correlationid: "corr-1",
+  };
+  const rendered = transform
+    ? await jsonata(transform).evaluate(envelope)
+    : envelope;
+
+  // the worker sends JSON.stringify of the result, so compare what arrives
+  return JSON.parse(JSON.stringify(rendered));
+};
+
+describe("Blink and Gaia identity subscriptions", () => {
+  const blink = blinkSubscriptions({
+    apiUrl: "https://api.blink.omni.dev/",
+    secret: "blink-secret",
+  });
+  const gaia = gaiaSubscriptions({
+    apiUrl: "https://api.gaia.omni.dev",
+    secret: "gaia-secret",
+  });
+  const find = (subs: typeof gaia, type: string) =>
+    subs.find((s) => s.typePattern === type);
+
+  const products = [
+    {
+      product: "blink",
+      subs: blink,
+      apiUrl: "https://api.blink.omni.dev",
+      secret: "blink-secret",
+      types: ["gatekeeper.organization.deleted"],
+    },
+    {
+      product: "gaia",
+      subs: gaia,
+      apiUrl: "https://api.gaia.omni.dev",
+      secret: "gaia-secret",
+      types: ["gatekeeper.organization.deleted", "gatekeeper.user.deleted"],
+    },
+  ];
+
+  for (const { product, subs, apiUrl, secret, types } of products) {
+    test(`${product}'s identity deliveries go to its /webhooks/idp, signed x-idp-signature`, () => {
+      expect(subs.map((s) => [s.name, s.typePattern])).toEqual(
+        types.map((type) => [
+          `${product}-idp-${type.replace(/^gatekeeper\./, "").replace(/\./g, "-")}`,
+          type,
+        ]),
+      );
+      for (const sub of subs) {
+        expect(sub).toMatchObject({
+          sourcePattern: "omni.gatekeeper",
+          targetUrl: `${apiUrl}/webhooks/idp`,
+          hmacSecret: secret,
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+        });
+      }
+    });
+
+    test(`${product}'s workspace deletion arrives flat, as its receiver switches on`, async () => {
+      expect(
+        await renderEnvelope(
+          find(subs, "gatekeeper.organization.deleted")?.transform,
+          {
+            type: "gatekeeper.organization.deleted",
+            data: { organizationId: "gk-org-1" },
+          },
+        ),
+      ).toMatchObject({
+        eventType: "organization.deleted",
+        organizationId: "gk-org-1",
+        timestamp: "2026-12-24T12:00:00.000Z",
+      });
+    });
+
+    test(`${product}'s subscriptions match their own event types and nothing broader`, () => {
+      const others: Record<string, string[]> = {
+        "gatekeeper.organization.deleted": [
+          "gatekeeper.organization.deletion_scheduled",
+          "gatekeeper.organization.updated",
+        ],
+        "gatekeeper.user.deleted": [
+          "gatekeeper.user.created",
+          "gatekeeper.user.updated",
+        ],
+      };
+
+      for (const type of types) {
+        const pattern = find(subs, type)?.typePattern ?? "";
+        expect(matchGlobPattern(pattern, type)).toBe(true);
+        for (const other of others[type] ?? [])
+          expect(matchGlobPattern(pattern, other)).toBe(false);
+      }
+    });
+  }
+
+  test("blink gets no account deletions until its handler keeps team workspaces' pages", () => {
+    // blink-api deletes the account's user row, which cascades to every
+    // profile it created, team workspaces' included
+    expect(find(blink, "gatekeeper.user.deleted")).toBeUndefined();
+  });
+
+  test("gaia's account deletion arrives as the flat body its receiver switches on", async () => {
+    const sub = find(gaia, "gatekeeper.user.deleted");
+
+    expect(sub?.transform).toBe(IDP_EVENT_TRANSFORM);
+    expect(
+      await renderEnvelope(sub?.transform, {
+        type: "gatekeeper.user.deleted",
+        data: { userId: "gk-user-1" },
+      }),
+    ).toEqual({
+      eventType: "user.deleted",
+      userId: "gk-user-1",
+      timestamp: "2026-12-24T12:00:00.000Z",
+    });
+  });
+
+  test("gaia's workspace deletion carries deletedAt, since gaia-api soft-deletes with new Date(deletedAt)", async () => {
+    const sub = find(gaia, "gatekeeper.organization.deleted");
+
+    expect(sub?.transform).toBe(ORG_DELETED_TRANSFORM);
+    expect(
+      await renderEnvelope(sub?.transform, {
+        type: "gatekeeper.organization.deleted",
+        data: { organizationId: "gk-org-1" },
+      }),
+    ).toEqual({
+      eventType: "organization.deleted",
+      organizationId: "gk-org-1",
+      deletedAt: "2026-12-24T12:00:00.000Z",
+      timestamp: "2026-12-24T12:00:00.000Z",
+    });
   });
 });
 
