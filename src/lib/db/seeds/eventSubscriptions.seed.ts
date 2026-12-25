@@ -1312,8 +1312,10 @@ export const arborSubscriptions = ({
 
 /**
  * Blink: a deleted workspace's profiles are deleted (their links and QR codes
- * go with them), and so is a deleted account's Blink user and every profile it
- * owns. The secret is blink-api's IDP_WEBHOOK_SECRET
+ * go with them). Account deletions are held back for now: blink-api's handler
+ * deletes the account's Blink user, which cascades to every profile it
+ * created, team workspaces' included, so it waits until that handler keeps
+ * team pages. The secret is blink-api's IDP_WEBHOOK_SECRET
  */
 export const blinkSubscriptions = ({
   apiUrl,
@@ -1330,10 +1332,6 @@ export const blinkSubscriptions = ({
       {
         type: "gatekeeper.organization.deleted",
         purpose: "delete the workspace's profiles",
-      },
-      {
-        type: "gatekeeper.user.deleted",
-        purpose: "delete the account's Blink user and its profiles",
       },
     ],
   });
@@ -2180,7 +2178,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "BLINK_API_URL / BLINK_IDP_WEBHOOK_SECRET not set, Blink workspace-deletion and account-deletion delivery disabled",
+      "BLINK_API_URL / BLINK_IDP_WEBHOOK_SECRET not set, Blink workspace-deletion delivery disabled",
     );
   }
 

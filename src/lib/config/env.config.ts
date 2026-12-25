@@ -191,11 +191,10 @@ const CHRONICLE_IDP_WEBHOOK_SECRET = process.env.CHRONICLE_IDP_WEBHOOK_SECRET;
 // deliveries with; the subscription is seeded only when both are set
 const BLINK_API_URL = process.env.BLINK_API_URL;
 const BLINK_HEIMDALL_WEBHOOK_SECRET = process.env.BLINK_HEIMDALL_WEBHOOK_SECRET;
-// Blink workspace and account teardown: Vortex delivers
-// gatekeeper.organization.deleted and gatekeeper.user.deleted to blink-api's
-// /webhooks/idp (at BLINK_API_URL, declared above), which deletes the
-// workspace's profiles and the account's Blink user. The secret must equal
-// blink-api's IDP_WEBHOOK_SECRET; seeded only when both are set
+// Blink workspace teardown: Vortex delivers gatekeeper.organization.deleted to
+// blink-api's /webhooks/idp (at BLINK_API_URL, declared above), which deletes
+// the workspace's profiles. The secret must equal blink-api's
+// IDP_WEBHOOK_SECRET; seeded only when both are set
 const BLINK_IDP_WEBHOOK_SECRET = process.env.BLINK_IDP_WEBHOOK_SECRET;
 // Gaia workspace and account teardown: Vortex delivers
 // gatekeeper.organization.deleted and gatekeeper.user.deleted to gaia-api's
@@ -471,7 +470,7 @@ export {
   // Blink takedowns from Heimdall
   BLINK_API_URL,
   BLINK_HEIMDALL_WEBHOOK_SECRET,
-  // Blink identity delivery (workspace and account deletions)
+  // Blink identity delivery (workspace deletions)
   BLINK_IDP_WEBHOOK_SECRET,
   CACHE_URL,
   // Chronicle audit-log ingest

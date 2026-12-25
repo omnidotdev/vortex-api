@@ -2,4 +2,4 @@
 "@omnidotdev/vortex-api": patch
 ---
 
-Blink and Gaia now receive an event when a workspace or account is deleted, so they delete what they keep for it.
+When a workspace is deleted, Blink now deletes its pages and Gaia marks its workspace as deleted. Gaia also removes a deleted account's Gaia user.
