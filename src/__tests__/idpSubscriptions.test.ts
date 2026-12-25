@@ -159,6 +159,26 @@ describe("Keystone and Fractal identity subscriptions", () => {
     });
   });
 
+  test("beacon-api also gets account deletions when its URL is set", () => {
+    const subs = beaconSubscriptions({
+      gatewayUrl: "https://gateway.beacon.omni.dev",
+      apiUrl: "https://api.beacon.omni.dev/",
+      secret: "b-secret",
+    });
+
+    expect(subs).toHaveLength(2);
+    expect(subs[1]).toMatchObject({
+      name: "beacon-api-idp-user-deleted",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl: "https://api.beacon.omni.dev/webhooks/idp",
+      hmacSecret: "b-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
+    });
+  });
+
   test("Eyrie gets account deletions only", () => {
     const subs = eyrieSubscriptions({
       apiUrl: "https://api.eyrie.omni.dev/",

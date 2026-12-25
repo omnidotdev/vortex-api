@@ -8,6 +8,7 @@ import {
   ARBOR_IDP_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
+  BEACON_API_URL,
   BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
   BIFROST_API_URL,
@@ -1577,17 +1578,21 @@ export const eyrieSubscriptions = ({
 
 /**
  * Beacon: a deleted account's chat history, memories, and settings are deleted
- * by the gateway, whose webhooks live under `/api`. The secret is the
- * gateway's IDP_WEBHOOK_SECRET
+ * by the gateway, whose webhooks live under `/api`, and the memories and
+ * settings beacon-api keeps for it (synced memories) by beacon-api when
+ * `apiUrl` is given. Both sign with the gateway's IDP_WEBHOOK_SECRET, which
+ * beacon-api reads too
  */
 export const beaconSubscriptions = ({
   gatewayUrl,
+  apiUrl,
   secret,
 }: {
   gatewayUrl: string;
+  apiUrl?: string;
   secret: string;
-}) =>
-  idpSubscriptions({
+}) => [
+  ...idpSubscriptions({
     product: "beacon",
     apiUrl: `${gatewayUrl.replace(/\/+$/, "")}/api`,
     secret,
@@ -1597,7 +1602,21 @@ export const beaconSubscriptions = ({
         purpose: "delete the account's chat history, memories, and settings",
       },
     ],
-  });
+  }),
+  ...(apiUrl
+    ? idpSubscriptions({
+        product: "beacon-api",
+        apiUrl: apiUrl.replace(/\/+$/, ""),
+        secret,
+        events: [
+          {
+            type: "gatekeeper.user.deleted",
+            purpose: "delete the account's synced memories and settings",
+          },
+        ],
+      })
+    : []),
+];
 
 /**
  * Products whose `/webhooks/idp` deletes what they keep for a deleted
@@ -2164,6 +2183,7 @@ const buildSubscriptions = () => {
     subscriptions.push(
       ...beaconSubscriptions({
         gatewayUrl: BEACON_GATEWAY_URL,
+        apiUrl: BEACON_API_URL,
         secret: BEACON_IDP_WEBHOOK_SECRET,
       }),
     );
