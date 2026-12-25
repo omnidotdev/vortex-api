@@ -16,6 +16,7 @@ import {
   BILLING_BASE_URL,
   BLINK_API_URL,
   BLINK_HEIMDALL_WEBHOOK_SECRET,
+  BLINK_IDP_WEBHOOK_SECRET,
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
@@ -28,6 +29,8 @@ import {
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_URL,
+  GAIA_API_URL,
+  GAIA_IDP_WEBHOOK_SECRET,
   HALCYON_API_URL,
   HALCYON_ARBOR_EVENTS_SECRET,
   HALCYON_FORGE_URL,
@@ -1308,6 +1311,66 @@ export const arborSubscriptions = ({
   });
 
 /**
+ * Blink: a deleted workspace's profiles are deleted (their links and QR codes
+ * go with them), and so is a deleted account's Blink user and every profile it
+ * owns. The secret is blink-api's IDP_WEBHOOK_SECRET
+ */
+export const blinkSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "blink",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.organization.deleted",
+        purpose: "delete the workspace's profiles",
+      },
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete the account's Blink user and its profiles",
+      },
+    ],
+  });
+
+/**
+ * Gaia: a deleted workspace is soft-deleted, and a deleted account's Gaia
+ * user is deleted. Workspace deletion
+ * uses {@link ORG_DELETED_TRANSFORM}, since gaia-api stamps its `deletedAt` on
+ * the workspace. Its member events are not delivered: they only check plan
+ * limits after the change already happened in Gatekeeper. The secret is
+ * gaia-api's AUTH_WEBHOOK_SECRET
+ */
+export const gaiaSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "gaia",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.organization.deleted",
+        transform: ORG_DELETED_TRANSFORM,
+        purpose: "soft-delete the workspace",
+      },
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete the account's Gaia user",
+      },
+    ],
+  });
+
+/**
  * Vortex itself: its copy of a member's workspace membership, and their
  * per-workflow grants there, follow Gatekeeper's removals and role changes as
  * they happen rather than at the member's next sign-in. Delivered to Vortex's
@@ -2105,6 +2168,32 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "ARBOR_API_URL / ARBOR_IDP_WEBHOOK_SECRET not set, Arbor workspace-deletion, member-departure, and account-deletion delivery disabled",
+    );
+  }
+
+  if (BLINK_API_URL && BLINK_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...blinkSubscriptions({
+        apiUrl: BLINK_API_URL,
+        secret: BLINK_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "BLINK_API_URL / BLINK_IDP_WEBHOOK_SECRET not set, Blink workspace-deletion and account-deletion delivery disabled",
+    );
+  }
+
+  if (GAIA_API_URL && GAIA_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...gaiaSubscriptions({
+        apiUrl: GAIA_API_URL,
+        secret: GAIA_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "GAIA_API_URL / GAIA_IDP_WEBHOOK_SECRET not set, Gaia workspace-deletion and account-deletion delivery disabled",
     );
   }
 
