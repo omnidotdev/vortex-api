@@ -366,14 +366,27 @@ const privateEvents: Omit<
     source: "omni.gatekeeper",
     description:
       "New user account created through a partner referral code (once per account)",
-    // Mirrors what Gatekeeper's emitUserReferred sends; the email arrives
-    // hashed so a consumer can refuse a self-referral without receiving it
+    // Mirrors what Gatekeeper's referral outbox sends; the email arrives
+    // hashed so a consumer can refuse a self-referral without receiving it.
+    // `codes` and `emailCanonicalSha256` are optional so events staged before
+    // Gatekeeper sent them still validate
     payloadSchema: schema(
       {
         userId: str("Referred user ID"),
-        code: str("Normalized partner referral code"),
+        code: str("Newest normalized referral code"),
+        codes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 3,
+          items: { type: "string" },
+          description:
+            "Every recent normalized referral code, newest first (at most 3)",
+        },
         emailSha256: str(
           "Hex SHA-256 of the user's trimmed, lowercased email address",
+        ),
+        emailCanonicalSha256: str(
+          "Hex SHA-256 of the user's canonical email address (plus tag dropped, and dots for Gmail)",
         ),
         referredAt: iso("When the referral was recorded"),
       },
