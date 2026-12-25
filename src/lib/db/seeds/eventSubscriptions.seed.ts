@@ -608,6 +608,9 @@ export const mantleOmniPartnersSubscriptions = ({
  * code's coverage and share of the discount (so commission is paid on the
  * items the code covers), the running refunded total for a refund, and the
  * dispute's id, Stripe status, disputed amount and open time for a dispute.
+ * Also when Halo confirmed, cancelled or refunded the order, which dates the
+ * sale: Halo's outbox may deliver an event hours late, and `time` is when
+ * Vortex received it.
  * Envelope mode with this transform, so no buyer email or address, and no
  * line title, reaches Mantle. `id` is the event id (stable across retries).
  * Fields the event does not carry are omitted
@@ -640,7 +643,10 @@ export const MANTLE_HALO_PARTNERS_TRANSFORM = [
   '    "disputeId": data.disputeId,',
   '    "status": data.status,',
   '    "amountDisputed": data.amountDisputed,',
-  '    "disputedAt": data.disputedAt',
+  '    "disputedAt": data.disputedAt,',
+  '    "confirmedAt": data.confirmedAt,',
+  '    "cancelledAt": data.cancelledAt,',
+  '    "refundedAt": data.refundedAt',
   "  }",
   "}",
 ].join("\n");

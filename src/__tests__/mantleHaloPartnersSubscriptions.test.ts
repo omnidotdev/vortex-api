@@ -193,6 +193,43 @@ describe("Mantle Halo partners subscriptions", () => {
     });
   });
 
+  test("the transform keeps when Halo confirmed, cancelled or refunded the order", async () => {
+    const transform = jsonata(MANTLE_HALO_PARTNERS_TRANSFORM);
+    const at = "2026-12-24T23:50:00.000Z";
+
+    expect(
+      await transform.evaluate(confirmed({ confirmedAt: at })),
+    ).toMatchObject({
+      time: "2026-12-21T12:00:00.000Z",
+      data: { confirmedAt: at },
+    });
+    expect(
+      await transform.evaluate(
+        envelope("halo.order.cancelled", {
+          orderId: "order-1",
+          storeId: "store-1",
+          organizationId: "org-1",
+          reason: "buyer asked",
+          cancelledAt: at,
+        }),
+      ),
+    ).toMatchObject({ data: { orderId: "order-1", cancelledAt: at } });
+    expect(
+      await transform.evaluate(
+        envelope("halo.payment.refunded", {
+          paymentId: "payment-1",
+          orderId: "order-1",
+          storeId: "store-1",
+          organizationId: "org-1",
+          refundedAmount: 5512,
+          currency: "USD",
+          full: true,
+          refundedAt: at,
+        }),
+      ),
+    ).toMatchObject({ data: { orderId: "order-1", refundedAt: at } });
+  });
+
   test("deliver every dispute state, with no condition", () => {
     const disputed = subs.find(
       (sub) => sub.typePattern === "halo.payment.disputed",
