@@ -11,12 +11,21 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
+  deadLetterEventTable,
+  eventLogTable,
+  eventRoutingRuleTable,
+  eventSchemaTable,
+  eventSubscriptionTable,
+  fnTable,
   integrationTable,
   mcpServerTable,
   membershipRemovalTable,
+  oauthStateTable,
   pluginTable,
+  rivetGraphTable,
   userOrganizationTable,
   userTable,
+  workflowExecutorConfigTable,
   workflowPermissionTable,
   workflowTable,
 } from "lib/db/schema";
@@ -63,12 +72,24 @@ export interface MembershipStore {
   ): Promise<number>;
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
+  /**
+   * Delete what vortex keeps for a deleted account: the account's personal
+   * workspace, its membership removal records, and its user row last (its
+   * memberships and per-workflow grants cascade). Workflows, versions, and
+   * plugins it made in team workspaces stay with those workspaces, their
+   * creator cleared by the schema (`set null`). Answers whether there was an
+   * account to delete, so a redelivery finds none and changes nothing
+   */
+  deleteAccountData(idpUserId: string): Promise<boolean>;
 }
 
 type Db = Pick<
   typeof dbPool,
-  "query" | "select" | "update" | "delete" | "insert"
+  "query" | "select" | "update" | "delete" | "insert" | "transaction"
 >;
+
+/** A transaction on the store's database */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
  * How long a removal record is kept: far longer than any claims are cached
@@ -76,6 +97,59 @@ type Db = Pick<
  * no claims checked before the removal can still be written back
  */
 const REMOVAL_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Lock the organizations' workflow rows, then their membership rows, each by
+ * id. Gatekeeper sends `user.deleted` and the personal workspace's
+ * `organization.deleted` at once, and both delete that workspace's rows: taking
+ * the locks in this one order first, in both paths, makes the second wait for
+ * the first instead of deadlocking with it
+ */
+const lockOrganizations = async (tx: Tx, organizationIds: string[]) => {
+  if (organizationIds.length === 0) return;
+
+  await tx
+    .select({ id: workflowTable.id })
+    .from(workflowTable)
+    .where(inArray(workflowTable.organizationId, organizationIds))
+    .orderBy(workflowTable.id)
+    .for("update");
+  await tx
+    .select({ id: userOrganizationTable.id })
+    .from(userOrganizationTable)
+    .where(inArray(userOrganizationTable.organizationId, organizationIds))
+    .orderBy(userOrganizationTable.id)
+    .for("update");
+};
+
+/**
+ * Delete everything vortex keeps for an organization, inside a transaction
+ * that already holds its locks (see lockOrganizations). Workflow deletes
+ * cascade to runs, step logs, approvals, routing rules, and per-workflow
+ * grants; integrations to their OAuth tokens; plugins to their usage;
+ * subscriptions to their deliveries. Usage counters stay: they hold no
+ * personal data and back the period's billing
+ */
+const deleteOrganizationRows = async (tx: Tx, organizationId: string) => {
+  for (const table of [
+    workflowTable,
+    eventRoutingRuleTable,
+    deadLetterEventTable,
+    eventSubscriptionTable,
+    eventSchemaTable,
+    eventLogTable,
+    integrationTable,
+    oauthStateTable,
+    pluginTable,
+    mcpServerTable,
+    fnTable,
+    rivetGraphTable,
+    workflowExecutorConfigTable,
+    userOrganizationTable,
+  ]) {
+    await tx.delete(table).where(eq(table.organizationId, organizationId));
+  }
+};
 
 /**
  * Drizzle-backed membership store.
@@ -197,22 +271,52 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
     return rows.length;
   },
 
-  deleteOrganizationData: async (organizationId) => {
-    // Workflow deletes cascade to runs, step logs, and per-workflow grants
-    await db
-      .delete(workflowTable)
-      .where(eq(workflowTable.organizationId, organizationId));
-    await db
-      .delete(integrationTable)
-      .where(eq(integrationTable.organizationId, organizationId));
-    await db
-      .delete(pluginTable)
-      .where(eq(pluginTable.organizationId, organizationId));
-    await db
-      .delete(mcpServerTable)
-      .where(eq(mcpServerTable.organizationId, organizationId));
-    await db
-      .delete(userOrganizationTable)
-      .where(eq(userOrganizationTable.organizationId, organizationId));
+  deleteOrganizationData: (organizationId) =>
+    db.transaction(async (tx) => {
+      await lockOrganizations(tx, [organizationId]);
+      await deleteOrganizationRows(tx, organizationId);
+    }),
+
+  deleteAccountData: async (idpUserId) => {
+    const user = await db.query.userTable.findFirst({
+      where: eq(userTable.identityProviderId, idpUserId),
+      columns: { id: true },
+    });
+    if (!user) return false;
+
+    return db.transaction(async (tx) => {
+      // A personal workspace has its owner as its only member, and Gatekeeper
+      // deletes it with the account
+      const personal = await tx
+        .select({ organizationId: userOrganizationTable.organizationId })
+        .from(userOrganizationTable)
+        .where(
+          and(
+            eq(userOrganizationTable.userId, user.id),
+            eq(userOrganizationTable.type, "personal"),
+            eq(userOrganizationTable.role, "owner"),
+          ),
+        );
+      const personalIds = personal.map((p) => p.organizationId).sort();
+
+      // Same order as organization.deleted (see lockOrganizations)
+      await lockOrganizations(tx, personalIds);
+      for (const organizationId of personalIds) {
+        await deleteOrganizationRows(tx, organizationId);
+      }
+
+      // Keyed by the local user id without a foreign key, so nothing cascades
+      await tx
+        .delete(membershipRemovalTable)
+        .where(eq(membershipRemovalTable.userId, user.id));
+
+      // A concurrent delivery may have deleted it already: then nothing is left
+      const deleted = await tx
+        .delete(userTable)
+        .where(eq(userTable.id, user.id))
+        .returning({ id: userTable.id });
+
+      return deleted.length > 0;
+    });
   },
 });

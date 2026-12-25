@@ -8,20 +8,39 @@
  * revokes them on every membership change and reconciles them every 15
  * minutes, so nothing here writes or deletes one. When Vortex wrote them too,
  * a late, replayed, or out-of-order event rewrote access Gatekeeper had since
- * changed, for every product reading the shared store
+ * changed, for every product reading the shared store.
+ *
+ * A deleted account (`user.deleted`) loses everything Vortex keeps for it
+ * (see `MembershipStore.deleteAccountData`)
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { Elysia, t } from "elysia";
 
-import { IDP_WEBHOOK_SECRET } from "lib/config/env.config";
+import { IDP_WEBHOOK_SECRET, PLATFORM_ORG_ID } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
 
 import type { MembershipStore } from "lib/idp/membershipStore";
+
+/**
+ * What a failure was, for the log: its class and Postgres error code only. A
+ * failed query's message carries the query's params (emails, names), so it is
+ * never logged
+ */
+const errorFields = (err: unknown) => {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return {
+    errorName: err instanceof Error ? err.name : typeof err,
+    errorCode:
+      cause && typeof cause === "object" && "code" in cause
+        ? String(cause.code)
+        : undefined,
+  };
+};
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -42,7 +61,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
   }
 }
@@ -94,13 +113,57 @@ interface MemberRoleChangedPayload {
   timestamp: string;
 }
 
+interface UserDeletedPayload {
+  eventType: "user.deleted";
+  userId: string;
+  deletedAt?: string;
+  timestamp: string;
+}
+
 type IdpWebhookPayload =
+  | UserDeletedPayload
   | OrganizationCreatedPayload
   | OrganizationDeletedPayload
   | OrganizationUpdatedPayload
   | MemberAddedPayload
   | MemberRemovedPayload
   | MemberRoleChangedPayload;
+
+/** Gatekeeper user ids are UUIDs, as is the column they are stored in */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Workspace ids Gatekeeper issues; anything else is refused before any delete */
+const ORGANIZATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const isUserId = (value: unknown) =>
+  typeof value === "string" && UUID.test(value);
+const isOrganizationId = (value: unknown) =>
+  typeof value === "string" && ORGANIZATION_ID.test(value);
+
+/**
+ * The id a known event is missing or carries malformed, if any. A signed event
+ * without one is refused (400, so it dead-letters) rather than acknowledged
+ * with nothing done
+ */
+const invalidEventId = (body: unknown): "userId" | "organizationId" | null => {
+  const event: Record<string, unknown> =
+    body && typeof body === "object" ? { ...body } : {};
+  switch (event.eventType) {
+    case "user.deleted":
+      return isUserId(event.userId) ? null : "userId";
+    case "organization.created":
+    case "organization.deleted":
+    case "organization.updated":
+      return isOrganizationId(event.organizationId) ? null : "organizationId";
+    case "member.added":
+    case "member.removed":
+    case "member.role_changed":
+      if (!isOrganizationId(event.organizationId)) return "organizationId";
+      return isUserId(event.userId) ? null : "userId";
+    default:
+      return null;
+  }
+};
 
 /**
  * Verify HMAC-SHA256 signature from IDP.
@@ -128,91 +191,133 @@ const verifySignature = (
   }
 };
 
+interface IdpWebhookOptions {
+  /** The secret deliveries are signed with (unset refuses every delivery) */
+  secret?: string;
+  /** Membership store the handlers write through, for tests */
+  store?: MembershipStore;
+  /** The platform workspace, which no event deletes (defaults to PLATFORM_ORG_ID) */
+  platformOrgId?: string;
+}
+
 /**
  * IDP webhook receiver.
- * Receives organization lifecycle events from the identity provider.
+ * Receives organization, membership, and account lifecycle events from the
+ * identity provider.
  */
-const idpWebhook = new Elysia().post(
-  "/idp",
-  async ({ request, headers, set }) => {
-    const signature = headers["x-idp-signature"];
-    const eventType = headers["x-idp-event"];
+export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
+  const deps = options.store ? { store: options.store } : undefined;
 
-    try {
-      const rawBody = await request.text();
+  return new Elysia().post(
+    "/idp",
+    async ({ body: raw, headers, set }) => {
+      const signature = headers["x-idp-signature"];
+      const eventType = headers["x-idp-event"];
 
-      // Fail closed: without a configured secret the caller cannot be
-      // authenticated, so reject rather than process an unverified webhook
-      if (!IDP_WEBHOOK_SECRET) {
-        logger.warn(
-          "IDP_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
-        );
-        set.status = 503;
-        return { error: "Webhook secret not configured" };
+      try {
+        // The signature covers the raw bytes, so the route takes its body as
+        // text (`parse: "text"`): a global hook that reads `body` makes Elysia
+        // parse JSON before this runs, after which `request.text()` fails
+        const rawBody = typeof raw === "string" ? raw : "";
+        const secret =
+          "secret" in options ? options.secret : IDP_WEBHOOK_SECRET;
+
+        // Fail closed: without a configured secret the caller cannot be
+        // authenticated, so reject rather than process an unverified webhook
+        if (!secret) {
+          logger.warn(
+            "IDP_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
+          );
+          set.status = 503;
+          return { error: "Webhook secret not configured" };
+        }
+
+        if (!signature) {
+          set.status = 401;
+          return { error: "Missing signature" };
+        }
+
+        if (!verifySignature(rawBody, signature, secret)) {
+          set.status = 401;
+          return { error: "Invalid signature" };
+        }
+
+        const body = JSON.parse(rawBody) as IdpWebhookPayload;
+
+        const invalidId = invalidEventId(body);
+        if (invalidId) {
+          set.status = 400;
+          return { error: `Invalid ${invalidId}` };
+        }
+
+        await publishEventBestEffort({
+          type: "idp.event",
+          source: "idp",
+          organizationId:
+            "organizationId" in body ? body.organizationId : "system",
+          subject: body.eventType,
+          data: body as unknown as Record<string, unknown>,
+        });
+
+        switch (body.eventType) {
+          case "user.deleted":
+            await handleUserDeleted(body, deps);
+            break;
+          case "organization.created":
+            // Gatekeeper grants the creator; Vortex keeps nothing for a new
+            // workspace until a member signs in
+            break;
+          case "organization.deleted":
+            // The platform workspace holds every product's subscriptions and
+            // schemas, so no event deletes it
+            if (
+              (options.platformOrgId ?? PLATFORM_ORG_ID) === body.organizationId
+            ) {
+              logger.error("Refusing to delete the platform workspace's data", {
+                organizationId: body.organizationId,
+              });
+              set.status = 400;
+              return { error: "Invalid organizationId" };
+            }
+            await handleOrganizationDeleted(body, deps);
+            break;
+          case "organization.updated":
+            await handleOrganizationUpdated(body, deps);
+            break;
+          case "member.added":
+            await handleMemberAdded(body);
+            break;
+          case "member.removed":
+            await handleMemberRemoved(body, deps);
+            break;
+          case "member.role_changed":
+            await handleMemberRoleChanged(body, deps);
+            break;
+          default:
+            logger.warn("Unknown IDP event type", { eventType });
+        }
+
+        set.status = 200;
+        return { received: true };
+      } catch (err) {
+        logger.error("Error processing IDP webhook", {
+          ...errorFields(err),
+        });
+        set.status = 500;
+        return { error: "Internal Server Error" };
       }
+    },
+    {
+      parse: "text",
+      headers: t.Object({
+        "x-idp-signature": t.Optional(t.String()),
+        "x-idp-event": t.Optional(t.String()),
+      }),
+    },
+  );
+};
 
-      if (!signature) {
-        set.status = 401;
-        return { error: "Missing signature" };
-      }
-
-      if (!verifySignature(rawBody, signature, IDP_WEBHOOK_SECRET)) {
-        set.status = 401;
-        return { error: "Invalid signature" };
-      }
-
-      const body = JSON.parse(rawBody) as IdpWebhookPayload;
-
-      await publishEventBestEffort({
-        type: "idp.event",
-        source: "idp",
-        organizationId:
-          "organizationId" in body ? body.organizationId : "system",
-        subject: body.eventType,
-        data: body as unknown as Record<string, unknown>,
-      });
-
-      switch (body.eventType) {
-        case "organization.created":
-          // Gatekeeper grants the creator; Vortex keeps nothing for a new
-          // workspace until a member signs in
-          break;
-        case "organization.deleted":
-          await handleOrganizationDeleted(body);
-          break;
-        case "organization.updated":
-          await handleOrganizationUpdated(body);
-          break;
-        case "member.added":
-          await handleMemberAdded(body);
-          break;
-        case "member.removed":
-          await handleMemberRemoved(body);
-          break;
-        case "member.role_changed":
-          await handleMemberRoleChanged(body);
-          break;
-        default:
-          logger.warn("Unknown IDP event type", { eventType });
-      }
-
-      set.status = 200;
-      return { received: true };
-    } catch (err) {
-      logger.error("Error processing IDP webhook", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      set.status = 500;
-      return { error: "Internal Server Error" };
-    }
-  },
-  {
-    headers: t.Object({
-      "x-idp-signature": t.Optional(t.String()),
-      "x-idp-event": t.Optional(t.String()),
-    }),
-  },
-);
+const idpWebhook = createIdpWebhook();
 
 /**
  * Collaborators for the membership handlers. Each defaults to the real
@@ -227,9 +332,41 @@ const defaultDeps = (): IdpWebhookDeps => ({
 });
 
 /**
+ * Handle user deleted event.
+ * Deletes what Vortex keeps for the account (see
+ * `MembershipStore.deleteAccountData`). Gatekeeper redelivers the event, and a
+ * second delivery finds no account and changes nothing
+ */
+export async function handleUserDeleted(
+  payload: UserDeletedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
+): Promise<void> {
+  const { userId: idpUserId } = payload;
+
+  try {
+    const deleted = await deps.store.deleteAccountData(idpUserId);
+
+    logger.info(
+      deleted
+        ? "Deleted the account's Vortex data"
+        : "No Vortex data kept for the deleted account",
+      { idpUserId },
+    );
+  } catch (err) {
+    logger.error("Failed to delete the account's Vortex data", {
+      idpUserId,
+      ...errorFields(err),
+    });
+    throw err;
+  }
+}
+
+/**
  * Handle organization deleted event.
  * Cleans up everything Vortex keeps for the organization. Its members' role
- * tuples are Gatekeeper's to revoke (see the module doc)
+ * tuples are Gatekeeper's to revoke (see the module doc). Deletes only, so a
+ * redelivery, or a `user.deleted` for the personal workspace's owner landing
+ * before or after it, finds less to delete and changes nothing more
  */
 export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,
@@ -242,7 +379,7 @@ export async function handleOrganizationDeleted(
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -275,7 +412,7 @@ export async function handleOrganizationUpdated(
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -331,7 +468,7 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
     logger.error("Failed to add member to organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -392,7 +529,7 @@ export async function handleMemberRemoved(
     logger.error("Failed to remove member from organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }
@@ -450,7 +587,7 @@ export async function handleMemberRoleChanged(
     logger.error("Failed to update member role in organization", {
       idpUserId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      ...errorFields(err),
     });
     throw err;
   }

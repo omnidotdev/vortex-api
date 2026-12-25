@@ -29,6 +29,7 @@ import {
   handleMemberRoleChanged,
   handleOrganizationDeleted,
   handleOrganizationUpdated,
+  handleUserDeleted,
 } from "lib/idp/webhooks";
 
 import type { SQL } from "drizzle-orm";
@@ -119,6 +120,14 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
       state.rows = state.rows.filter(
         (r) => r.organizationId !== organizationId,
       );
+    },
+    deleteAccountData: async (idpUserId) => {
+      const user = users.find((u) => u.idpUserId === idpUserId);
+      if (!user) return false;
+      users.splice(users.indexOf(user), 1);
+      state.rows = state.rows.filter((r) => r.userId !== user.id);
+      state.grants = state.grants.filter((g) => g.userId !== user.id);
+      return true;
     },
   };
 
@@ -427,6 +436,62 @@ describe("organization.deleted clears Vortex's own data only", () => {
   });
 });
 
+describe("user.deleted deletes the account's Vortex data", () => {
+  const deletion = (userId: string) => ({
+    eventType: "user.deleted" as const,
+    userId,
+    timestamp: new Date().toISOString(),
+  });
+
+  it("drops the account's memberships and grants, leaving other members alone", async () => {
+    const { store, state } = fakeStore(
+      [{ ...alice }, { ...bob }],
+      [
+        { userId: alice.id, organizationId: ORG_A, role: "owner" },
+        { userId: bob.id, organizationId: ORG_A, role: "member" },
+      ],
+      [
+        { userId: alice.id, workflowOrganizationId: ORG_A },
+        { userId: bob.id, workflowOrganizationId: ORG_A },
+      ],
+    );
+
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+
+    expect(state.rows).toEqual([
+      { userId: bob.id, organizationId: ORG_A, role: "member" },
+    ]);
+    expect(state.grants).toEqual([
+      { userId: bob.id, workflowOrganizationId: ORG_A },
+    ]);
+    expect(await store.findUserIdByIdpId(alice.idpUserId)).toBeNull();
+  });
+
+  it("a redelivery finds no account and changes nothing", async () => {
+    const { store, state } = fakeStore(
+      [{ ...alice }, { ...bob }],
+      [{ userId: bob.id, organizationId: ORG_A, role: "member" }],
+    );
+
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+    const after = structuredClone(state);
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+
+    expect(state).toEqual(after);
+  });
+
+  it("a failed deletion throws, so the delivery is retried", async () => {
+    const { store } = fakeStore([{ ...alice }], []);
+    store.deleteAccountData = async () => {
+      throw new Error("db down");
+    };
+
+    await expect(
+      handleUserDeleted(deletion(alice.idpUserId), { store }),
+    ).rejects.toThrow("db down");
+  });
+});
+
 describe("organization.updated refreshes the workspace's name and slug only", () => {
   it("renames the workspace on its memberships through the store", async () => {
     const { store, state } = fakeStore([alice], []);
@@ -660,5 +725,80 @@ describe("drizzle membership store scoping", () => {
     expect(outcome).toBe("kept-newer");
     expect(statements.map((s) => s.table)).toEqual(["user_organization"]);
     expect(inserts).toEqual([]);
+  });
+});
+
+/**
+ * Records the statements a transaction runs, in order: which table each
+ * selects (and whether it locks it) or deletes from. Selects of the user's
+ * memberships answer one personal workspace
+ */
+const recordingTx = () => {
+  const tableName = (table: unknown) =>
+    (table as Record<symbol, string>)[Symbol.for("drizzle:Name")] ?? "?";
+  const steps: string[] = [];
+
+  const selectChain = (table: unknown) => {
+    const rows =
+      tableName(table) === "user_organization"
+        ? [{ organizationId: ORG_A }]
+        : [];
+    const chain = {
+      where: () => chain,
+      orderBy: () => chain,
+      for: (strength: string) => {
+        steps.push(`lock ${tableName(table)} ${strength}`);
+        return Promise.resolve([]);
+      },
+      // biome-ignore lint/suspicious/noThenProperty: a drizzle query is thenable
+      then: (resolve: (rows: unknown[]) => unknown) => {
+        steps.push(`select ${tableName(table)}`);
+        return Promise.resolve(rows).then(resolve);
+      },
+    };
+    return chain;
+  };
+
+  const tx = {
+    select: () => ({ from: selectChain }),
+    delete: (table: unknown) => ({
+      where: () => {
+        steps.push(`delete ${tableName(table)}`);
+        const done = Promise.resolve([{ id: "x" }]);
+        return Object.assign(done, { returning: () => done });
+      },
+    }),
+  };
+  const db = {
+    query: { userTable: { findFirst: async () => ({ id: "local-alice" }) } },
+    transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+  };
+
+  return { db, steps };
+};
+
+describe("account and workspace deletion lock in one order", () => {
+  const LOCKS = ["lock workflow update", "lock user_organization update"];
+
+  it("organization.deleted locks workflows, then memberships, before deleting", async () => {
+    const { db, steps } = recordingTx();
+
+    await createMembershipStore(db as never).deleteOrganizationData(ORG_A);
+
+    expect(steps.slice(0, 2)).toEqual(LOCKS);
+    expect(steps.slice(2).every((step) => step.startsWith("delete "))).toBe(
+      true,
+    );
+  });
+
+  it("user.deleted takes the same locks, in the same order, before deleting", async () => {
+    const { db, steps } = recordingTx();
+
+    await createMembershipStore(db as never).deleteAccountData("idp-alice");
+
+    const firstDelete = steps.findIndex((step) => step.startsWith("delete "));
+    expect(steps.filter((step) => step.startsWith("lock "))).toEqual(LOCKS);
+    expect(steps.indexOf(LOCKS[1] ?? "")).toBeLessThan(firstDelete);
+    expect(steps.at(-1)).toBe("delete user");
   });
 });
