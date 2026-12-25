@@ -29,6 +29,7 @@ import {
   handleMemberRoleChanged,
   handleOrganizationDeleted,
   handleOrganizationUpdated,
+  handleUserDeleted,
 } from "lib/idp/webhooks";
 
 import type { SQL } from "drizzle-orm";
@@ -119,6 +120,14 @@ const fakeStore = (users: User[], rows: Row[], grants: Grant[] = []) => {
       state.rows = state.rows.filter(
         (r) => r.organizationId !== organizationId,
       );
+    },
+    deleteAccountData: async (idpUserId) => {
+      const user = users.find((u) => u.idpUserId === idpUserId);
+      if (!user) return false;
+      users.splice(users.indexOf(user), 1);
+      state.rows = state.rows.filter((r) => r.userId !== user.id);
+      state.grants = state.grants.filter((g) => g.userId !== user.id);
+      return true;
     },
   };
 
@@ -424,6 +433,62 @@ describe("organization.deleted clears Vortex's own data only", () => {
     expect(state.rows).toEqual([
       { userId: bob.id, organizationId: ORG_B, role: "member" },
     ]);
+  });
+});
+
+describe("user.deleted deletes the account's Vortex data", () => {
+  const deletion = (userId: string) => ({
+    eventType: "user.deleted" as const,
+    userId,
+    timestamp: new Date().toISOString(),
+  });
+
+  it("drops the account's memberships and grants, leaving other members alone", async () => {
+    const { store, state } = fakeStore(
+      [{ ...alice }, { ...bob }],
+      [
+        { userId: alice.id, organizationId: ORG_A, role: "owner" },
+        { userId: bob.id, organizationId: ORG_A, role: "member" },
+      ],
+      [
+        { userId: alice.id, workflowOrganizationId: ORG_A },
+        { userId: bob.id, workflowOrganizationId: ORG_A },
+      ],
+    );
+
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+
+    expect(state.rows).toEqual([
+      { userId: bob.id, organizationId: ORG_A, role: "member" },
+    ]);
+    expect(state.grants).toEqual([
+      { userId: bob.id, workflowOrganizationId: ORG_A },
+    ]);
+    expect(await store.findUserIdByIdpId(alice.idpUserId)).toBeNull();
+  });
+
+  it("a redelivery finds no account and changes nothing", async () => {
+    const { store, state } = fakeStore(
+      [{ ...alice }, { ...bob }],
+      [{ userId: bob.id, organizationId: ORG_A, role: "member" }],
+    );
+
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+    const after = structuredClone(state);
+    await handleUserDeleted(deletion(alice.idpUserId), { store });
+
+    expect(state).toEqual(after);
+  });
+
+  it("a failed deletion throws, so the delivery is retried", async () => {
+    const { store } = fakeStore([{ ...alice }], []);
+    store.deleteAccountData = async () => {
+      throw new Error("db down");
+    };
+
+    await expect(
+      handleUserDeleted(deletion(alice.idpUserId), { store }),
+    ).rejects.toThrow("db down");
   });
 });
 

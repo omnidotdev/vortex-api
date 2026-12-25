@@ -510,12 +510,13 @@ describe("Vortex's own identity subscriptions", () => {
     secret: "vortex-idp-secret",
   });
 
-  test("Vortex gets member removals and role changes at its own /webhooks/idp", () => {
+  test("Vortex gets member removals, role changes, and account deletions at its own /webhooks/idp", () => {
     expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
       ["vortex-idp-member-removed", "gatekeeper.member.removed"],
       ["vortex-idp-member-role-changed", "gatekeeper.member.role_changed"],
+      ["vortex-idp-user-deleted", "gatekeeper.user.deleted"],
     ]);
-    for (const sub of subs) {
+    for (const sub of subs.slice(0, 2)) {
       expect(sub).toMatchObject({
         sourcePattern: "omni.gatekeeper",
         targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
@@ -525,6 +526,39 @@ describe("Vortex's own identity subscriptions", () => {
         transform: MEMBER_EVENT_TRANSFORM,
       });
     }
+  });
+
+  test("account deletions arrive in the flat shape the receiver reads, signed like the rest", () => {
+    expect(subs[2]).toMatchObject({
+      name: "vortex-idp-user-deleted",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
+      hmacSecret: "vortex-idp-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
+    });
+    expect(
+      matchGlobPattern(subs[2]?.typePattern ?? "", "gatekeeper.user.deleted"),
+    ).toBe(true);
+    expect(
+      matchGlobPattern(subs[2]?.typePattern ?? "", "gatekeeper.user.updated"),
+    ).toBe(false);
+  });
+
+  test("the account deletion transform gives the receiver its event type and user", async () => {
+    expect(
+      await jsonata(IDP_EVENT_TRANSFORM).evaluate({
+        type: "gatekeeper.user.deleted",
+        time: "2026-12-25T12:00:00.000Z",
+        data: { userId: "8a1f8f3e-2f4a-4c55-9a3e-0b6b9d1c2e3f" },
+      }),
+    ).toEqual({
+      eventType: "user.deleted",
+      userId: "8a1f8f3e-2f4a-4c55-9a3e-0b6b9d1c2e3f",
+      timestamp: "2026-12-25T12:00:00.000Z",
+    });
   });
 
   test("the membership transform carries what the handlers read, with the event time", () => {
