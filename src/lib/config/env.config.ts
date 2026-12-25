@@ -448,8 +448,8 @@ export {
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
   // Beacon account-deletion delivery
-  BEACON_GATEWAY_URL,
   BEACON_API_URL,
+  BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
   // Bifrost workspace billing + identity delivery
   BIFROST_API_URL,
