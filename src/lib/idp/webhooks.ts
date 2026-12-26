@@ -242,7 +242,13 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
           return { error: "Invalid signature" };
         }
 
-        const body = JSON.parse(rawBody) as IdpWebhookPayload;
+        let body: IdpWebhookPayload;
+        try {
+          body = JSON.parse(rawBody) as IdpWebhookPayload;
+        } catch {
+          set.status = 400;
+          return { error: "Invalid body" };
+        }
 
         const invalidId = invalidEventId(body);
         if (invalidId) {
@@ -253,8 +259,12 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
         await publishEventBestEffort({
           type: "idp.event",
           source: "idp",
+          // A deleted workspace's id would bring its event log and topic back
           organizationId:
-            "organizationId" in body ? body.organizationId : "system",
+            "organizationId" in body &&
+            body.eventType !== "organization.deleted"
+              ? body.organizationId
+              : "system",
           subject: body.eventType,
           data: body as unknown as Record<string, unknown>,
         });

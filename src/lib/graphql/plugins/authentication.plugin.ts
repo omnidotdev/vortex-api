@@ -118,6 +118,7 @@ export const createResolveUser =
 
       const { identityProviderId, ...rest } = insertedUser;
 
+      // Within the 30s userinfo cache a deleted account can be recreated here; Gatekeeper's user.deleted redelivery removes it
       const [user] = await ctx.db
         .insert(userTable)
         .values(insertedUser)

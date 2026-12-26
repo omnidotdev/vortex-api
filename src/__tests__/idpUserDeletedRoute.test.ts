@@ -15,9 +15,16 @@ import { Elysia } from "elysia";
 
 import type { MembershipStore } from "lib/idp/membershipStore";
 
-// The handler persists each delivery through the server's events client;
-// without one it skips that, so the server itself never starts here
-mock.module("server", () => ({ eventsClient: null }));
+// The handler persists each delivery through the server's events client,
+// recorded here so the server itself never starts
+const published: Array<{ organizationId: string; subject?: string }> = [];
+mock.module("server", () => ({
+  eventsClient: {
+    publish: async (event: { organizationId: string; subject?: string }) => {
+      published.push(event);
+    },
+  },
+}));
 
 const { createRateLimit } = await import("rateLimit");
 const { createIdpWebhook } = await import("lib/idp/webhooks");
@@ -244,6 +251,28 @@ describe("organization.deleted at /webhooks/idp behind the server's plugins", ()
     ]) {
       expect((await send(app, body)).status).toBe(400);
     }
+    expect(calls).toEqual([]);
+  });
+
+  it("records the deletion under the system workspace, not the deleted one", async () => {
+    const { store } = workspaceStore();
+    published.length = 0;
+
+    expect((await send(appFor(store), orgDeletion("gk-org-1"))).status).toBe(
+      200,
+    );
+    expect(published).toEqual([
+      expect.objectContaining({
+        organizationId: "system",
+        subject: "organization.deleted",
+      }),
+    ]);
+  });
+
+  it("refuses a signed body that is not JSON", async () => {
+    const { store, calls } = workspaceStore();
+
+    expect((await send(appFor(store), "{not json")).status).toBe(400);
     expect(calls).toEqual([]);
   });
 
