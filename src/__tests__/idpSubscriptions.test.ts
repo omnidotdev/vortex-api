@@ -397,7 +397,7 @@ describe("Blink and Gaia identity subscriptions", () => {
       subs: blink,
       apiUrl: "https://api.blink.omni.dev",
       secret: "blink-secret",
-      types: ["gatekeeper.organization.deleted"],
+      types: ["gatekeeper.organization.deleted", "gatekeeper.user.deleted"],
     },
     {
       product: "gaia",
@@ -464,27 +464,39 @@ describe("Blink and Gaia identity subscriptions", () => {
     });
   }
 
-  test("blink gets no account deletions until its handler keeps team workspaces' pages", () => {
-    // blink-api deletes the account's user row, which cascades to every
-    // profile it created, team workspaces' included
-    expect(find(blink, "gatekeeper.user.deleted")).toBeUndefined();
+  test("blink's account deletion says it keeps the account's pages rather than deleting them", () => {
+    // blink-api's user.deleted detaches pages and moves them to a neutral
+    // address; only the account's QR codes and user row are deleted
+    expect(find(blink, "gatekeeper.user.deleted")?.description).toBe(
+      "Deliver gatekeeper.user.deleted to blink to keep the pages the account made with their workspaces, moved to a neutral address with links to them retargeted, and delete its QR codes and user",
+    );
   });
 
-  test("gaia's account deletion arrives as the flat body its receiver switches on", async () => {
-    const sub = find(gaia, "gatekeeper.user.deleted");
+  // blink-api refuses a userId that is not a uuid, so the id must arrive as sent
+  for (const { product, subs, userId } of [
+    {
+      product: "blink",
+      subs: blink,
+      userId: "0b6f4c2e-8a1d-4e5f-9c3b-7d2a1e6f8b90",
+    },
+    { product: "gaia", subs: gaia, userId: "gk-user-1" },
+  ]) {
+    test(`${product}'s account deletion arrives as the flat body its receiver switches on`, async () => {
+      const sub = find(subs, "gatekeeper.user.deleted");
 
-    expect(sub?.transform).toBe(IDP_EVENT_TRANSFORM);
-    expect(
-      await renderEnvelope(sub?.transform, {
-        type: "gatekeeper.user.deleted",
-        data: { userId: "gk-user-1" },
-      }),
-    ).toEqual({
-      eventType: "user.deleted",
-      userId: "gk-user-1",
-      timestamp: "2026-12-24T12:00:00.000Z",
+      expect(sub?.transform).toBe(IDP_EVENT_TRANSFORM);
+      expect(
+        await renderEnvelope(sub?.transform, {
+          type: "gatekeeper.user.deleted",
+          data: { userId },
+        }),
+      ).toEqual({
+        eventType: "user.deleted",
+        userId,
+        timestamp: "2026-12-24T12:00:00.000Z",
+      });
     });
-  });
+  }
 
   test("gaia's workspace deletion carries deletedAt, since gaia-api soft-deletes with new Date(deletedAt)", async () => {
     const sub = find(gaia, "gatekeeper.organization.deleted");

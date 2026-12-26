@@ -100,7 +100,8 @@ const CONSENT_SOURCES_WEBHOOK_SECRET =
   process.env.CONSENT_SOURCES_WEBHOOK_SECRET;
 // Bifrost workspace billing + identity delivery: Vortex delivers
 // aether.entitlement.* to Bifrost's /webhooks/billing (plan-limit cache) and
-// gatekeeper.organization.deleted to its /webhooks/idp (workspace teardown).
+// gatekeeper.organization.deleted and gatekeeper.user.deleted to its
+// /webhooks/idp (workspace and account teardown).
 // HMAC-signed over the public API URL; each secret must equal Bifrost's
 // BILLING_WEBHOOK_SECRET / AUTH_WEBHOOK_SECRET, and a subscription is seeded only
 // when the URL and its secret are both set
@@ -214,10 +215,12 @@ const FIREFLY_IDP_WEBHOOK_SECRET = process.env.FIREFLY_IDP_WEBHOOK_SECRET;
 // deliveries with; the subscription is seeded only when both are set
 const BLINK_API_URL = process.env.BLINK_API_URL;
 const BLINK_HEIMDALL_WEBHOOK_SECRET = process.env.BLINK_HEIMDALL_WEBHOOK_SECRET;
-// Blink workspace teardown: Vortex delivers gatekeeper.organization.deleted to
-// blink-api's /webhooks/idp (at BLINK_API_URL, declared above), which deletes
-// the workspace's profiles. The secret must equal blink-api's
-// IDP_WEBHOOK_SECRET; seeded only when both are set
+// Blink workspace and account teardown: Vortex delivers
+// gatekeeper.organization.deleted and gatekeeper.user.deleted to blink-api's
+// /webhooks/idp (at BLINK_API_URL, declared above), which deletes the
+// workspace's profiles, and for an account keeps the pages it made at a
+// neutral address and deletes its QR codes and user. The secret must equal
+// blink-api's IDP_WEBHOOK_SECRET; seeded only when both are set
 const BLINK_IDP_WEBHOOK_SECRET = process.env.BLINK_IDP_WEBHOOK_SECRET;
 // Gaia workspace and account teardown: Vortex delivers
 // gatekeeper.organization.deleted and gatekeeper.user.deleted to gaia-api's

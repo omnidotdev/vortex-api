@@ -839,13 +839,16 @@ export const ORG_DELETED_TRANSFORM = [
 ].join("\n");
 
 /**
- * Deliver plan changes and workspace deletions to Bifrost. Aether
+ * Deliver plan changes and workspace and account deletions to Bifrost. Aether
  * `aether.entitlement.*` goes to /webhooks/billing (signed `x-billing-signature`
  * with Bifrost's BILLING_WEBHOOK_SECRET) so a plan change drops the cached plan
- * limits; Gatekeeper `gatekeeper.organization.deleted` goes to /webhooks/idp
- * (signed `x-idp-signature` with Bifrost's AUTH_WEBHOOK_SECRET) so a deleted
- * workspace's connectors, targets, ingest keys and metrics are removed. A
- * subscription whose secret is unset is left out
+ * limits. Gatekeeper `gatekeeper.organization.deleted` and
+ * `gatekeeper.user.deleted` go to /webhooks/idp (signed `x-idp-signature` with
+ * Bifrost's AUTH_WEBHOOK_SECRET): a deleted workspace's connectors, targets,
+ * ingest keys and metrics are removed, and a deleted account is recorded as
+ * deleted, its applicant details are cleared, its pending applications closed,
+ * its workspace memberships removed and its policy notice recipients
+ * forgotten. A subscription whose secret is unset is left out
  */
 export const bifrostSubscriptions = ({
   apiUrl,
@@ -885,6 +888,18 @@ export const bifrostSubscriptions = ({
           signatureHeader: "x-idp-signature",
           payloadMode: "envelope",
           transform: ORG_DELETED_TRANSFORM,
+        },
+        {
+          name: "bifrost-idp-user-deleted",
+          description:
+            "Deliver gatekeeper.user.deleted to Bifrost to record the account as deleted, clear its applicant details and close its pending applications, remove its workspace memberships, and forget it as a policy notice recipient",
+          sourcePattern: "omni.gatekeeper",
+          typePattern: "gatekeeper.user.deleted",
+          targetUrl: `${apiUrl}/webhooks/idp`,
+          hmacSecret: idpSecret,
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+          transform: IDP_EVENT_TRANSFORM,
         },
       ]
     : []),
@@ -1334,10 +1349,10 @@ export const arborSubscriptions = ({
 
 /**
  * Blink: a deleted workspace's profiles are deleted (their links and QR codes
- * go with them). Account deletions are held back for now: blink-api's handler
- * deletes the account's Blink user, which cascades to every profile it
- * created, team workspaces' included, so it waits until that handler keeps
- * team pages. The secret is blink-api's IDP_WEBHOOK_SECRET
+ * go with them). A deleted account deletes no pages: blink-api detaches every
+ * page the account made, moves it to a neutral address and retargets Blink
+ * links to it, then deletes the account's QR codes and Blink user. The secret
+ * is blink-api's IDP_WEBHOOK_SECRET
  */
 export const blinkSubscriptions = ({
   apiUrl,
@@ -1354,6 +1369,11 @@ export const blinkSubscriptions = ({
       {
         type: "gatekeeper.organization.deleted",
         purpose: "delete the workspace's profiles",
+      },
+      {
+        type: "gatekeeper.user.deleted",
+        purpose:
+          "keep the pages the account made with their workspaces, moved to a neutral address with links to them retargeted, and delete its QR codes and user",
       },
     ],
   });
@@ -2248,7 +2268,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "BIFROST_API_URL / BIFROST_*_WEBHOOK_SECRET not set, Bifrost billing and workspace-deletion delivery disabled",
+      "BIFROST_API_URL / BIFROST_*_WEBHOOK_SECRET not set, Bifrost billing, workspace-deletion, and account-deletion delivery disabled",
     );
   }
 
@@ -2304,7 +2324,7 @@ const buildSubscriptions = () => {
     );
   } else {
     console.warn(
-      "BLINK_API_URL / BLINK_IDP_WEBHOOK_SECRET not set, Blink workspace-deletion delivery disabled",
+      "BLINK_API_URL / BLINK_IDP_WEBHOOK_SECRET not set, Blink workspace-deletion and account-deletion delivery disabled",
     );
   }
 
