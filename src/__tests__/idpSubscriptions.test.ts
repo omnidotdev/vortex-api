@@ -705,6 +705,20 @@ describe("workspace-deletion subscriptions", () => {
     "firefly",
   ];
 
+  /**
+   * Nano, Manifold and Channel, which also delete a deleted account's data,
+   * each with the secret its /webhooks/idp verifies
+   */
+  const NANO_MANIFOLD_CHANNEL = [
+    ["nano", "AUTH_WEBHOOK_SECRET"],
+    ["manifold", "AUTH_WEBHOOK_SECRET"],
+    ["channel", "IDP_WEBHOOK_SECRET"],
+  ] as const;
+
+  const NANO_MANIFOLD_CHANNEL_PRODUCTS = NANO_MANIFOLD_CHANNEL.map(
+    ([product]) => product,
+  );
+
   const receiver = (product: string, apiUrl?: string, secret?: string) => ({
     product,
     apiUrl,
@@ -827,7 +841,7 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, and eight more products so the account's data is deleted", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, and eleven more products so the account's data is deleted", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
@@ -839,6 +853,7 @@ describe("workspace-deletion subscriptions", () => {
       "halo",
       "halcyon",
       ...ACCOUNT_DATA_PRODUCTS,
+      ...NANO_MANIFOLD_CHANNEL_PRODUCTS,
     ]);
   });
 
@@ -904,6 +919,7 @@ describe("workspace-deletion subscriptions", () => {
       "halcyon",
       "chronicle",
       ...ACCOUNT_DATA_PRODUCTS,
+      ...NANO_MANIFOLD_CHANNEL_PRODUCTS,
     ]);
   });
 
@@ -1104,6 +1120,75 @@ describe("workspace-deletion subscriptions", () => {
         return `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, ${product} workspace-deletion delivery disabled`;
       }),
     );
+  });
+
+  test("Nano, Manifold and Channel get workspace and account deletions at their /webhooks/idp, verified with the secret each one reads", () => {
+    for (const [product, receiverSecret] of NANO_MANIFOLD_CHANNEL) {
+      const found = workspaceDeletionReceivers().find(
+        (r) => r.product === product,
+      );
+
+      expect(found).toMatchObject({ receiverSecret });
+      expect(found?.purpose).toBeTruthy();
+      expect(found?.accountPurpose).toBeTruthy();
+      expect(found).not.toHaveProperty("memberPurpose");
+
+      const subs = workspaceDeletionSubscriptions(
+        [
+          {
+            ...receiver(product, `https://api.${product}.omni.dev/`, "secret"),
+            receiverSecret,
+            purpose: found?.purpose ?? "",
+            accountPurpose: found?.accountPurpose,
+          },
+        ],
+        () => {},
+      );
+
+      expect(
+        subs.map((s) => [s.name, s.typePattern, s.targetUrl, s.hmacSecret]),
+      ).toEqual([
+        [
+          `${product}-idp-organization-deleted`,
+          "gatekeeper.organization.deleted",
+          `https://api.${product}.omni.dev/webhooks/idp`,
+          "secret",
+        ],
+        [
+          `${product}-idp-user-deleted`,
+          "gatekeeper.user.deleted",
+          `https://api.${product}.omni.dev/webhooks/idp`,
+          "secret",
+        ],
+      ]);
+      for (const sub of subs) {
+        expect(sub).toMatchObject({
+          sourcePattern: "omni.gatekeeper",
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+          transform: IDP_EVENT_TRANSFORM,
+        });
+      }
+    }
+  });
+
+  test("Nano, Manifold and Channel are each left out, with a warning, until its URL and secret are set", () => {
+    const warnings: string[] = [];
+    const subs = workspaceDeletionSubscriptions(
+      NANO_MANIFOLD_CHANNEL.map(([product, receiverSecret]) => ({
+        ...receiver(product, undefined, "secret"),
+        receiverSecret,
+        accountPurpose: "delete the account's data",
+      })),
+      (message) => warnings.push(message),
+    );
+
+    expect(subs).toEqual([]);
+    expect(warnings).toEqual([
+      "NANO_API_URL / NANO_IDP_WEBHOOK_SECRET not set, nano workspace-deletion delivery disabled",
+      "MANIFOLD_API_URL / MANIFOLD_IDP_WEBHOOK_SECRET not set, manifold workspace-deletion delivery disabled",
+      "CHANNEL_API_URL / CHANNEL_IDP_WEBHOOK_SECRET not set, channel workspace-deletion delivery disabled",
+    ]);
   });
 });
 

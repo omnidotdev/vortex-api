@@ -22,6 +22,8 @@ import {
   BLINK_IDP_WEBHOOK_SECRET,
   BLOSSOM_API_URL,
   BLOSSOM_IDP_WEBHOOK_SECRET,
+  CHANNEL_API_URL,
+  CHANNEL_IDP_WEBHOOK_SECRET,
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
@@ -53,6 +55,8 @@ import {
   KEYSTONE_IDP_WEBHOOK_SECRET,
   LYRA_API_URL,
   LYRA_IDP_WEBHOOK_SECRET,
+  MANIFOLD_API_URL,
+  MANIFOLD_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
   MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
@@ -66,6 +70,8 @@ import {
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
   MYFI_MANTLE_WEBHOOK_SECRET,
+  NANO_API_URL,
+  NANO_IDP_WEBHOOK_SECRET,
   OMNI_API_URL,
   RESONANCE_API_URL,
   RESONANCE_IDP_WEBHOOK_SECRET,
@@ -1738,9 +1744,10 @@ export const beaconSubscriptions = ({
  * subscriptions are canceled rather than left charging. A product that acts
  * on a member leaving a workspace (`memberPurpose`) receives
  * `gatekeeper.member.removed`. A product that files nothing under a workspace
- * (Resonance, Grove, Mastic) still receives `gatekeeper.organization.deleted`,
- * which it acknowledges (Grove and Mastic drop their cached workspace lookup),
- * so its receiver is ready if it ever keeps workspace data. `secret` must
+ * (Resonance, Grove, Mastic, Nano) still receives
+ * `gatekeeper.organization.deleted`, which it acknowledges (Grove, Mastic and
+ * Nano drop their cached workspace lookup), so its receiver is ready if it
+ * ever keeps workspace data. `secret` must
  * equal the product's own identity webhook secret (`receiverSecret`); a
  * product whose URL or secret is unset is left out
  */
@@ -1889,6 +1896,36 @@ export const workspaceDeletionReceivers = () => [
     receiverSecret: "AUTH_WEBHOOK_SECRET",
     purpose: "delete its copy of the workspace",
     accountPurpose: "delete the account's user, shows, and posts",
+  },
+  {
+    product: "nano",
+    apiUrl: NANO_API_URL,
+    secret: NANO_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "drop its cached lookup of the workspace, since posts belong to people and nothing is kept for the workspace",
+    accountPurpose:
+      "delete the account's user with its posts, likes, follows, and federation outbox",
+  },
+  {
+    product: "manifold",
+    apiUrl: MANIFOLD_API_URL,
+    secret: MANIFOLD_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "freeze the workspace's namespaces, deactivate their tokens and trusted publishers, and delete its audit entries, keeping published versions readable",
+    accountPurpose:
+      "deactivate every token and trusted publisher the account made and detach it from them",
+  },
+  {
+    product: "channel",
+    apiUrl: CHANNEL_API_URL,
+    secret: CHANNEL_IDP_WEBHOOK_SECRET,
+    receiverSecret: "IDP_WEBHOOK_SECRET",
+    purpose:
+      "delete everything in the workspace (posts, media, automations, and connections with their stored platform credentials) and keep its row as a tombstone",
+    accountPurpose:
+      "delete the account's user, and keep the posts, media, and automations it made in their workspace without an author",
   },
 ];
 
