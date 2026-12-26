@@ -7,18 +7,28 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
+  deadLetterEventTable,
+  eventLogTable,
+  eventRoutingRuleTable,
+  eventSchemaTable,
+  eventSubscriptionTable,
+  fnTable,
   integrationTable,
   mcpServerTable,
   membershipRemovalTable,
+  oauthStateTable,
   pluginTable,
+  rivetGraphTable,
   userOrganizationTable,
   userTable,
+  workflowExecutorConfigTable,
   workflowPermissionTable,
   workflowTable,
+  workflowVersionTable,
 } from "lib/db/schema";
 
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
@@ -63,12 +73,28 @@ export interface MembershipStore {
   ): Promise<number>;
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
+  /**
+   * Delete what vortex keeps for a deleted account and nothing of any
+   * workspace's: its membership removal records and its user row, whose
+   * memberships and per-workflow grants cascade. Workflows, versions, plugins,
+   * and grants it made stay with their workspaces, their creator cleared by
+   * the schema (`set null`). A workspace's data, the personal one's included,
+   * goes only through `organization.deleted`, which Gatekeeper sends for it:
+   * the mirrored workspace type can be stale (a transferred personal workspace
+   * becomes a team one), so it never decides what to delete. Answers whether
+   * there was an account to delete, so a redelivery finds none and changes
+   * nothing
+   */
+  deleteAccountData(idpUserId: string): Promise<boolean>;
 }
 
 type Db = Pick<
   typeof dbPool,
-  "query" | "select" | "update" | "delete" | "insert"
+  "query" | "select" | "update" | "delete" | "insert" | "transaction"
 >;
+
+/** A transaction on the store's database */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
  * How long a removal record is kept: far longer than any claims are cached
@@ -76,6 +102,67 @@ type Db = Pick<
  * no claims checked before the removal can still be written back
  */
 const REMOVAL_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Lock the organizations' workflow rows, then their membership rows, then
+ * their plugin rows, each set in id order. `organization.deleted` deletes those
+ * rows, and `user.deleted` deletes or detaches the account's among them (its
+ * memberships and grants, the workflows, versions, and plugins it made), and
+ * Gatekeeper can send both at once. Taking these locks first, in this one
+ * order, in both paths, makes either wait for the other instead of
+ * deadlocking with it
+ */
+const lockOrganizations = async (tx: Tx, organizationIds: string[]) => {
+  if (organizationIds.length === 0) return;
+
+  await tx
+    .select({ id: workflowTable.id })
+    .from(workflowTable)
+    .where(inArray(workflowTable.organizationId, organizationIds))
+    .orderBy(workflowTable.id)
+    .for("update");
+  await tx
+    .select({ id: userOrganizationTable.id })
+    .from(userOrganizationTable)
+    .where(inArray(userOrganizationTable.organizationId, organizationIds))
+    .orderBy(userOrganizationTable.id)
+    .for("update");
+  await tx
+    .select({ id: pluginTable.id })
+    .from(pluginTable)
+    .where(inArray(pluginTable.organizationId, organizationIds))
+    .orderBy(pluginTable.id)
+    .for("update");
+};
+
+/**
+ * Delete everything vortex keeps for an organization, inside a transaction
+ * that already holds its locks (see lockOrganizations). Workflow deletes
+ * cascade to runs, step logs, approvals, routing rules, and per-workflow
+ * grants; integrations to their OAuth tokens; plugins to their usage;
+ * subscriptions to their deliveries. Usage counters stay: they hold no
+ * personal data and back the period's billing
+ */
+const deleteOrganizationRows = async (tx: Tx, organizationId: string) => {
+  for (const table of [
+    workflowTable,
+    eventRoutingRuleTable,
+    deadLetterEventTable,
+    eventSubscriptionTable,
+    eventSchemaTable,
+    eventLogTable,
+    integrationTable,
+    oauthStateTable,
+    pluginTable,
+    mcpServerTable,
+    fnTable,
+    rivetGraphTable,
+    workflowExecutorConfigTable,
+    userOrganizationTable,
+  ]) {
+    await tx.delete(table).where(eq(table.organizationId, organizationId));
+  }
+};
 
 /**
  * Drizzle-backed membership store.
@@ -197,22 +284,83 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
     return rows.length;
   },
 
-  deleteOrganizationData: async (organizationId) => {
-    // Workflow deletes cascade to runs, step logs, and per-workflow grants
-    await db
-      .delete(workflowTable)
-      .where(eq(workflowTable.organizationId, organizationId));
-    await db
-      .delete(integrationTable)
-      .where(eq(integrationTable.organizationId, organizationId));
-    await db
-      .delete(pluginTable)
-      .where(eq(pluginTable.organizationId, organizationId));
-    await db
-      .delete(mcpServerTable)
-      .where(eq(mcpServerTable.organizationId, organizationId));
-    await db
-      .delete(userOrganizationTable)
-      .where(eq(userOrganizationTable.organizationId, organizationId));
+  deleteOrganizationData: (organizationId) =>
+    db.transaction(async (tx) => {
+      await lockOrganizations(tx, [organizationId]);
+      await deleteOrganizationRows(tx, organizationId);
+    }),
+
+  deleteAccountData: async (idpUserId) => {
+    const user = await db.query.userTable.findFirst({
+      where: eq(userTable.identityProviderId, idpUserId),
+      columns: { id: true },
+    });
+    if (!user) return false;
+
+    return db.transaction(async (tx) => {
+      // Every workspace whose rows the user delete cascades into: those the
+      // account is a member of, and those holding workflows, versions,
+      // grants, or plugins it made
+      const touched = await tx
+        .select({ organizationId: userOrganizationTable.organizationId })
+        .from(userOrganizationTable)
+        .where(eq(userOrganizationTable.userId, user.id))
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .where(eq(workflowTable.createdBy, user.id)),
+        )
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .innerJoin(
+              workflowVersionTable,
+              eq(workflowVersionTable.workflowId, workflowTable.id),
+            )
+            .where(eq(workflowVersionTable.createdBy, user.id)),
+        )
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .innerJoin(
+              workflowPermissionTable,
+              eq(workflowPermissionTable.workflowId, workflowTable.id),
+            )
+            .where(
+              or(
+                eq(workflowPermissionTable.userId, user.id),
+                eq(workflowPermissionTable.grantedBy, user.id),
+              ),
+            ),
+        )
+        .union(
+          tx
+            .select({ organizationId: pluginTable.organizationId })
+            .from(pluginTable)
+            .where(eq(pluginTable.authorId, user.id)),
+        );
+
+      // Same order as organization.deleted (see lockOrganizations)
+      await lockOrganizations(
+        tx,
+        touched.map((row) => row.organizationId).sort(),
+      );
+
+      // Keyed by the local user id without a foreign key, so nothing cascades
+      await tx
+        .delete(membershipRemovalTable)
+        .where(eq(membershipRemovalTable.userId, user.id));
+
+      // A concurrent delivery may have deleted it already: then nothing is left
+      const deleted = await tx
+        .delete(userTable)
+        .where(eq(userTable.id, user.id))
+        .returning({ id: userTable.id });
+
+      return deleted.length > 0;
+    });
   },
 });

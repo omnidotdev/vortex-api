@@ -510,12 +510,14 @@ describe("Vortex's own identity subscriptions", () => {
     secret: "vortex-idp-secret",
   });
 
-  test("Vortex gets member removals and role changes at its own /webhooks/idp", () => {
+  test("Vortex gets member removals, role changes, and workspace and account deletions at its own /webhooks/idp", () => {
     expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
       ["vortex-idp-member-removed", "gatekeeper.member.removed"],
       ["vortex-idp-member-role-changed", "gatekeeper.member.role_changed"],
+      ["vortex-idp-organization-deleted", "gatekeeper.organization.deleted"],
+      ["vortex-idp-user-deleted", "gatekeeper.user.deleted"],
     ]);
-    for (const sub of subs) {
+    for (const sub of subs.slice(0, 2)) {
       expect(sub).toMatchObject({
         sourcePattern: "omni.gatekeeper",
         targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
@@ -525,6 +527,83 @@ describe("Vortex's own identity subscriptions", () => {
         transform: MEMBER_EVENT_TRANSFORM,
       });
     }
+  });
+
+  test("workspace deletions arrive with the workspace and when it was deleted, signed like the rest", async () => {
+    const sub = subs.find((s) => s.name === "vortex-idp-organization-deleted");
+    expect(sub).toMatchObject({
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.organization.deleted",
+      targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
+      hmacSecret: "vortex-idp-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: ORG_DELETED_TRANSFORM,
+    });
+    expect(
+      matchGlobPattern(
+        sub?.typePattern ?? "",
+        "gatekeeper.organization.deleted",
+      ),
+    ).toBe(true);
+    expect(
+      matchGlobPattern(
+        sub?.typePattern ?? "",
+        "gatekeeper.organization.updated",
+      ),
+    ).toBe(false);
+    expect(
+      await jsonata(ORG_DELETED_TRANSFORM).evaluate({
+        type: "gatekeeper.organization.deleted",
+        time: "2026-12-25T12:00:00.000Z",
+        data: { organizationId: "gk-org-1" },
+      }),
+    ).toEqual({
+      eventType: "organization.deleted",
+      organizationId: "gk-org-1",
+      deletedAt: "2026-12-25T12:00:00.000Z",
+      timestamp: "2026-12-25T12:00:00.000Z",
+    });
+  });
+
+  test("account deletions arrive in the flat shape the receiver reads, signed like the rest", () => {
+    const userDeleted = subs.find((s) => s.name === "vortex-idp-user-deleted");
+    expect(userDeleted).toMatchObject({
+      name: "vortex-idp-user-deleted",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl: "https://api.vortex.omni.dev/webhooks/idp",
+      hmacSecret: "vortex-idp-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
+    });
+    expect(
+      matchGlobPattern(
+        userDeleted?.typePattern ?? "",
+        "gatekeeper.user.deleted",
+      ),
+    ).toBe(true);
+    expect(
+      matchGlobPattern(
+        userDeleted?.typePattern ?? "",
+        "gatekeeper.user.updated",
+      ),
+    ).toBe(false);
+  });
+
+  test("the account deletion transform gives the receiver its event type and user", async () => {
+    expect(
+      await jsonata(IDP_EVENT_TRANSFORM).evaluate({
+        type: "gatekeeper.user.deleted",
+        time: "2026-12-25T12:00:00.000Z",
+        data: { userId: "8a1f8f3e-2f4a-4c55-9a3e-0b6b9d1c2e3f" },
+      }),
+    ).toEqual({
+      eventType: "user.deleted",
+      userId: "8a1f8f3e-2f4a-4c55-9a3e-0b6b9d1c2e3f",
+      timestamp: "2026-12-25T12:00:00.000Z",
+    });
   });
 
   test("the membership transform carries what the handlers read, with the event time", () => {
