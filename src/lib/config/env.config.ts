@@ -188,6 +188,26 @@ const HALCYON_IDP_WEBHOOK_SECRET = process.env.HALCYON_IDP_WEBHOOK_SECRET;
 // Chronicle's identity webhook secret (its IDP_WEBHOOK_SECRET); its URL is
 // CHRONICLE_API_URL above
 const CHRONICLE_IDP_WEBHOOK_SECRET = process.env.CHRONICLE_IDP_WEBHOOK_SECRET;
+// Account and workspace teardown in Trellis, Resonance, Grove, Lyra, Mastic,
+// Aura, Blossom and Firefly: Vortex delivers gatekeeper.organization.deleted and
+// gatekeeper.user.deleted to each product's /webhooks/idp. Each secret must
+// equal the product's AUTH_WEBHOOK_SECRET; its subscriptions are seeded only
+// when its URL and secret are both set (TRELLIS_API_URL is declared above)
+const TRELLIS_IDP_WEBHOOK_SECRET = process.env.TRELLIS_IDP_WEBHOOK_SECRET;
+const RESONANCE_API_URL = process.env.RESONANCE_API_URL;
+const RESONANCE_IDP_WEBHOOK_SECRET = process.env.RESONANCE_IDP_WEBHOOK_SECRET;
+const GROVE_API_URL = process.env.GROVE_API_URL;
+const GROVE_IDP_WEBHOOK_SECRET = process.env.GROVE_IDP_WEBHOOK_SECRET;
+const LYRA_API_URL = process.env.LYRA_API_URL;
+const LYRA_IDP_WEBHOOK_SECRET = process.env.LYRA_IDP_WEBHOOK_SECRET;
+const MASTIC_API_URL = process.env.MASTIC_API_URL;
+const MASTIC_IDP_WEBHOOK_SECRET = process.env.MASTIC_IDP_WEBHOOK_SECRET;
+const AURA_API_URL = process.env.AURA_API_URL;
+const AURA_IDP_WEBHOOK_SECRET = process.env.AURA_IDP_WEBHOOK_SECRET;
+const BLOSSOM_API_URL = process.env.BLOSSOM_API_URL;
+const BLOSSOM_IDP_WEBHOOK_SECRET = process.env.BLOSSOM_IDP_WEBHOOK_SECRET;
+const FIREFLY_API_URL = process.env.FIREFLY_API_URL;
+const FIREFLY_IDP_WEBHOOK_SECRET = process.env.FIREFLY_IDP_WEBHOOK_SECRET;
 // Blink takedowns from Heimdall: Vortex delivers heimdall.report.resolved for
 // Blink to blink-api's /webhooks/heimdall, which takes reported content down or
 // restores it. The secret must equal the one blink-api verifies those
@@ -445,6 +465,10 @@ export {
   ARBOR_IDP_WEBHOOK_SECRET,
   // Audit log webhook
   AUDIT_WEBHOOK_SECRET,
+  // auth webhooks
+  // Account and workspace deletions to Aura
+  AURA_API_URL,
+  AURA_IDP_WEBHOOK_SECRET,
   AUTHZ_API_URL,
   // Warden service key (for authZ permission checks)
   AUTHZ_SERVICE_KEY,
@@ -455,7 +479,6 @@ export {
   AUTH_BASE_URL,
   AUTH_CLIENT_IDS,
   AUTH_DEBUG,
-  // auth webhooks
   AUTH_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
@@ -476,6 +499,9 @@ export {
   BLINK_HEIMDALL_WEBHOOK_SECRET,
   // Blink identity delivery (workspace deletions)
   BLINK_IDP_WEBHOOK_SECRET,
+  // Account and workspace deletions to Blossom
+  BLOSSOM_API_URL,
+  BLOSSOM_IDP_WEBHOOK_SECRET,
   CACHE_URL,
   // Chronicle audit-log ingest
   CHRONICLE_API_URL,
@@ -497,6 +523,9 @@ export {
   // Eyrie account-deletion delivery
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
+  // Account and workspace deletions to Firefly
+  FIREFLY_API_URL,
+  FIREFLY_IDP_WEBHOOK_SECRET,
   FRACTAL_API_URL,
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
@@ -511,6 +540,9 @@ export {
   GOOGLE_OAUTH_CLIENT_ID,
   GOOGLE_OAUTH_CLIENT_SECRET,
   GRAPHQL_MAX_COMPLEXITY_COST,
+  // Account and workspace deletions to Grove
+  GROVE_API_URL,
+  GROVE_IDP_WEBHOOK_SECRET,
   HALCYON_API_URL,
   HALCYON_ARBOR_EVENTS_SECRET,
   HALCYON_FORGE_URL,
@@ -531,6 +563,9 @@ export {
   // Keystone and Fractal workspace teardown delivery
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
+  // Account and workspace deletions to Lyra
+  LYRA_API_URL,
+  LYRA_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
   // Partner codes on Halo orders to Mantle
   MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
@@ -545,6 +580,9 @@ export {
   MANTLE_SIGNET_WEBHOOK_SECRET,
   // Herald marketing_email opt-out delivery
   MARKETING_CONSENT_WEBHOOK_SECRET,
+  // Account and workspace deletions to Mastic
+  MASTIC_API_URL,
+  MASTIC_IDP_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
   // Mantle ledger events to MyFi
@@ -558,6 +596,9 @@ export {
   // Plugin storage (S3-compatible)
   PLUGIN_STORAGE_BUCKET,
   PORT,
+  // Account and workspace deletions to Resonance
+  RESONANCE_API_URL,
+  RESONANCE_IDP_WEBHOOK_SECRET,
   RUNA_API_URL,
   RUNA_BILLING_WEBHOOK_SECRET,
   RUNA_IDP_WEBHOOK_SECRET,
@@ -577,6 +618,8 @@ export {
   // Trellis vault plan delivery
   TRELLIS_API_URL,
   TRELLIS_BILLING_WEBHOOK_SECRET,
+  // Account and workspace deletions to Trellis
+  TRELLIS_IDP_WEBHOOK_SECRET,
   // Herald verification email delivery
   VERIFICATION_WEBHOOK_SECRET,
   VORTEX_BILLING_WEBHOOK_SECRET,
