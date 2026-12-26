@@ -6,6 +6,8 @@ import {
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
   ARBOR_IDP_WEBHOOK_SECRET,
+  AURA_API_URL,
+  AURA_IDP_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
   BEACON_API_URL,
@@ -18,6 +20,8 @@ import {
   BLINK_API_URL,
   BLINK_HEIMDALL_WEBHOOK_SECRET,
   BLINK_IDP_WEBHOOK_SECRET,
+  BLOSSOM_API_URL,
+  BLOSSOM_IDP_WEBHOOK_SECRET,
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
   CHRONICLE_WEBHOOK_SECRET,
@@ -26,12 +30,16 @@ import {
   CRYSTAL_IDP_WEBHOOK_SECRET,
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
+  FIREFLY_API_URL,
+  FIREFLY_IDP_WEBHOOK_SECRET,
   FRACTAL_API_URL,
   FRACTAL_IDP_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_SECRET,
   FRACTAL_OPERATOR_WEBHOOK_URL,
   GAIA_API_URL,
   GAIA_IDP_WEBHOOK_SECRET,
+  GROVE_API_URL,
+  GROVE_IDP_WEBHOOK_SECRET,
   HALCYON_API_URL,
   HALCYON_ARBOR_EVENTS_SECRET,
   HALCYON_FORGE_URL,
@@ -43,6 +51,8 @@ import {
   IDP_WEBHOOK_SECRET,
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
+  LYRA_API_URL,
+  LYRA_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
   MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
   MANTLE_HERALD_EVENTS_WEBHOOK_SECRET,
@@ -51,10 +61,14 @@ import {
   MANTLE_OMNI_PARTNERS_WEBHOOK_SECRET,
   MANTLE_SIGNET_WEBHOOK_SECRET,
   MARKETING_CONSENT_WEBHOOK_SECRET,
+  MASTIC_API_URL,
+  MASTIC_IDP_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
   MYFI_MANTLE_WEBHOOK_SECRET,
   OMNI_API_URL,
+  RESONANCE_API_URL,
+  RESONANCE_IDP_WEBHOOK_SECRET,
   RUNA_API_URL,
   RUNA_BILLING_WEBHOOK_SECRET,
   RUNA_IDP_WEBHOOK_SECRET,
@@ -65,6 +79,7 @@ import {
   SYNAPSE_GATEWAY_URL,
   TRELLIS_API_URL,
   TRELLIS_BILLING_WEBHOOK_SECRET,
+  TRELLIS_IDP_WEBHOOK_SECRET,
   VERIFICATION_WEBHOOK_SECRET,
   VORTEX_BILLING_WEBHOOK_SECRET,
   VORTEX_PUBLIC_URL,
@@ -1702,9 +1717,12 @@ export const beaconSubscriptions = ({
  * `gatekeeper.user.deleted` too, so, for example, a deleted account's
  * subscriptions are canceled rather than left charging. A product that acts
  * on a member leaving a workspace (`memberPurpose`) receives
- * `gatekeeper.member.removed`. `secret` must equal the product's own identity
- * webhook secret (`receiverSecret`); a product whose URL or secret is unset is
- * left out
+ * `gatekeeper.member.removed`. A product that files nothing under a workspace
+ * (Resonance, Grove, Mastic) still receives `gatekeeper.organization.deleted`,
+ * which it acknowledges (Grove and Mastic drop their cached workspace lookup),
+ * so its receiver is ready if it ever keeps workspace data. `secret` must
+ * equal the product's own identity webhook secret (`receiverSecret`); a
+ * product whose URL or secret is unset is left out
  */
 export const workspaceDeletionReceivers = () => [
   {
@@ -1778,6 +1796,79 @@ export const workspaceDeletionReceivers = () => [
     secret: CHRONICLE_IDP_WEBHOOK_SECRET,
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose: "delete the workspace's audit log and activity events",
+  },
+  {
+    product: "trellis",
+    apiUrl: TRELLIS_API_URL,
+    secret: TRELLIS_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose: "delete the workspace's vaults",
+    accountPurpose:
+      "delete the account's user, the invitations sent to it, and the vaults only it could open, and pass the vaults it alone owned to another member",
+  },
+  {
+    product: "resonance",
+    apiUrl: RESONANCE_API_URL,
+    secret: RESONANCE_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "acknowledge it, since each project belongs to one person and nothing is kept for the workspace",
+    accountPurpose:
+      "delete the account's projects, with their assets and renders, and its user",
+  },
+  {
+    product: "grove",
+    apiUrl: GROVE_API_URL,
+    secret: GROVE_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "drop its cached lookup of the workspace, since plants belong to people and nothing is kept for the workspace",
+    accountPurpose: "delete the account's user and plants",
+  },
+  {
+    product: "lyra",
+    apiUrl: LYRA_API_URL,
+    secret: LYRA_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose: "delete its copy of the workspace",
+    accountPurpose: "delete the account's user and practice sessions",
+  },
+  {
+    product: "mastic",
+    apiUrl: MASTIC_API_URL,
+    secret: MASTIC_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "drop its cached lookup of the workspace, since communities stand on their own and nothing is kept for the workspace",
+    accountPurpose:
+      "delete the account's user, votes, and memberships, and detach its threads and comments",
+  },
+  {
+    product: "aura",
+    apiUrl: AURA_API_URL,
+    secret: AURA_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose: "delete the workspace's brand kits and drafts",
+    accountPurpose:
+      "delete the account's user and drafts, and keep the workspace brand kits it made without a creator",
+  },
+  {
+    product: "blossom",
+    apiUrl: BLOSSOM_API_URL,
+    secret: BLOSSOM_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "delete its copy of the workspace with the learning paths, modules, and memberships in it",
+    accountPurpose:
+      "delete the account's user and memberships, and keep the learning paths it wrote without an author",
+  },
+  {
+    product: "firefly",
+    apiUrl: FIREFLY_API_URL,
+    secret: FIREFLY_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose: "delete its copy of the workspace",
+    accountPurpose: "delete the account's user, shows, and posts",
   },
 ];
 

@@ -681,6 +681,18 @@ describe("Runa membership subscriptions", () => {
 });
 
 describe("workspace-deletion subscriptions", () => {
+  /** Products whose /webhooks/idp deletes a deleted account's data too */
+  const ACCOUNT_DATA_PRODUCTS = [
+    "trellis",
+    "resonance",
+    "grove",
+    "lyra",
+    "mastic",
+    "aura",
+    "blossom",
+    "firefly",
+  ];
+
   const receiver = (product: string, apiUrl?: string, secret?: string) => ({
     product,
     apiUrl,
@@ -803,12 +815,19 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, and Mantle so the account leaves Omni's partner program", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, and eight more products so the account's data is deleted", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
         .map((r) => r.product),
-    ).toEqual(["signet", "mantle", "crystal", "halo", "halcyon"]);
+    ).toEqual([
+      "signet",
+      "mantle",
+      "crystal",
+      "halo",
+      "halcyon",
+      ...ACCOUNT_DATA_PRODUCTS,
+    ]);
   });
 
   test("Mantle gets account deletions at its /webhooks/idp, alongside workspace deletions, verified with its IDP_WEBHOOK_SECRET", () => {
@@ -872,6 +891,7 @@ describe("workspace-deletion subscriptions", () => {
       "halo",
       "halcyon",
       "chronicle",
+      ...ACCOUNT_DATA_PRODUCTS,
     ]);
   });
 
@@ -1004,6 +1024,74 @@ describe("workspace-deletion subscriptions", () => {
       "HALCYON_API_URL / HALCYON_IDP_WEBHOOK_SECRET not set, halcyon workspace-deletion delivery disabled",
       "HALCYON_API_URL / HALCYON_IDP_WEBHOOK_SECRET not set, halcyon workspace-deletion delivery disabled",
     ]);
+  });
+  test("Trellis, Resonance, Grove, Lyra, Mastic, Aura, Blossom and Firefly get workspace and account deletions at their /webhooks/idp, verified with their AUTH_WEBHOOK_SECRET", () => {
+    for (const product of ACCOUNT_DATA_PRODUCTS) {
+      const found = workspaceDeletionReceivers().find(
+        (r) => r.product === product,
+      );
+
+      expect(found).toMatchObject({ receiverSecret: "AUTH_WEBHOOK_SECRET" });
+      expect(found?.purpose).toBeTruthy();
+      expect(found?.accountPurpose).toBeTruthy();
+      expect(found).not.toHaveProperty("memberPurpose");
+
+      const subs = workspaceDeletionSubscriptions(
+        [
+          {
+            ...receiver(product, `https://api.${product}.omni.dev/`, "secret"),
+            receiverSecret: "AUTH_WEBHOOK_SECRET",
+            purpose: found?.purpose ?? "",
+            accountPurpose: found?.accountPurpose,
+          },
+        ],
+        () => {},
+      );
+
+      expect(
+        subs.map((s) => [s.name, s.typePattern, s.targetUrl, s.hmacSecret]),
+      ).toEqual([
+        [
+          `${product}-idp-organization-deleted`,
+          "gatekeeper.organization.deleted",
+          `https://api.${product}.omni.dev/webhooks/idp`,
+          "secret",
+        ],
+        [
+          `${product}-idp-user-deleted`,
+          "gatekeeper.user.deleted",
+          `https://api.${product}.omni.dev/webhooks/idp`,
+          "secret",
+        ],
+      ]);
+      for (const sub of subs) {
+        expect(sub).toMatchObject({
+          sourcePattern: "omni.gatekeeper",
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+          transform: IDP_EVENT_TRANSFORM,
+        });
+      }
+    }
+  });
+
+  test("each of those eight is left out, with a warning, until its URL and secret are set", () => {
+    const warnings: string[] = [];
+    const subs = workspaceDeletionSubscriptions(
+      ACCOUNT_DATA_PRODUCTS.map((product) => ({
+        ...receiver(product, `https://api.${product}.omni.dev`, undefined),
+        accountPurpose: "delete the account's data",
+      })),
+      (message) => warnings.push(message),
+    );
+
+    expect(subs).toEqual([]);
+    expect(warnings).toEqual(
+      ACCOUNT_DATA_PRODUCTS.map((product) => {
+        const name = product.toUpperCase();
+        return `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, ${product} workspace-deletion delivery disabled`;
+      }),
+    );
   });
 });
 
