@@ -208,6 +208,16 @@ const BLOSSOM_API_URL = process.env.BLOSSOM_API_URL;
 const BLOSSOM_IDP_WEBHOOK_SECRET = process.env.BLOSSOM_IDP_WEBHOOK_SECRET;
 const FIREFLY_API_URL = process.env.FIREFLY_API_URL;
 const FIREFLY_IDP_WEBHOOK_SECRET = process.env.FIREFLY_IDP_WEBHOOK_SECRET;
+// Account and workspace teardown in Nano, Manifold and Channel, the same pair
+// of events to each product's /webhooks/idp. Nano's and Manifold's secrets must
+// equal their AUTH_WEBHOOK_SECRET, Channel's its IDP_WEBHOOK_SECRET; a
+// product's subscriptions are seeded only when its URL and secret are both set
+const NANO_API_URL = process.env.NANO_API_URL;
+const NANO_IDP_WEBHOOK_SECRET = process.env.NANO_IDP_WEBHOOK_SECRET;
+const MANIFOLD_API_URL = process.env.MANIFOLD_API_URL;
+const MANIFOLD_IDP_WEBHOOK_SECRET = process.env.MANIFOLD_IDP_WEBHOOK_SECRET;
+const CHANNEL_API_URL = process.env.CHANNEL_API_URL;
+const CHANNEL_IDP_WEBHOOK_SECRET = process.env.CHANNEL_IDP_WEBHOOK_SECRET;
 // Blink takedowns from Heimdall: Vortex delivers heimdall.report.resolved for
 // Blink to blink-api's /webhooks/heimdall, which takes reported content down or
 // restores it. The secret must equal the one blink-api verifies those
@@ -503,6 +513,9 @@ export {
   BLOSSOM_API_URL,
   BLOSSOM_IDP_WEBHOOK_SECRET,
   CACHE_URL,
+  // Account and workspace deletions to Channel
+  CHANNEL_API_URL,
+  CHANNEL_IDP_WEBHOOK_SECRET,
   // Chronicle audit-log ingest
   CHRONICLE_API_URL,
   CHRONICLE_IDP_WEBHOOK_SECRET,
@@ -566,6 +579,9 @@ export {
   // Account and workspace deletions to Lyra
   LYRA_API_URL,
   LYRA_IDP_WEBHOOK_SECRET,
+  // Account and workspace deletions to Manifold
+  MANIFOLD_API_URL,
+  MANIFOLD_IDP_WEBHOOK_SECRET,
   MANTLE_API_URL,
   // Partner codes on Halo orders to Mantle
   MANTLE_HALO_PARTNERS_WEBHOOK_SECRET,
@@ -587,6 +603,9 @@ export {
   MYFI_IDP_WEBHOOK_SECRET,
   // Mantle ledger events to MyFi
   MYFI_MANTLE_WEBHOOK_SECRET,
+  // Account and workspace deletions to Nano
+  NANO_API_URL,
+  NANO_IDP_WEBHOOK_SECRET,
   NODE_ENV,
   // omni-api marketing consent source delivery
   OMNI_API_URL,
