@@ -1823,6 +1823,8 @@ export const workspaceDeletionReceivers = () => [
     secret: CHRONICLE_IDP_WEBHOOK_SECRET,
     receiverSecret: "IDP_WEBHOOK_SECRET",
     purpose: "delete the workspace's audit log and activity events",
+    accountPurpose:
+      "clear the account's name, email, IP address, and user agent from the events it performed",
   },
   {
     product: "trellis",
