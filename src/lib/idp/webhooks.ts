@@ -333,8 +333,8 @@ const defaultDeps = (): IdpWebhookDeps => ({
 
 /**
  * Handle user deleted event.
- * Deletes what Vortex keeps for the account (see
- * `MembershipStore.deleteAccountData`). Gatekeeper redelivers the event, and a
+ * Deletes what Vortex keeps for the account itself, never a workspace's data
+ * (see `MembershipStore.deleteAccountData`). Gatekeeper redelivers the event, and a
  * second delivery finds no account and changes nothing
  */
 export async function handleUserDeleted(
@@ -364,9 +364,11 @@ export async function handleUserDeleted(
 /**
  * Handle organization deleted event.
  * Cleans up everything Vortex keeps for the organization. Its members' role
- * tuples are Gatekeeper's to revoke (see the module doc). Deletes only, so a
- * redelivery, or a `user.deleted` for the personal workspace's owner landing
- * before or after it, finds less to delete and changes nothing more
+ * tuples are Gatekeeper's to revoke (see the module doc). This is the only
+ * path that deletes a workspace's data, a personal workspace's included
+ * (Gatekeeper sends this event for it when its owner deletes their account).
+ * Deletes only, so a redelivery, or the owner's `user.deleted` landing before
+ * or after it, changes nothing more
  */
 export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,

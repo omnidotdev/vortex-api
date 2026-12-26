@@ -1,8 +1,12 @@
 /**
  * Deleting an account (`user.deleted`) against a real database: the account's
- * user row, memberships, grants, removal records, and personal workspace go;
- * what it made in a team workspace stays with that workspace, its creator
- * cleared by the schema's `set null`; a redelivery changes nothing.
+ * user row, memberships, grants, and removal records go; every workspace's
+ * data stays, even where the mirrored membership says the workspace is the
+ * account's personal one (it can be stale), and the platform workspace's
+ * included. What the account made stays with its workspace, its creator
+ * cleared by the schema's `set null`. A workspace's data goes only through
+ * `organization.deleted`, with which `user.deleted` never deadlocks; a
+ * redelivery changes nothing.
  *
  * Needs Postgres with the migrations applied at `DATABASE_URL` (CI provides
  * one); skipped when none is reachable
@@ -56,7 +60,9 @@ afterAll(async () => {
   await pool.end();
 });
 
+/** Alice's membership says personal and owner, as a stale mirror would */
 const PERSONAL = `org-personal-${randomUUID()}`;
+const PLATFORM = `org-platform-${randomUUID()}`;
 const TEAM = `org-team-${randomUUID()}`;
 const ELSEWHERE = `org-elsewhere-${randomUUID()}`;
 
@@ -78,6 +84,8 @@ const ids = {
   teamWorkflow: randomUUID(),
   teamPlugin: randomUUID(),
   personalSubscription: randomUUID(),
+  platformWorkflow: randomUUID(),
+  platformSubscription: randomUUID(),
 };
 
 const definition = { steps: [{ id: "trigger", type: "trigger" }] };
@@ -101,6 +109,13 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
     await db.insert(userOrganizationTable).values([
       {
         userId: alice.id,
+        organizationId: PLATFORM,
+        slug: "platform",
+        type: "personal",
+        role: "owner",
+      },
+      {
+        userId: alice.id,
         organizationId: PERSONAL,
         slug: "alice",
         type: "personal",
@@ -122,6 +137,13 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
       },
     ]);
     await db.insert(workflowTable).values([
+      {
+        id: ids.platformWorkflow,
+        organizationId: PLATFORM,
+        name: "Platform's",
+        definition,
+        createdBy: bob.id,
+      },
       {
         id: ids.personalWorkflow,
         organizationId: PERSONAL,
@@ -159,6 +181,14 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
     ]);
     await db.insert(pluginTable).values(plugin(ids.teamPlugin, TEAM, alice.id));
     await db.insert(eventSubscriptionTable).values({
+      id: ids.platformSubscription,
+      organizationId: PLATFORM,
+      name: `platform-hook-${randomUUID()}`,
+      typePattern: "*",
+      targetUrl: "https://hooks.example.test/platform",
+      hmacSecret: "platform-secret",
+    });
+    await db.insert(eventSubscriptionTable).values({
       id: ids.personalSubscription,
       organizationId: PERSONAL,
       name: `alice-hook-${randomUUID()}`,
@@ -177,25 +207,29 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
     if (databaseAvailable) {
       await db
         .delete(workflowTable)
-        .where(inArray(workflowTable.organizationId, [PERSONAL, TEAM]));
+        .where(
+          inArray(workflowTable.organizationId, [PERSONAL, PLATFORM, TEAM]),
+        );
       await db
         .delete(pluginTable)
-        .where(inArray(pluginTable.organizationId, [PERSONAL, TEAM]));
+        .where(inArray(pluginTable.organizationId, [PERSONAL, PLATFORM, TEAM]));
       await db
         .delete(eventSubscriptionTable)
-        .where(eq(eventSubscriptionTable.organizationId, PERSONAL));
+        .where(
+          inArray(eventSubscriptionTable.organizationId, [PERSONAL, PLATFORM]),
+        );
       await db
         .delete(userTable)
         .where(inArray(userTable.id, [alice.id, bob.id]));
     }
   });
 
-  test("deletes the account and its personal workspace, keeps team work detached", async () => {
+  test("deletes the account's own rows, keeps every workspace's data", async () => {
     const store = createMembershipStore(db as never);
 
     expect(await store.deleteAccountData(alice.identityProviderId)).toBe(true);
 
-    // the account and everything that was the person's own
+    // the account's own rows
     expect(
       await db.select().from(userTable).where(eq(userTable.id, alice.id)),
     ).toEqual([]);
@@ -211,18 +245,32 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
         .from(membershipRemovalTable)
         .where(eq(membershipRemovalTable.userId, alice.id)),
     ).toEqual([]);
+
+    // a workspace the stale mirror calls personal keeps its data, detached
+    const [personalWorkflow] = await db
+      .select()
+      .from(workflowTable)
+      .where(eq(workflowTable.id, ids.personalWorkflow));
+    expect(personalWorkflow?.createdBy).toBeNull();
     expect(
       await db
-        .select()
-        .from(workflowTable)
-        .where(eq(workflowTable.id, ids.personalWorkflow)),
-    ).toEqual([]);
-    expect(
-      await db
-        .select()
+        .select({ id: eventSubscriptionTable.id })
         .from(eventSubscriptionTable)
-        .where(eq(eventSubscriptionTable.id, ids.personalSubscription)),
-    ).toEqual([]);
+        .where(eq(eventSubscriptionTable.organizationId, PERSONAL)),
+    ).toEqual([{ id: ids.personalSubscription }]);
+
+    // the platform workspace is untouched
+    const [platformWorkflow] = await db
+      .select()
+      .from(workflowTable)
+      .where(eq(workflowTable.id, ids.platformWorkflow));
+    expect(platformWorkflow?.createdBy).toBe(bob.id);
+    expect(
+      await db
+        .select({ id: eventSubscriptionTable.id })
+        .from(eventSubscriptionTable)
+        .where(eq(eventSubscriptionTable.organizationId, PLATFORM)),
+    ).toEqual([{ id: ids.platformSubscription }]);
 
     // the team workspace keeps what Alice made there, with no creator
     const [teamWorkflow] = await db
@@ -267,11 +315,19 @@ describe.skipIf(!databaseAvailable)("account deletion", () => {
       workflows: await db
         .select()
         .from(workflowTable)
-        .where(inArray(workflowTable.organizationId, [PERSONAL, TEAM])),
+        .where(
+          inArray(workflowTable.organizationId, [PERSONAL, PLATFORM, TEAM]),
+        ),
       memberships: await db
         .select()
         .from(userOrganizationTable)
-        .where(inArray(userOrganizationTable.organizationId, [PERSONAL, TEAM])),
+        .where(
+          inArray(userOrganizationTable.organizationId, [
+            PERSONAL,
+            PLATFORM,
+            TEAM,
+          ]),
+        ),
     });
 
     const before = await snapshot();
@@ -367,6 +423,146 @@ describe.skipIf(!databaseAvailable)(
       );
 
       expect(await remaining(user.id, organizationId)).toEqual(gone);
+    });
+  },
+);
+
+describe.skipIf(!databaseAvailable)(
+  "account deletions alongside team workspace deletions",
+  () => {
+    test("members' deletions and their teams' deletions at once never deadlock", async () => {
+      const store = createMembershipStore(db as never);
+      const shared = `org-team-shared-${randomUUID()}`;
+      const kept = `org-team-kept-${randomUUID()}`;
+      const owner = {
+        id: randomUUID(),
+        identityProviderId: randomUUID(),
+        email: `owner-${randomUUID()}@example.test`,
+        name: "Owner",
+      };
+      await db.insert(userTable).values(owner);
+      await db.insert(userOrganizationTable).values([
+        {
+          userId: owner.id,
+          organizationId: shared,
+          slug: "shared",
+          type: "team",
+          role: "owner",
+        },
+        {
+          userId: owner.id,
+          organizationId: kept,
+          slug: "kept",
+          type: "team",
+          role: "owner",
+        },
+      ]);
+
+      // Each member belongs to their own team, the shared team, and the kept
+      // one, and made a workflow (with a version), a plugin, and a grant in
+      // each, so their deletion cascades into every one of them
+      const members = await Promise.all(
+        Array.from({ length: 6 }, async () => {
+          const user = {
+            id: randomUUID(),
+            identityProviderId: randomUUID(),
+            email: `member-${randomUUID()}@example.test`,
+            name: "Member",
+          };
+          const team = `org-team-${randomUUID()}`;
+          await db.insert(userTable).values(user);
+          for (const organizationId of [team, shared, kept]) {
+            await db.insert(userOrganizationTable).values({
+              userId: user.id,
+              organizationId,
+              slug: organizationId,
+              type: "team",
+              role: "member",
+            });
+            const workflowId = randomUUID();
+            await db.insert(workflowTable).values({
+              id: workflowId,
+              organizationId,
+              name: "Made by a member",
+              definition,
+              createdBy: user.id,
+            });
+            await db.insert(workflowVersionTable).values({
+              workflowId,
+              version: 1,
+              definition,
+              createdBy: user.id,
+            });
+            await db.insert(workflowPermissionTable).values({
+              workflowId,
+              userId: owner.id,
+              permission: "editor",
+              grantedBy: user.id,
+            });
+            await db
+              .insert(pluginTable)
+              .values(plugin(randomUUID(), organizationId, user.id));
+          }
+          return { user, team };
+        }),
+      );
+
+      const outcomes = await Promise.allSettled([
+        store.deleteOrganizationData(shared),
+        ...members.flatMap(({ user, team }) => [
+          store.deleteAccountData(user.identityProviderId),
+          store.deleteOrganizationData(team),
+        ]),
+      ]);
+
+      expect(
+        outcomes.filter((o) => o.status === "rejected").map((o) => o.reason),
+      ).toEqual([]);
+
+      const memberIds = members.map((m) => m.user.id);
+      const teams = [shared, ...members.map((m) => m.team)];
+      expect(
+        await db
+          .select({ id: userTable.id })
+          .from(userTable)
+          .where(inArray(userTable.id, memberIds)),
+      ).toEqual([]);
+      expect(
+        await db
+          .select({ id: workflowTable.id })
+          .from(workflowTable)
+          .where(inArray(workflowTable.organizationId, teams)),
+      ).toEqual([]);
+      expect(
+        await db
+          .select({ id: userOrganizationTable.id })
+          .from(userOrganizationTable)
+          .where(inArray(userOrganizationTable.organizationId, teams)),
+      ).toEqual([]);
+
+      // the kept team keeps every workflow and plugin, detached, and the
+      // owner's grants there
+      const keptWorkflows = await db
+        .select({ createdBy: workflowTable.createdBy })
+        .from(workflowTable)
+        .where(eq(workflowTable.organizationId, kept));
+      expect(keptWorkflows).toHaveLength(members.length);
+      expect(keptWorkflows.every((w) => w.createdBy === null)).toBe(true);
+      const keptPlugins = await db
+        .select({ authorId: pluginTable.authorId })
+        .from(pluginTable)
+        .where(eq(pluginTable.organizationId, kept));
+      expect(keptPlugins).toHaveLength(members.length);
+      expect(keptPlugins.every((p) => p.authorId === null)).toBe(true);
+      expect(
+        await db
+          .select({ userId: userOrganizationTable.userId })
+          .from(userOrganizationTable)
+          .where(eq(userOrganizationTable.organizationId, kept)),
+      ).toEqual([{ userId: owner.id }]);
+
+      await store.deleteOrganizationData(kept);
+      await db.delete(userTable).where(eq(userTable.id, owner.id));
     });
   },
 );

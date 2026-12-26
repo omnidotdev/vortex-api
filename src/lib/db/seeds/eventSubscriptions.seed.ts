@@ -1379,9 +1379,8 @@ export const gaiaSubscriptions = ({
  * Vortex itself: its copy of a member's workspace membership, and their
  * per-workflow grants there, follow Gatekeeper's removals and role changes as
  * they happen rather than at the member's next sign-in, a deleted workspace's
- * data is deleted, and a deleted account's Vortex user and personal workspace
- * are deleted. Delivered to
- * Vortex's own `/webhooks/idp` (at VORTEX_PUBLIC_URL), signed with the
+ * data (a deleted account's personal workspace included) is deleted, and a
+ * deleted account's Vortex user is deleted. Delivered to Vortex's own `/webhooks/idp` (at VORTEX_PUBLIC_URL), signed with the
  * IDP_WEBHOOK_SECRET that receiver verifies. Its membership handlers apply each
  * event only when it is newer than the membership they hold, so a late or
  * redelivered event cannot undo a later change
@@ -1417,7 +1416,7 @@ export const vortexSubscriptions = ({
       },
       {
         type: "gatekeeper.user.deleted",
-        purpose: "delete the account's Vortex user and personal workspace",
+        purpose: "delete the account's Vortex user",
       },
     ],
   });

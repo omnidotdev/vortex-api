@@ -731,7 +731,7 @@ describe("drizzle membership store scoping", () => {
 /**
  * Records the statements a transaction runs, in order: which table each
  * selects (and whether it locks it) or deletes from. Selects of the user's
- * memberships answer one personal workspace
+ * memberships answer one workspace the mirror calls their personal one
  */
 const recordingTx = () => {
   const tableName = (table: unknown) =>
@@ -745,6 +745,8 @@ const recordingTx = () => {
         : [];
     const chain = {
       where: () => chain,
+      innerJoin: () => chain,
+      union: () => chain,
       orderBy: () => chain,
       for: (strength: string) => {
         steps.push(`lock ${tableName(table)} ${strength}`);
@@ -778,17 +780,21 @@ const recordingTx = () => {
 };
 
 describe("account and workspace deletion lock in one order", () => {
-  const LOCKS = ["lock workflow update", "lock user_organization update"];
+  const LOCKS = [
+    "lock workflow update",
+    "lock user_organization update",
+    "lock plugin update",
+  ];
 
-  it("organization.deleted locks workflows, then memberships, before deleting", async () => {
+  it("organization.deleted locks workflows, then memberships, then plugins, before deleting", async () => {
     const { db, steps } = recordingTx();
 
     await createMembershipStore(db as never).deleteOrganizationData(ORG_A);
 
-    expect(steps.slice(0, 2)).toEqual(LOCKS);
-    expect(steps.slice(2).every((step) => step.startsWith("delete "))).toBe(
-      true,
-    );
+    expect(steps.slice(0, LOCKS.length)).toEqual(LOCKS);
+    expect(
+      steps.slice(LOCKS.length).every((step) => step.startsWith("delete ")),
+    ).toBe(true);
   });
 
   it("user.deleted takes the same locks, in the same order, before deleting", async () => {
@@ -798,7 +804,18 @@ describe("account and workspace deletion lock in one order", () => {
 
     const firstDelete = steps.findIndex((step) => step.startsWith("delete "));
     expect(steps.filter((step) => step.startsWith("lock "))).toEqual(LOCKS);
-    expect(steps.indexOf(LOCKS[1] ?? "")).toBeLessThan(firstDelete);
+    expect(steps.indexOf(LOCKS.at(-1) ?? "")).toBeLessThan(firstDelete);
     expect(steps.at(-1)).toBe("delete user");
+  });
+
+  it("user.deleted deletes no workspace's data, even one the mirror calls personal and owned", async () => {
+    const { db, steps } = recordingTx();
+
+    await createMembershipStore(db as never).deleteAccountData("idp-alice");
+
+    expect(steps.filter((step) => step.startsWith("delete "))).toEqual([
+      "delete membership_removal",
+      "delete user",
+    ]);
   });
 });

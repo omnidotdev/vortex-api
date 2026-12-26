@@ -7,7 +7,7 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
 import {
@@ -28,6 +28,7 @@ import {
   workflowExecutorConfigTable,
   workflowPermissionTable,
   workflowTable,
+  workflowVersionTable,
 } from "lib/db/schema";
 
 import type { MemberRole } from "lib/db/schema/userOrganization.table";
@@ -73,12 +74,16 @@ export interface MembershipStore {
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
   /**
-   * Delete what vortex keeps for a deleted account: the account's personal
-   * workspace, its membership removal records, and its user row last (its
-   * memberships and per-workflow grants cascade). Workflows, versions, and
-   * plugins it made in team workspaces stay with those workspaces, their
-   * creator cleared by the schema (`set null`). Answers whether there was an
-   * account to delete, so a redelivery finds none and changes nothing
+   * Delete what vortex keeps for a deleted account and nothing of any
+   * workspace's: its membership removal records and its user row, whose
+   * memberships and per-workflow grants cascade. Workflows, versions, plugins,
+   * and grants it made stay with their workspaces, their creator cleared by
+   * the schema (`set null`). A workspace's data, the personal one's included,
+   * goes only through `organization.deleted`, which Gatekeeper sends for it:
+   * the mirrored workspace type can be stale (a transferred personal workspace
+   * becomes a team one), so it never decides what to delete. Answers whether
+   * there was an account to delete, so a redelivery finds none and changes
+   * nothing
    */
   deleteAccountData(idpUserId: string): Promise<boolean>;
 }
@@ -99,11 +104,13 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 const REMOVAL_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Lock the organizations' workflow rows, then their membership rows, each by
- * id. Gatekeeper sends `user.deleted` and the personal workspace's
- * `organization.deleted` at once, and both delete that workspace's rows: taking
- * the locks in this one order first, in both paths, makes the second wait for
- * the first instead of deadlocking with it
+ * Lock the organizations' workflow rows, then their membership rows, then
+ * their plugin rows, each set in id order. `organization.deleted` deletes those
+ * rows, and `user.deleted` deletes or detaches the account's among them (its
+ * memberships and grants, the workflows, versions, and plugins it made), and
+ * Gatekeeper can send both at once. Taking these locks first, in this one
+ * order, in both paths, makes either wait for the other instead of
+ * deadlocking with it
  */
 const lockOrganizations = async (tx: Tx, organizationIds: string[]) => {
   if (organizationIds.length === 0) return;
@@ -119,6 +126,12 @@ const lockOrganizations = async (tx: Tx, organizationIds: string[]) => {
     .from(userOrganizationTable)
     .where(inArray(userOrganizationTable.organizationId, organizationIds))
     .orderBy(userOrganizationTable.id)
+    .for("update");
+  await tx
+    .select({ id: pluginTable.id })
+    .from(pluginTable)
+    .where(inArray(pluginTable.organizationId, organizationIds))
+    .orderBy(pluginTable.id)
     .for("update");
 };
 
@@ -285,25 +298,56 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
     if (!user) return false;
 
     return db.transaction(async (tx) => {
-      // A personal workspace has its owner as its only member, and Gatekeeper
-      // deletes it with the account
-      const personal = await tx
+      // Every workspace whose rows the user delete cascades into: those the
+      // account is a member of, and those holding workflows, versions,
+      // grants, or plugins it made
+      const touched = await tx
         .select({ organizationId: userOrganizationTable.organizationId })
         .from(userOrganizationTable)
-        .where(
-          and(
-            eq(userOrganizationTable.userId, user.id),
-            eq(userOrganizationTable.type, "personal"),
-            eq(userOrganizationTable.role, "owner"),
-          ),
+        .where(eq(userOrganizationTable.userId, user.id))
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .where(eq(workflowTable.createdBy, user.id)),
+        )
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .innerJoin(
+              workflowVersionTable,
+              eq(workflowVersionTable.workflowId, workflowTable.id),
+            )
+            .where(eq(workflowVersionTable.createdBy, user.id)),
+        )
+        .union(
+          tx
+            .select({ organizationId: workflowTable.organizationId })
+            .from(workflowTable)
+            .innerJoin(
+              workflowPermissionTable,
+              eq(workflowPermissionTable.workflowId, workflowTable.id),
+            )
+            .where(
+              or(
+                eq(workflowPermissionTable.userId, user.id),
+                eq(workflowPermissionTable.grantedBy, user.id),
+              ),
+            ),
+        )
+        .union(
+          tx
+            .select({ organizationId: pluginTable.organizationId })
+            .from(pluginTable)
+            .where(eq(pluginTable.authorId, user.id)),
         );
-      const personalIds = personal.map((p) => p.organizationId).sort();
 
       // Same order as organization.deleted (see lockOrganizations)
-      await lockOrganizations(tx, personalIds);
-      for (const organizationId of personalIds) {
-        await deleteOrganizationRows(tx, organizationId);
-      }
+      await lockOrganizations(
+        tx,
+        touched.map((row) => row.organizationId).sort(),
+      );
 
       // Keyed by the local user id without a foreign key, so nothing cascades
       await tx
