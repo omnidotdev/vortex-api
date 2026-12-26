@@ -841,7 +841,7 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, and eleven more products so the account's data is deleted", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, Chronicle so the account is cleared from its audit events, and eleven more products so the account's data is deleted", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
@@ -852,6 +852,7 @@ describe("workspace-deletion subscriptions", () => {
       "crystal",
       "halo",
       "halcyon",
+      "chronicle",
       ...ACCOUNT_DATA_PRODUCTS,
       ...NANO_MANIFOLD_CHANNEL_PRODUCTS,
     ]);
@@ -923,7 +924,7 @@ describe("workspace-deletion subscriptions", () => {
     ]);
   });
 
-  test("Chronicle gets workspace deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
+  test("Chronicle gets workspace and account deletions at its /webhooks/idp, verified with its IDP_WEBHOOK_SECRET", () => {
     const chronicle = workspaceDeletionReceivers().find(
       (r) => r.product === "chronicle",
     );
@@ -931,8 +932,9 @@ describe("workspace-deletion subscriptions", () => {
     expect(chronicle).toMatchObject({
       receiverSecret: "IDP_WEBHOOK_SECRET",
       purpose: "delete the workspace's audit log and activity events",
+      accountPurpose:
+        "clear the account's name, email, IP address, and user agent from the events it performed",
     });
-    expect(chronicle).not.toHaveProperty("accountPurpose");
 
     const subs = workspaceDeletionSubscriptions(
       [
@@ -943,6 +945,7 @@ describe("workspace-deletion subscriptions", () => {
             "ch-secret",
           ),
           purpose: chronicle?.purpose ?? "",
+          accountPurpose: chronicle?.accountPurpose,
         },
       ],
       () => {},
@@ -966,8 +969,19 @@ describe("workspace-deletion subscriptions", () => {
         "ch-secret",
         "x-idp-signature",
       ],
+      [
+        "chronicle-idp-user-deleted",
+        "omni.gatekeeper",
+        "gatekeeper.user.deleted",
+        "https://api.chronicle.omni.dev/webhooks/idp",
+        "ch-secret",
+        "x-idp-signature",
+      ],
     ]);
-    expect(subs[0]?.transform).toBe(IDP_EVENT_TRANSFORM);
+    // The flat shape chronicle-api dispatches on (`userId` for an account)
+    for (const sub of subs) {
+      expect(sub.transform).toBe(IDP_EVENT_TRANSFORM);
+    }
   });
 
   test("Chronicle is left out, with a warning, until its identity webhook secret is set", () => {
