@@ -227,6 +227,18 @@ const MANIFOLD_API_URL = process.env.MANIFOLD_API_URL;
 const MANIFOLD_IDP_WEBHOOK_SECRET = process.env.MANIFOLD_IDP_WEBHOOK_SECRET;
 const CHANNEL_API_URL = process.env.CHANNEL_API_URL;
 const CHANNEL_IDP_WEBHOOK_SECRET = process.env.CHANNEL_IDP_WEBHOOK_SECRET;
+// Account and workspace teardown in Aspen, Prism, Launchpad and Facet, the same
+// pair of events to each product's /webhooks/idp. Each secret must equal the
+// product's AUTH_WEBHOOK_SECRET; its subscriptions are seeded only when its URL
+// and secret are both set
+const ASPEN_API_URL = process.env.ASPEN_API_URL;
+const ASPEN_IDP_WEBHOOK_SECRET = process.env.ASPEN_IDP_WEBHOOK_SECRET;
+const PRISM_API_URL = process.env.PRISM_API_URL;
+const PRISM_IDP_WEBHOOK_SECRET = process.env.PRISM_IDP_WEBHOOK_SECRET;
+const LAUNCHPAD_API_URL = process.env.LAUNCHPAD_API_URL;
+const LAUNCHPAD_IDP_WEBHOOK_SECRET = process.env.LAUNCHPAD_IDP_WEBHOOK_SECRET;
+const FACET_API_URL = process.env.FACET_API_URL;
+const FACET_IDP_WEBHOOK_SECRET = process.env.FACET_IDP_WEBHOOK_SECRET;
 // Blink takedowns from Heimdall: Vortex delivers heimdall.report.resolved for
 // Blink to blink-api's /webhooks/heimdall, which takes reported content down or
 // restores it. The secret must equal the one blink-api verifies those
@@ -484,6 +496,8 @@ export {
   ARBOR_BILLING_WEBHOOK_SECRET,
   // Arbor identity delivery (workspace and account deletions, member removals)
   ARBOR_IDP_WEBHOOK_SECRET,
+  ASPEN_API_URL,
+  ASPEN_IDP_WEBHOOK_SECRET,
   // Audit log webhook
   AUDIT_WEBHOOK_SECRET,
   // auth webhooks
@@ -548,6 +562,8 @@ export {
   // Eyrie account-deletion delivery
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
+  FACET_API_URL,
+  FACET_IDP_WEBHOOK_SECRET,
   // Account and workspace deletions to Firefly
   FIREFLY_API_URL,
   FIREFLY_IDP_WEBHOOK_SECRET,
@@ -588,6 +604,8 @@ export {
   // Keystone and Fractal workspace teardown delivery
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
+  LAUNCHPAD_API_URL,
+  LAUNCHPAD_IDP_WEBHOOK_SECRET,
   // Account and workspace deletions to Lyra
   LYRA_API_URL,
   LYRA_IDP_WEBHOOK_SECRET,
@@ -627,6 +645,8 @@ export {
   // Plugin storage (S3-compatible)
   PLUGIN_STORAGE_BUCKET,
   PORT,
+  PRISM_API_URL,
+  PRISM_IDP_WEBHOOK_SECRET,
   // Account and workspace deletions to Resonance
   RESONANCE_API_URL,
   RESONANCE_IDP_WEBHOOK_SECRET,
