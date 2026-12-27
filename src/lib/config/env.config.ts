@@ -233,6 +233,9 @@ const CHANNEL_IDP_WEBHOOK_SECRET = process.env.CHANNEL_IDP_WEBHOOK_SECRET;
 // and secret are both set
 const ASPEN_API_URL = process.env.ASPEN_API_URL;
 const ASPEN_IDP_WEBHOOK_SECRET = process.env.ASPEN_IDP_WEBHOOK_SECRET;
+// Closed-beta decisions to Aspen's /webhooks/vortex; must equal aspen-api's
+// VORTEX_WEBHOOK_SECRET
+const ASPEN_DECISION_WEBHOOK_SECRET = process.env.ASPEN_DECISION_WEBHOOK_SECRET;
 const PRISM_API_URL = process.env.PRISM_API_URL;
 const PRISM_IDP_WEBHOOK_SECRET = process.env.PRISM_IDP_WEBHOOK_SECRET;
 const LAUNCHPAD_API_URL = process.env.LAUNCHPAD_API_URL;
@@ -497,6 +500,7 @@ export {
   // Arbor identity delivery (workspace and account deletions, member removals)
   ARBOR_IDP_WEBHOOK_SECRET,
   ASPEN_API_URL,
+  ASPEN_DECISION_WEBHOOK_SECRET,
   ASPEN_IDP_WEBHOOK_SECRET,
   // Audit log webhook
   AUDIT_WEBHOOK_SECRET,
