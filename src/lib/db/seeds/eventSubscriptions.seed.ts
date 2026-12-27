@@ -7,6 +7,7 @@ import {
   ARBOR_BILLING_WEBHOOK_SECRET,
   ARBOR_IDP_WEBHOOK_SECRET,
   ASPEN_API_URL,
+  ASPEN_DECISION_WEBHOOK_SECRET,
   ASPEN_IDP_WEBHOOK_SECRET,
   AURA_API_URL,
   AURA_IDP_WEBHOOK_SECRET,
@@ -1034,6 +1035,36 @@ export const blinkHeimdallCaseSubscription = ({
   transform: null,
 });
 
+/**
+ * Deliver closed-beta decisions for Aspen to aspen-api /webhooks/vortex, which
+ * grants or refuses the applicant access. Bifrost reviews every product's
+ * applications, so the condition admits only Aspen's and it never receives
+ * another product's applicants.
+ *
+ * Signed `x-vortex-signature` with ASPEN_DECISION_WEBHOOK_SECRET, which must
+ * equal aspen-api's VORTEX_WEBHOOK_SECRET. payloadMode "envelope" so aspen-api
+ * reads the CloudEvents type
+ */
+export const aspenDecisionSubscription = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) => ({
+  name: "aspen-application-decisions",
+  description:
+    "Deliver bifrost.application.decided for Aspen to aspen-api to apply closed-beta decisions",
+  sourcePattern: "omni.bifrost",
+  typePattern: "bifrost.application.decided",
+  condition: 'event.data.product == "aspen"',
+  targetUrl: `${apiUrl.replace(/\/+$/, "")}/webhooks/vortex`,
+  hmacSecret: secret,
+  signatureHeader: "x-vortex-signature",
+  payloadMode: "envelope",
+  transform: null,
+});
+
 /** A receiver of Aether entitlement events whose row was registered by hand */
 export interface EntitlementReceiver {
   /** Subscription name, the key its row is updated by */
@@ -1777,8 +1808,7 @@ export const beaconSubscriptions = ({
  * (Resonance, Grove, Mastic, Nano) still receives
  * `gatekeeper.organization.deleted`, which it acknowledges (Grove, Mastic and
  * Nano drop their cached workspace lookup), so its receiver is ready if it
- * ever keeps workspace data. Aspen and Facet acknowledge it too, though Aspen
- * does keep a workspace's projects and does not delete them yet. `secret` must
+ * ever keeps workspace data. Facet acknowledges it too. `secret` must
  * equal the product's own identity webhook secret (`receiverSecret`); a
  * product whose URL or secret is unset is left out
  */
@@ -1965,8 +1995,7 @@ export const workspaceDeletionReceivers = () => [
     apiUrl: ASPEN_API_URL,
     secret: ASPEN_IDP_WEBHOOK_SECRET,
     receiverSecret: "AUTH_WEBHOOK_SECRET",
-    purpose:
-      "acknowledge it, since Aspen does not delete a workspace's projects yet",
+    purpose: "delete the workspace's projects with their builds",
     accountPurpose:
       "delete the account's user, posts, and personal projects, and keep the workspace projects it made without an author",
   },
@@ -2663,6 +2692,18 @@ const buildSubscriptions = () => {
   else
     console.warn(
       "BLINK_API_URL / BLINK_HEIMDALL_WEBHOOK_SECRET not set, Blink takedowns from Heimdall disabled",
+    );
+
+  if (ASPEN_API_URL && ASPEN_DECISION_WEBHOOK_SECRET)
+    subscriptions.push(
+      aspenDecisionSubscription({
+        apiUrl: ASPEN_API_URL,
+        secret: ASPEN_DECISION_WEBHOOK_SECRET,
+      }),
+    );
+  else
+    console.warn(
+      "ASPEN_API_URL / ASPEN_DECISION_WEBHOOK_SECRET not set, Aspen closed-beta decision delivery disabled",
     );
 
   return subscriptions;
