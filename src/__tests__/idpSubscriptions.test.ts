@@ -16,6 +16,8 @@ import {
   fractalSubscriptions,
   gaiaSubscriptions,
   heraldMemberSubscriptions,
+  identityDeletionReceivers,
+  identityDeletionSubscriptions,
   keystoneHaloSubscriptions,
   keystoneSubscriptions,
   runaSubscriptions,
@@ -689,6 +691,67 @@ describe("Runa membership subscriptions", () => {
       "gatekeeper.user.deleted",
     ])
       expect(matchGlobPattern(pattern, type)).toBe(false);
+  });
+});
+
+describe("Runa, Backfeed and Synapse deletion subscriptions", () => {
+  const receivers = identityDeletionReceivers().map((receiver) => ({
+    ...receiver,
+    apiUrl: `https://api.${receiver.product}.omni.dev/`,
+    secret: `${receiver.product}-idp-secret`,
+  }));
+  const subs = identityDeletionSubscriptions(receivers);
+
+  test("each gets workspace and account deletions, under the hand-registered names", () => {
+    expect(subs).toEqual(
+      ["runa", "backfeed", "synapse"].flatMap((product) =>
+        [
+          {
+            name: `${product}-idp-org-deleted`,
+            typePattern: "gatekeeper.organization.deleted",
+            transform: ORG_DELETED_TRANSFORM,
+          },
+          {
+            name: `${product}-idp-user-deleted`,
+            typePattern: "gatekeeper.user.deleted",
+            transform: IDP_EVENT_TRANSFORM,
+          },
+        ].map((row) => ({
+          ...row,
+          description: expect.stringContaining(
+            `${row.typePattern} to ${product}`,
+          ),
+          sourcePattern: "omni.gatekeeper",
+          targetUrl: `https://api.${product}.omni.dev/webhooks/idp`,
+          hmacSecret: `${product}-idp-secret`,
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+        })),
+      ),
+    );
+  });
+
+  test("a product missing its URL or secret is left out, with a warning", () => {
+    const warnings: string[] = [];
+    const partial = identityDeletionSubscriptions(
+      receivers.map((receiver) => {
+        if (receiver.product === "backfeed")
+          return { ...receiver, secret: undefined };
+        if (receiver.product === "synapse")
+          return { ...receiver, apiUrl: undefined };
+        return receiver;
+      }),
+      (message) => warnings.push(message),
+    );
+
+    expect(partial.map((sub) => sub.name)).toEqual([
+      "runa-idp-org-deleted",
+      "runa-idp-user-deleted",
+    ]);
+    expect(warnings).toEqual([
+      expect.stringContaining("BACKFEED_IDP_WEBHOOK_SECRET"),
+      expect.stringContaining("SYNAPSE_IDP_WEBHOOK_SECRET"),
+    ]);
   });
 });
 
