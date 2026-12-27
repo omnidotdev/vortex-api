@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { cacheClient } from "./client";
 
 /**
@@ -64,7 +65,7 @@ export async function claimCronOccurrence(
   } catch (err) {
     logger.error("Failed to claim cron occurrence", {
       workflowId,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     return false;
@@ -113,7 +114,7 @@ export async function acquireReaperLock(): Promise<string | null> {
     return result === "OK" ? token : null;
   } catch (err) {
     logger.error("Failed to acquire reaper lock", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     return null;
@@ -144,7 +145,7 @@ export async function releaseReaperLock(token: string): Promise<boolean> {
     return result === 1;
   } catch (err) {
     logger.error("Failed to release reaper lock", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     return false;
@@ -177,7 +178,7 @@ export async function acquireRetentionLock(): Promise<string | null> {
     return result === "OK" ? token : null;
   } catch (err) {
     logger.error("Failed to acquire retention lock", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     return null;
@@ -208,7 +209,7 @@ export async function releaseRetentionLock(token: string): Promise<boolean> {
     return result === 1;
   } catch (err) {
     logger.error("Failed to release retention lock", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     return false;

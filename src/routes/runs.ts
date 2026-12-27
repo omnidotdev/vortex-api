@@ -13,6 +13,7 @@ import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import authorize from "lib/warden/authorize";
 import { cancelRun } from "lib/workflows/waitingRuns";
 
@@ -253,7 +254,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
                 .catch((err) => {
                   logger.warn("Redis subscriber quit error", {
                     runId,
-                    error: err instanceof Error ? err.message : String(err),
+                    error: describeError(err),
                   });
                 })
                 .finally(() => {
@@ -293,7 +294,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
             } catch (err) {
               logger.warn("Run status poll failed", {
                 runId,
-                error: err instanceof Error ? err.message : String(err),
+                error: describeError(err),
               });
             }
           }, STATUS_POLL_INTERVAL_MS);
@@ -305,7 +306,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
             subscriber.on("error", (err) => {
               logger.warn("SSE subscriber connection error", {
                 runId,
-                error: err instanceof Error ? err.message : String(err),
+                error: describeError(err),
               });
               enqueue({ error: "Stream connection lost" });
               cleanup();
@@ -332,7 +333,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
               } catch (err) {
                 logger.warn("Failed to parse SSE message", {
                   runId,
-                  error: err instanceof Error ? err.message : String(err),
+                  error: describeError(err),
                 });
               }
             });
@@ -341,7 +342,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
           } catch (err) {
             logger.error("Failed to create SSE subscriber", {
               runId,
-              error: err instanceof Error ? err.message : String(err),
+              error: describeError(err),
             });
             enqueue({ error: "Failed to connect to event stream" });
             cleanup();
@@ -551,7 +552,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
         } catch (err) {
           logger.warn("Failed to publish cancellation event", {
             runId,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           });
         }
       }

@@ -15,6 +15,7 @@ import { cacheClient } from "lib/cache/client";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowStepLogTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 /** Statuses a run can be cancelled from */
 export const CANCELLABLE_RUN_STATUSES: ReadonlySet<string> = new Set([
@@ -164,7 +165,7 @@ export async function reapWaitingRuns(
     } catch (err) {
       logger.warn("Failed to check a waiting run", {
         runId: run.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
     }
   }
@@ -331,10 +332,7 @@ export async function cancelRun(
       if (cleanup.status === "rejected") {
         logger.warn("Failed to clean up a cancelled run's wait", {
           runId: run.id,
-          error:
-            cleanup.reason instanceof Error
-              ? cleanup.reason.message
-              : String(cleanup.reason),
+          error: describeError(cleanup.reason),
         });
       }
     }

@@ -16,6 +16,7 @@ import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { recordRunLimitReached } from "lib/entitlements/runLimit";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { cronTimeZone, dueOccurrence } from "lib/triggers/cronSchedule";
 
 const { ENABLE_CRON_SCHEDULER, NODE_ENV } = process.env;
@@ -114,7 +115,7 @@ async function triggerWorkflow(workflow: {
   } catch (err) {
     logger.error("Failed to trigger workflow", {
       workflowId: workflow.id,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 }
@@ -163,7 +164,7 @@ async function checkCronWorkflows(): Promise<void> {
     }
   } catch (err) {
     logger.error("Error checking cron workflows", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 

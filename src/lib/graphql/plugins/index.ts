@@ -14,3 +14,4 @@ export { default as IntegrationEncryptionPlugin } from "./encryption/Integration
 // Custom mutation plugins
 /** @knipignore */
 export { default as PublishEventPlugin } from "./publishEvent.plugin";
+export { default as useSafeQueryErrors } from "./safeQueryErrors.plugin";

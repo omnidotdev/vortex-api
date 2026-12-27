@@ -9,6 +9,7 @@
 import Valkey from "iovalkey";
 
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 const { CACHE_URL } = process.env;
 
@@ -35,7 +36,7 @@ export async function initCache(): Promise<void> {
   if (cacheClient) {
     cacheClient.on("error", (err) => {
       logger.error("Cache connection error", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
     });
 

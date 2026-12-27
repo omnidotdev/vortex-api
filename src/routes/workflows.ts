@@ -7,6 +7,7 @@ import { recordUsage } from "lib/billing";
 import { dbPool as db } from "lib/db/db";
 import { workflowTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import authorize from "lib/warden/authorize";
 
 /**
@@ -101,7 +102,7 @@ const workflowRoutes = new Elysia({ prefix: "/workflows" })
       } catch (err) {
         logger.error("Workflow WASM export failed", {
           workflowId,
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to export workflow" });
       }
@@ -209,7 +210,7 @@ const workflowRoutes = new Elysia({ prefix: "/workflows" })
       } catch (err) {
         logger.error("Workflow Spin export failed", {
           workflowId,
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to export workflow" });
       }

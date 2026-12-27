@@ -25,6 +25,8 @@ import {
   reserveExecutions,
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError, { stackFrames } from "lib/logging/describeError";
+import knownError from "lib/logging/knownError";
 import oauthRoutes from "lib/oauth/routes";
 import { invalidDurationError } from "lib/validation/durations";
 import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
@@ -150,7 +152,13 @@ const api = new Elysia({ prefix: "/api/v1" })
           }),
           new Promise((_, reject) =>
             setTimeout(
-              () => reject(new Error("Workflow dispatch timed out after 30s")),
+              () =>
+                reject(
+                  knownError(
+                    "DispatchTimedOut",
+                    "Workflow dispatch timed out after 30s",
+                  ),
+                ),
               30_000,
             ),
           ),
@@ -188,8 +196,8 @@ const api = new Elysia({ prefix: "/api/v1" })
         logger.error("API trigger failed", {
           workflowId,
           organizationId,
-          error: message,
-          stack: err instanceof Error ? err.stack : undefined,
+          error: describeError(err),
+          stack: stackFrames(err),
         });
 
         // Mark the run as failed so it doesn't stay "pending" forever
@@ -205,7 +213,7 @@ const api = new Elysia({ prefix: "/api/v1" })
             .catch((dbErr) => {
               logger.error("Failed to mark run as failed", {
                 runId,
-                error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+                error: describeError(dbErr),
               });
             });
         }
@@ -961,7 +969,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { eventId: event.id, timestamp: event.timestamp };
       } catch (err) {
         logger.error("Event ingestion failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to publish event" });
       }
@@ -1080,7 +1088,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         } catch (err) {
           logger.warn("Failed to replay event", {
             eventId: event.id,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           });
           failed++;
         }
@@ -1210,7 +1218,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schema: inserted, created: true };
       } catch (err) {
         logger.error("Schema registration failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to register schema" });
       }
@@ -1287,7 +1295,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schemas };
       } catch (err) {
         logger.error("Schema listing failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to list schemas" });
       }

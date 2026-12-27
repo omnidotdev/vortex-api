@@ -19,6 +19,7 @@ import {
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { checkFeatureEnabled } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import {
   ownedPluginObjectKey,
   pluginStorageBaseUrl,
@@ -375,7 +376,7 @@ const pluginRoutes = new Elysia({ prefix: "/plugins" })
         return plugin;
       } catch (err) {
         logger.error("Plugin upload failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to upload plugin" });
       }
@@ -511,7 +512,7 @@ const pluginRoutes = new Elysia({ prefix: "/plugins" })
           logger.error("Failed to delete plugin WASM from S3", {
             pluginId: params.id,
             key,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           });
         });
     }

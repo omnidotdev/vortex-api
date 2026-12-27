@@ -7,6 +7,7 @@ import { BILLING_WEBHOOK_SECRET } from "lib/config/env.config";
 import { dbPool as db } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { invalidateEntitlements } from "./enforce";
 
 import type { EntitlementChangeTarget } from "./resolve";
@@ -30,7 +31,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 }
@@ -121,7 +122,7 @@ const syncBillingAccount = async (
       logger.warn("Failed to sync billingAccountId to organization", {
         organizationId,
         billingAccountId,
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
     }
   }
@@ -258,7 +259,7 @@ export const createEntitlementsWebhook = ({
         return { received: true };
       } catch (err) {
         logger.error("Error processing entitlements webhook", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         set.status = 500;
         return { error: "Internal Server Error" };

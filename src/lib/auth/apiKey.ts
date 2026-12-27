@@ -1,6 +1,7 @@
 import isInternalApiSecret from "lib/auth/isInternalApiSecret";
 import { AUTH_BASE_URL, INTERNAL_API_SECRET } from "lib/config/env.config";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 type ApiKeyInfo = {
   organizationId: string;
@@ -76,7 +77,7 @@ const validateApiKey = async (
     });
   } catch (err) {
     logger.error("Failed to reach Gatekeeper for API key verification", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
     return null;
   }

@@ -14,6 +14,7 @@ import {
 } from "lib/db/schema";
 import fetchCatalogFromNpm from "lib/integrations/catalogSync";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { planRedelivery } from "lib/subscriptions/redelivery";
 
 import type { RedeliveryPlan } from "lib/subscriptions/redelivery";
@@ -235,7 +236,6 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
           const err = await resp.text();
           logger.error("Worker execute-step failed", {
             status: resp.status,
-            error: err,
           });
           return status(resp.status as 500, { error: err });
         }
@@ -243,7 +243,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         return resp.json();
       } catch (err) {
         logger.error("Worker execute-step proxy error", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(502, { error: "Worker unreachable" });
       }
@@ -313,7 +313,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
       return catalog;
     } catch (err) {
       logger.error("Catalog sync failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       return status(502, { error: "Failed to fetch catalog from npm" });
     }
@@ -423,7 +423,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         // Never log the ORM message: it embeds the query params (event data)
         logger.error("Failed to queue subscription redelivery", {
           subscriptionId: subscription.id,
-          error: err instanceof Error ? err.name : typeof err,
+          error: describeError(err),
         });
         return status(500, { error: "Failed to queue redelivery" });
       }

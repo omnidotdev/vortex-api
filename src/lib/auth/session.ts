@@ -19,6 +19,7 @@ import {
 import { dbPool } from "lib/db/db";
 import { userTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 import type {
   AccessTokenVerifierConfig,
@@ -211,7 +212,7 @@ const validateSession = async (
       err.code === ACCESS_TOKEN_ERROR.userinfoUnavailable
     ) {
       logger.error("Failed to reach Gatekeeper for token verification", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
     }
     return null;

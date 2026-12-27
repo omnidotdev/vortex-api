@@ -8,6 +8,7 @@ import { workflowTable } from "lib/db/schema";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { getOrganizationTier, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import authorize from "lib/warden/authorize";
 
 /**
@@ -255,7 +256,7 @@ const statsRoutes = new Elysia({ prefix: "/stats" })
         };
       } catch (err) {
         logger.error("Stats timeline query failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
           organizationId,
           since,
           until,

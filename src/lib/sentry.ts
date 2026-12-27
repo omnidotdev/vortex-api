@@ -12,14 +12,18 @@ Sentry.init({
       delete event.request.headers.cookie;
     }
 
-    // Redact SQL patterns in exception values
+    // Redact SQL patterns in exception values. A failed query's message ends
+    // with its parameters (event payloads, subscription webhook secrets), so
+    // those are dropped first
     if (event.exception?.values) {
       for (const ex of event.exception.values) {
         if (ex.value) {
-          ex.value = ex.value.replace(
-            /(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|VALUES)\b[^"']*/gi,
-            "[SQL REDACTED]",
-          );
+          ex.value = ex.value
+            .replace(/\nparams: [\s\S]*/, "\nparams: [redacted]")
+            .replace(
+              /(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|VALUES)\b[^"']*/gi,
+              "[SQL REDACTED]",
+            );
         }
       }
     }

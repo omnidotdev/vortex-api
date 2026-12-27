@@ -40,9 +40,15 @@ import { seedIntegrationDefinitions } from "lib/db/seeds/integrationDefinitions.
 import { seedWorkflowTemplates } from "lib/db/seeds/workflowTemplates.seed";
 import EventsClient from "lib/events";
 import createGraphqlContext from "lib/graphql/createGraphqlContext";
-import { armorPlugin, authenticationPlugin } from "lib/graphql/plugins";
+import {
+  armorPlugin,
+  authenticationPlugin,
+  useSafeQueryErrors,
+} from "lib/graphql/plugins";
 import { createIntegrationIcons } from "lib/integrations/icons";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
+import safeYogaLogger from "lib/logging/safeYogaLogger";
 import {
   startEventLogRetention,
   stopEventLogRetention,
@@ -145,6 +151,8 @@ const app = createApp()
       schema: schema as any,
       context: createGraphqlContext,
       graphiql: isDevEnv,
+      // without the messages of the errors it masks
+      logging: safeYogaLogger,
       maskedErrors: isProdEnv && {
         maskError: (error: unknown, message: string, isDev?: boolean) => {
           // Allow Grafast SafeError messages through (designed to be user-facing)
@@ -164,6 +172,8 @@ const app = createApp()
         ...authenticationPlugin,
         // disable GraphQL schema introspection in production to mitigate reverse engineering
         isProdEnv && useDisableIntrospection(),
+        // before the trace records errors
+        isProdEnv && useSafeQueryErrors(),
         isProdEnv &&
           // Record operation names and timing only: variables, results, the
           // document, and resolver args carry secrets and personal data. The global
@@ -207,47 +217,47 @@ retireWardenSyncQueue(dbPool)
   })
   .catch((err) =>
     logger.error("Failed to close out the retired Warden sync queue", {
-      error: String(err),
+      error: describeError(err),
     }),
   );
 
 // Seed integration definitions and event schemas (idempotent upsert on every startup)
 seedIntegrationDefinitions(dbPool).catch((err) =>
   logger.error("Failed to seed integration definitions", {
-    error: String(err),
+    error: describeError(err),
   }),
 );
 
 if (PLATFORM_ORG_ID) {
   seedEventSchemas(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event schemas", {
-      error: String(err),
+      error: describeError(err),
     }),
   );
 }
 
 seedWorkflowTemplates(dbPool).catch((err) =>
   logger.error("Failed to seed workflow templates", {
-    error: String(err),
+    error: describeError(err),
   }),
 );
 
 if (PLATFORM_ORG_ID) {
   seedCronWorkflows(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed cron workflows", {
-      error: String(err),
+      error: describeError(err),
     }),
   );
 
   seedEventWorkflows(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event workflows", {
-      error: String(err),
+      error: describeError(err),
     }),
   );
 
   seedEventSubscriptions(dbPool, PLATFORM_ORG_ID).catch((err) =>
     logger.error("Failed to seed event subscriptions", {
-      error: String(err),
+      error: describeError(err),
     }),
   );
 }
@@ -255,7 +265,7 @@ if (PLATFORM_ORG_ID) {
 // Seal subscription target URLs stored before sealing (idempotent)
 sealStoredTargets(dbPool).catch((err) =>
   logger.error("Failed to seal stored subscription targets", {
-    error: err instanceof Error ? err.name : typeof err,
+    error: describeError(err),
   }),
 );
 

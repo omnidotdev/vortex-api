@@ -17,6 +17,7 @@ import {
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import {
   reapWaitingRuns,
   waitingRunReaperDeps,
@@ -92,7 +93,7 @@ async function reapStaleRuns(): Promise<void> {
     }
   } catch (err) {
     logger.error("Error reaping stale runs", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   } finally {
     await releaseReaperLock(token);

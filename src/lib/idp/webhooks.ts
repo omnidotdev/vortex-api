@@ -24,24 +24,9 @@ import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 import type { MembershipStore } from "lib/idp/membershipStore";
-
-/**
- * What a failure was, for the log: its class and Postgres error code only. A
- * failed query's message carries the query's params (emails, names), so it is
- * never logged
- */
-const errorFields = (err: unknown) => {
-  const cause = err instanceof Error ? err.cause : undefined;
-  return {
-    errorName: err instanceof Error ? err.name : typeof err,
-    errorCode:
-      cause && typeof cause === "object" && "code" in cause
-        ? String(cause.code)
-        : undefined,
-  };
-};
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -62,7 +47,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      ...errorFields(err),
+      error: describeError(err),
     });
   }
 }
@@ -318,7 +303,7 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
         return { received: true };
       } catch (err) {
         logger.error("Error processing IDP webhook", {
-          ...errorFields(err),
+          error: describeError(err),
         });
         set.status = 500;
         return { error: "Internal Server Error" };
@@ -369,10 +354,9 @@ export async function handleUserDeleted(
         : "No Vortex data kept for the deleted account",
     );
   } catch (err) {
-    logger.error(
-      "Failed to delete the account's Vortex data",
-      errorFields(err),
-    );
+    logger.error("Failed to delete the account's Vortex data", {
+      error: describeError(err),
+    });
     throw err;
   }
 }
@@ -397,7 +381,7 @@ export async function handleOrganizationDeleted(
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
-      ...errorFields(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -430,7 +414,7 @@ export async function handleOrganizationUpdated(
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {
       organizationId,
-      ...errorFields(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -486,7 +470,7 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
     logger.error("Failed to add member to organization", {
       idpUserId,
       organizationId,
-      ...errorFields(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -547,7 +531,7 @@ export async function handleMemberRemoved(
     logger.error("Failed to remove member from organization", {
       idpUserId,
       organizationId,
-      ...errorFields(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -605,7 +589,7 @@ export async function handleMemberRoleChanged(
     logger.error("Failed to update member role in organization", {
       idpUserId,
       organizationId,
-      ...errorFields(err),
+      error: describeError(err),
     });
     throw err;
   }

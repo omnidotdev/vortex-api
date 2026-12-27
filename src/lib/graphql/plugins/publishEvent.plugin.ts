@@ -15,6 +15,7 @@ import {
 } from "lib/db/schema";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 import type { SelectUser } from "lib/db/schema";
 
@@ -37,7 +38,7 @@ async function getTemporalClient(): Promise<Client | null> {
       .catch((err) => {
         temporalClientPromise = null;
         logger.error("Failed to connect to Temporal for event routing", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return null;
       });
@@ -156,7 +157,7 @@ export const executePublishEvent = async (
     logger.warn("Failed to persist event to Iggy", {
       eventId,
       type,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 
@@ -179,7 +180,7 @@ export const executePublishEvent = async (
     logger.error("Failed to query event routing rules", {
       eventId,
       organizationId,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
 
     throw new GraphQLError(
@@ -218,7 +219,7 @@ export const executePublishEvent = async (
       logger.error("Failed to batch-fetch workflows for routing rules", {
         eventId,
         workflowIds,
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
 
       throw new GraphQLError(
@@ -291,10 +292,7 @@ export const executePublishEvent = async (
         } catch (hatchetErr) {
           logger.warn("Hatchet dispatch failed, trying Temporal fallback", {
             workflowId: workflow.id,
-            error:
-              hatchetErr instanceof Error
-                ? hatchetErr.message
-                : String(hatchetErr),
+            error: describeError(hatchetErr),
           });
         }
       }
@@ -340,7 +338,7 @@ export const executePublishEvent = async (
     } catch (err) {
       logger.error("Failed to trigger workflow", {
         workflowId: workflow.id,
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       dispatchErrors++;
       // Continue with other workflows even if one fails

@@ -20,6 +20,8 @@ import {
   oauthTokenTable,
 } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
+import knownError from "lib/logging/knownError";
 import { prepareAuthorizationUrl } from "./authorizationUrl";
 import { isIntegrationConnectAllowed } from "./connectLimit";
 import { validateOAuthState } from "./state";
@@ -154,7 +156,7 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
 
         // Verify provider matches
         if (stateRecord.provider !== provider) {
-          throw new Error("Provider mismatch");
+          throw knownError("OAuthProviderMismatch", "Provider mismatch");
         }
 
         // Decrypt code verifier if present
@@ -176,7 +178,10 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
         });
 
         if (!definition) {
-          throw new Error("Integration definition not found");
+          throw knownError(
+            "IntegrationNotFound",
+            "Integration definition not found",
+          );
         }
 
         // Re-check the connected-accounts limit, since other integrations may
@@ -236,7 +241,7 @@ const oauthRoutes = new Elysia({ prefix: "/api/v1/oauth" })
       } catch (err) {
         logger.error("OAuth callback failed", {
           provider,
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
 
         const errorUrl = new URL(`${appBaseUrl}/oauth/error`);

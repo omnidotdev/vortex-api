@@ -6,6 +6,7 @@ import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
+import knownError from "lib/logging/knownError";
 
 /**
  * Validate the internal service key with a timing-safe comparison.
@@ -57,7 +58,10 @@ async function buildExpectedTuples(): Promise<TupleKey[]> {
  */
 async function fetchOrgTuplesFromPDP(): Promise<TupleKey[]> {
   if (!AUTHZ_API_URL || !AUTHZ_SERVICE_KEY) {
-    throw new Error("AUTHZ_API_URL and AUTHZ_SERVICE_KEY required");
+    throw knownError(
+      "WardenNotConfigured",
+      "AUTHZ_API_URL and AUTHZ_SERVICE_KEY required",
+    );
   }
 
   const allTuples: TupleKey[] = [];
@@ -78,7 +82,11 @@ async function fetchOrgTuplesFromPDP(): Promise<TupleKey[]> {
     );
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch tuples: ${response.status}`);
+      throw knownError(
+        "WardenRefused",
+        `Failed to fetch tuples: ${response.status}`,
+        response.status,
+      );
     }
 
     const data = (await response.json()) as {

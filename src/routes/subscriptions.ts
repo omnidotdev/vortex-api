@@ -11,6 +11,7 @@ import {
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { guardedFetch } from "lib/ssrf";
 import { isValidCondition } from "lib/subscriptions/condition";
 import { openTargetUrl, targetColumns } from "lib/subscriptions/targetUrl";
@@ -914,7 +915,7 @@ const subscriptionRoutes = new Elysia({ prefix: "/subscriptions" })
       } catch (err) {
         logger.warn("Test delivery failed", {
           subscriptionId: params.id,
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
 
         return status(502, {

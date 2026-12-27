@@ -12,6 +12,7 @@ import {
   normalizeEmail,
 } from "lib/email/suppression";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 type EmailSuppressionRoutesDeps = {
   /** The only credential the lookup accepts; unset disables the lookup */
@@ -118,7 +119,7 @@ export const createEmailSuppressionRoutes = ({
       } catch (err) {
         // Never log the ORM message: it embeds the query params (addresses)
         logger.error("Email suppression lookup failed", {
-          error: err instanceof Error ? err.name : typeof err,
+          error: describeError(err),
         });
         return status(500, { error: "Email suppression lookup failed" });
       }

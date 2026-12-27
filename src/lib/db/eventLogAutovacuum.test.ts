@@ -81,7 +81,10 @@ describe("tuneEventLogAutovacuum", () => {
     const pool = {
       query: async (text: string) => {
         if (text.startsWith("ALTER")) {
-          throw new Error("canceling statement due to lock timeout");
+          throw Object.assign(
+            new Error("canceling statement due to lock timeout"),
+            { code: "55P03" },
+          );
         }
         return { rows: [{ reloptions: null }] };
       },
@@ -89,6 +92,6 @@ describe("tuneEventLogAutovacuum", () => {
 
     await tuneEventLogAutovacuum(pool as never, (m) => logged.push(m));
 
-    expect(logged[0]).toContain("lock timeout");
+    expect(logged[0]).toContain("55P03");
   });
 });

@@ -6,6 +6,7 @@ import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { FEATURE_KEYS } from "lib/entitlements/constants";
 import { assertUnderLimit, getPlanLimit } from "lib/entitlements/enforce";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { validateWorkflowDurations } from "lib/validation/durations";
 import { validateWorkflowPlugins } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
@@ -175,6 +176,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       sideEffect,
       saveWorkflowVersion,
       logger,
+      describeError,
       canMutateWorkflow,
       validateWorkflowPlugins,
       validateWorkflowDurations,
@@ -230,7 +232,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
                 } catch (err) {
                   logger.warn("Failed to save workflow version snapshot", {
                     workflowId: rowId,
-                    error: err instanceof Error ? err.message : String(err),
+                    error: describeError(err),
                   });
                 }
               }
@@ -246,6 +248,7 @@ const validateUpdatePermissions = (): PlanWrapperFn =>
       sideEffect,
       saveWorkflowVersion,
       logger,
+      describeError,
       canMutateWorkflow,
       validateWorkflowPlugins,
       validateWorkflowDurations,

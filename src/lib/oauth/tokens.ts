@@ -11,6 +11,7 @@ import { VORTEX_PUBLIC_URL, getOAuthCredentials } from "lib/config/env.config";
 import { decrypt, encrypt } from "lib/crypto/encryption";
 import { dbPool as db } from "lib/db/db";
 import { integrationTable, oauthTokenTable } from "lib/db/schema";
+import knownError from "lib/logging/knownError";
 import { getOAuthProvider } from "./providers";
 
 /** @knipignore - Used by exchangeCodeForTokens return type */
@@ -45,7 +46,10 @@ export async function exchangeCodeForTokens(
 ): Promise<TokenResponse> {
   const credentials = getOAuthCredentials(provider);
   if (!credentials) {
-    throw new Error(`OAuth not configured for provider: ${provider}`);
+    throw knownError(
+      "OAuthNotConfigured",
+      `OAuth not configured for provider: ${provider}`,
+    );
   }
 
   const providerConfig = getOAuthProvider(provider);
@@ -76,7 +80,11 @@ export async function exchangeCodeForTokens(
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Token exchange failed: ${response.status} - ${errorText}`);
+    throw knownError(
+      "TokenExchangeRefused",
+      `Token exchange failed: ${response.status} - ${errorText}`,
+      response.status,
+    );
   }
 
   const data = await response.json();

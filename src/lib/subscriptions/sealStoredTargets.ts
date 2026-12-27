@@ -2,6 +2,7 @@ import { and, eq, isNull, notLike, or } from "drizzle-orm";
 
 import { eventSubscriptionTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import {
   SEALED_PREFIX,
   canSealTargetUrls,
@@ -118,7 +119,7 @@ const sealStoredTargets = async (db: typeof dbPool): Promise<void> => {
       failed++;
       logger.error("Failed to seal a subscription target", {
         subscriptionId: plan.id,
-        error: err instanceof Error ? err.name : typeof err,
+        error: describeError(err),
       });
     }
   }
