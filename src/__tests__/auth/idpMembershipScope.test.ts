@@ -742,7 +742,9 @@ const recordingTx = () => {
     const rows =
       tableName(table) === "user_organization"
         ? [{ organizationId: ORG_A }]
-        : [];
+        : tableName(table) === "user"
+          ? [{ id: "local-alice" }]
+          : [];
     const chain = {
       where: () => chain,
       innerJoin: () => chain,
@@ -762,6 +764,21 @@ const recordingTx = () => {
   };
 
   const tx = {
+    // the identity lock, then the deletion record (see recordDeletedIdentity)
+    execute: async () => {
+      steps.push("lock identity");
+      return { rows: [{ isolation: "read committed" }] };
+    },
+    insert: (table: unknown) => ({
+      values: () => ({
+        onConflictDoNothing: () => ({
+          returning: async () => {
+            steps.push(`insert ${tableName(table)}`);
+            return [];
+          },
+        }),
+      }),
+    }),
     select: () => ({ from: selectChain }),
     delete: (table: unknown) => ({
       where: () => {
@@ -772,7 +789,6 @@ const recordingTx = () => {
     }),
   };
   const db = {
-    query: { userTable: { findFirst: async () => ({ id: "local-alice" }) } },
     transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
   };
 
@@ -803,7 +819,14 @@ describe("account and workspace deletion lock in one order", () => {
     await createMembershipStore(db as never).deleteAccountData("idp-alice");
 
     const firstDelete = steps.findIndex((step) => step.startsWith("delete "));
-    expect(steps.filter((step) => step.startsWith("lock "))).toEqual(LOCKS);
+    // the account's own lock and its record come before any row lock
+    expect(steps.slice(0, 2)).toEqual([
+      "lock identity",
+      "insert deleted_identity",
+    ]);
+    expect(steps.filter((step) => step.startsWith("lock ")).slice(1)).toEqual(
+      LOCKS,
+    );
     expect(steps.indexOf(LOCKS.at(-1) ?? "")).toBeLessThan(firstDelete);
     expect(steps.at(-1)).toBe("delete user");
   });

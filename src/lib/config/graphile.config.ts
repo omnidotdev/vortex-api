@@ -1,5 +1,6 @@
 import { PgAggregatesPreset } from "@graphile/pg-aggregates";
 import { PgSimplifyInflectionPreset } from "@graphile/simplify-inflection";
+import { deletedIdentitySmartTags } from "@omnidotdev/providers/deleted-identity";
 import { makePgSmartTagsPlugin } from "graphile-utils";
 import { makePgService } from "postgraphile/adaptors/pg";
 import { PostGraphileAmberPreset } from "postgraphile/presets/amber";
@@ -163,6 +164,13 @@ const SmartTagsPlugin = makePgSmartTagsPlugin([
     kind: "class",
     match: "public.membership_removal",
     tags: { behavior: ["-*"] },
+  },
+  // Deleted accounts are recorded only by the identity webhook and read only
+  // when a user would be created
+  {
+    kind: "class",
+    match: "public.deleted_identity",
+    tags: deletedIdentitySmartTags.class.deleted_identity.tags,
   },
   // Usage counters are billing plumbing written only by the run/invocation
   // admission path through the direct pool, never by a GraphQL caller

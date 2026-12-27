@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-import { cors } from "@elysiajs/cors";
 import { yoga } from "@elysiajs/graphql-yoga";
 import { useOpenTelemetry } from "@envelop/opentelemetry";
 import { useParserCache } from "@envelop/parser-cache";
@@ -8,8 +7,8 @@ import { useValidationCache } from "@envelop/validation-cache";
 import { useDisableIntrospection } from "@graphql-yoga/plugin-disable-introspection";
 import { trace } from "@opentelemetry/api";
 import api from "api";
+import createApp from "app";
 import { sql } from "drizzle-orm";
-import { Elysia } from "elysia";
 import { isSafeError } from "grafast";
 import { useGrafast } from "grafast/envelop";
 import { GraphQLError } from "graphql";
@@ -17,7 +16,6 @@ import { maskError } from "graphql-yoga";
 import { makeSchema } from "postgraphile";
 import webhooks from "webhooks";
 
-import { createRateLimit } from "rateLimit";
 import {
   cacheClient,
   closeCache,
@@ -26,7 +24,6 @@ import {
 } from "lib/cache";
 import appConfig, { getEventsConfig } from "lib/config/app.config";
 import {
-  CORS_ALLOWED_ORIGINS,
   PLATFORM_ORG_ID,
   PORT,
   isDevEnv,
@@ -34,7 +31,6 @@ import {
   validateEnv,
 } from "lib/config/env.config";
 import { graphileBasePreset } from "lib/config/graphile.config";
-import { generateRequestId } from "lib/context";
 import { dbPool, pgPool } from "lib/db/db";
 import seedCronWorkflows from "lib/db/seeds/cronWorkflows.seed";
 import { seedEventSchemas } from "lib/db/seeds/eventSchema.seed";
@@ -51,7 +47,6 @@ import {
   startEventLogRetention,
   stopEventLogRetention,
 } from "lib/retention/eventLogRetention";
-import Sentry from "lib/sentry";
 import sealStoredTargets from "lib/subscriptions/sealStoredTargets";
 import {
   startCronScheduler,
@@ -89,67 +84,7 @@ const commit = (() => {
 /**
  * Elysia server.
  */
-const app = new Elysia({
-  serve: {
-    maxRequestBodySize: 1_048_576,
-    // Local-dev HTTPS only, and only when the cert files are actually present.
-    // In production the api sits behind the TLS-terminating ingress, so it
-    // serves plain HTTP; passing a non-existent keyFile crashes Bun.serve on
-    // bun >= 1.3.14 ("Unable to access keyFile path").
-    // https://elysiajs.com/patterns/configuration#serve-tls
-    ...(isDevEnv &&
-      existsSync("key.pem") &&
-      existsSync("cert.pem") && {
-        tls: {
-          certFile: "cert.pem",
-          keyFile: "key.pem",
-        },
-      }),
-  },
-})
-  // Derive correlation ID from incoming request or generate a new one
-  .derive(({ request }) => {
-    const requestId =
-      request.headers.get("X-Request-Id") || generateRequestId();
-    return { requestId };
-  })
-  // Global error handler - errors are captured by OpenTelemetry instrumentation
-  .onError(({ error, path }) => {
-    Sentry.captureException(error, { extra: { path } });
-    logger.error("Request error", {
-      path,
-      error: "message" in error ? error.message : String(error),
-    });
-  })
-  // Security headers middleware
-  .onAfterHandle(({ set, requestId }) => {
-    set.headers["X-Content-Type-Options"] = "nosniff";
-    set.headers["X-Frame-Options"] = "DENY";
-    set.headers["X-XSS-Protection"] = "1; mode=block";
-    set.headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-    set.headers["Strict-Transport-Security"] =
-      "max-age=31536000; includeSubDomains";
-    set.headers["X-Request-Id"] = requestId;
-  })
-  .use(
-    cors({
-      origin: CORS_ALLOWED_ORIGINS!
-        .split(",")
-        .map((o) => o.trim())
-        .filter(Boolean),
-      credentials: true,
-      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: [
-        "Content-Type",
-        "Authorization",
-        "X-Request-Id",
-        "X-Organization-Id",
-        "X-Vortex-Demo",
-      ],
-    }),
-  )
-  // Rate limiting: 100 requests per minute per IP (see createRateLimit)
-  .use(createRateLimit())
+const app = createApp()
   // Health check endpoints
   .get("/health", () => ({
     status: "ok",
