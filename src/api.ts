@@ -6,6 +6,7 @@ import resolveAuth, {
   resolveEventSource,
 } from "lib/auth/resolveAuth";
 import { recordUsage } from "lib/billing";
+import { PLATFORM_ORG_ID } from "lib/config/env.config";
 import { getAvailableConnectors } from "lib/connectors/registry";
 import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
@@ -24,8 +25,11 @@ import {
   reserveExecutions,
 } from "lib/entitlements/enforce";
 import logger from "lib/logger";
-import { logSafeError, logSafeStack } from "lib/logging/logSafeError";
+import describeError, { stackFrames } from "lib/logging/describeError";
+import knownError from "lib/logging/knownError";
 import oauthRoutes from "lib/oauth/routes";
+import { invalidDurationError } from "lib/validation/durations";
+import { platformOnlyPluginError } from "lib/validation/platformOnlyPlugins";
 import authorize from "lib/warden/authorize";
 import authzRoutes from "routes/authz";
 import dlqRoutes from "routes/dlq";
@@ -148,7 +152,13 @@ const api = new Elysia({ prefix: "/api/v1" })
           }),
           new Promise((_, reject) =>
             setTimeout(
-              () => reject(new Error("Workflow dispatch timed out after 30s")),
+              () =>
+                reject(
+                  knownError(
+                    "DispatchTimedOut",
+                    "Workflow dispatch timed out after 30s",
+                  ),
+                ),
               30_000,
             ),
           ),
@@ -186,8 +196,8 @@ const api = new Elysia({ prefix: "/api/v1" })
         logger.error("API trigger failed", {
           workflowId,
           organizationId,
-          error: logSafeError(err),
-          stack: logSafeStack(err),
+          error: describeError(err),
+          stack: stackFrames(err),
         });
 
         // Mark the run as failed so it doesn't stay "pending" forever
@@ -203,7 +213,7 @@ const api = new Elysia({ prefix: "/api/v1" })
             .catch((dbErr) => {
               logger.error("Failed to mark run as failed", {
                 runId,
-                error: logSafeError(dbErr),
+                error: describeError(dbErr),
               });
             });
         }
@@ -526,6 +536,16 @@ const api = new Elysia({ prefix: "/api/v1" })
       const { organizationId } = authInfo;
       const { name } = params;
 
+      const pluginError = platformOnlyPluginError(
+        organizationId,
+        body.definition,
+        PLATFORM_ORG_ID,
+      );
+      if (pluginError) return status(403, { error: pluginError });
+
+      const durationError = invalidDurationError(body.definition);
+      if (durationError) return status(400, { error: durationError });
+
       // Verify Warden authorization (member required for create/update)
       if (authInfo.userId) {
         const allowed = await authorize(
@@ -685,6 +705,17 @@ const api = new Elysia({ prefix: "/api/v1" })
       if (!workflow) {
         return status(404, { error: "Workflow not found" });
       }
+
+      // A copy is a new save, so it is checked like one
+      const pluginError = platformOnlyPluginError(
+        organizationId,
+        workflow.definition,
+        PLATFORM_ORG_ID,
+      );
+      if (pluginError) return status(403, { error: pluginError });
+
+      const durationError = invalidDurationError(workflow.definition);
+      if (durationError) return status(400, { error: durationError });
 
       // Enforce workflow plan limit
       const [cloneLimit, existingForClone] = await Promise.all([
@@ -938,7 +969,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { eventId: event.id, timestamp: event.timestamp };
       } catch (err) {
         logger.error("Event ingestion failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to publish event" });
       }
@@ -1057,7 +1088,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         } catch (err) {
           logger.warn("Failed to replay event", {
             eventId: event.id,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           });
           failed++;
         }
@@ -1136,7 +1167,9 @@ const api = new Elysia({ prefix: "/api/v1" })
           });
         }
 
-        // If version > 1, verify previous version exists
+        // If version > 1, verify the caller's own previous version exists:
+        // versions chain within one organization, so another tenant's schema
+        // of the same name is neither linked nor revealed
         let previousVersionId: string | undefined;
 
         if (body.version > 1) {
@@ -1144,6 +1177,7 @@ const api = new Elysia({ prefix: "/api/v1" })
             where: and(
               eq(eventSchemaTable.name, body.name),
               eq(eventSchemaTable.version, body.version - 1),
+              eq(eventSchemaTable.organizationId, authInfo.organizationId),
             ),
           });
 
@@ -1184,7 +1218,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schema: inserted, created: true };
       } catch (err) {
         logger.error("Schema registration failed", {
-          error: logSafeError(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to register schema" });
       }
@@ -1261,7 +1295,7 @@ const api = new Elysia({ prefix: "/api/v1" })
         return { schemas };
       } catch (err) {
         logger.error("Schema listing failed", {
-          error: logSafeError(err),
+          error: describeError(err),
         });
         return status(500, { error: "Failed to list schemas" });
       }

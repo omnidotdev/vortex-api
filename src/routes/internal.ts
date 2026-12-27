@@ -1,9 +1,9 @@
 import { and, eq, inArray, lte } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
+import isInternalApiSecret from "lib/auth/isInternalApiSecret";
 import { cacheClient } from "lib/cache/client";
 import { INTERNAL_API_SECRET, WORKER_URL } from "lib/config/env.config";
-import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import {
   eventLogTable,
@@ -14,13 +14,15 @@ import {
 } from "lib/db/schema";
 import fetchCatalogFromNpm from "lib/integrations/catalogSync";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import { planRedelivery } from "lib/subscriptions/redelivery";
 
 import type { RedeliveryPlan } from "lib/subscriptions/redelivery";
 
 /**
  * Validate the `Authorization: Bearer <secret>` header for internal endpoints.
- * Returns true when the header matches `INTERNAL_API_SECRET`.
+ * Returns true when the header matches `INTERNAL_API_SECRET` (or, during a
+ * rotation, `INTERNAL_API_SECRET_PREVIOUS`).
  */
 function validateInternalSecret(authorization: string | undefined): boolean {
   if (!INTERNAL_API_SECRET) {
@@ -28,7 +30,7 @@ function validateInternalSecret(authorization: string | undefined): boolean {
     return false;
   }
   if (!authorization?.startsWith("Bearer ")) return false;
-  return secretsMatch(authorization.slice(7), INTERNAL_API_SECRET);
+  return isInternalApiSecret(authorization.slice(7));
 }
 
 /** Redis key prefix for internal state */
@@ -234,7 +236,6 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
           const err = await resp.text();
           logger.error("Worker execute-step failed", {
             status: resp.status,
-            error: err,
           });
           return status(resp.status as 500, { error: err });
         }
@@ -242,7 +243,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         return resp.json();
       } catch (err) {
         logger.error("Worker execute-step proxy error", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return status(502, { error: "Worker unreachable" });
       }
@@ -312,7 +313,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
       return catalog;
     } catch (err) {
       logger.error("Catalog sync failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       return status(502, { error: "Failed to fetch catalog from npm" });
     }
@@ -422,7 +423,7 @@ const internalRoutes = new Elysia({ prefix: "/internal" })
         // Never log the ORM message: it embeds the query params (event data)
         logger.error("Failed to queue subscription redelivery", {
           subscriptionId: subscription.id,
-          error: err instanceof Error ? err.name : typeof err,
+          error: describeError(err),
         });
         return status(500, { error: "Failed to queue redelivery" });
       }

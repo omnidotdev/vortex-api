@@ -3,6 +3,7 @@ import {
   isSelfHost as isSelfHostDefault,
 } from "lib/config/env.config";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 import {
   buildPermissionCacheKey,
   getCachedPermission,
@@ -73,7 +74,7 @@ const authorize = async (
   } catch (error) {
     // Cache lookup errors are non-fatal; fall through to live check
     logger.debug("Warden cache lookup failed, performing live check", {
-      error: error instanceof Error ? error.message : String(error),
+      error: describeError(error),
     });
   }
 
@@ -92,7 +93,7 @@ const authorize = async (
       await setCached(cacheKey, allowed, AUTHORIZE_CACHE_TTL_SECONDS);
     } catch (error) {
       logger.debug("Warden cache populate failed", {
-        error: error instanceof Error ? error.message : String(error),
+        error: describeError(error),
       });
     }
 
@@ -103,7 +104,7 @@ const authorize = async (
       resourceType,
       resourceId,
       relation,
-      error: error instanceof Error ? error.message : String(error),
+      error: describeError(error),
     });
     return false;
   }

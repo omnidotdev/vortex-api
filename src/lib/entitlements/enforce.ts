@@ -47,6 +47,7 @@ const APP_ID = "vortex";
  * timeout
  */
 const DEFAULT_LIMITS: DefaultLimits = {
+  // catalog-snapshot: vortex max_workflows max_integrations max_plugins max_functions max_subscriptions max_mcp_servers max_routing_rules max_event_schemas max_executions_per_month max_users audit_logs custom_plugins sso_enabled (omni-api planConfigs.ts)
   max_workflows: { free: 5, pro: -1, team: -1 },
   max_integrations: { free: 10, pro: -1, team: -1 },
   max_plugins: { free: 2, pro: -1, team: -1 },
@@ -56,10 +57,10 @@ const DEFAULT_LIMITS: DefaultLimits = {
   max_routing_rules: { free: 10, pro: -1, team: -1 },
   max_event_schemas: { free: 10, pro: -1, team: -1 },
   max_executions_per_month: { free: 2500, pro: 50_000, team: 250_000 },
-  max_users: { free: 1, pro: -1, team: -1 },
+  max_users: { free: -1, pro: -1, team: -1 },
   audit_logs: { free: 0, pro: 0, team: 1 },
   custom_plugins: { free: 0, pro: 1, team: 1 },
-  sso_enabled: { free: 0, pro: 0, team: 1 },
+  sso_enabled: { free: 0, pro: 0, team: 0 },
   max_function_memory_mb: { free: 128, pro: 512, team: 1024 },
   max_function_timeout_ms: { free: 30_000, pro: 120_000, team: 120_000 },
   max_function_output_bytes: {

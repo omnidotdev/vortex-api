@@ -15,7 +15,7 @@ import {
 } from "lib/db/schema";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 
 import type { SelectUser } from "lib/db/schema";
 
@@ -38,7 +38,7 @@ async function getTemporalClient(): Promise<Client | null> {
       .catch((err) => {
         temporalClientPromise = null;
         logger.error("Failed to connect to Temporal for event routing", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return null;
       });
@@ -94,6 +94,9 @@ interface PublishEventPayload {
 export const executePublishEvent = async (
   input: PublishEventInput,
   observer: SelectUser | null,
+  // The workspaces the request may act in, as authentication resolved them
+  // from the live claims (lib/auth/membershipMirror.ts)
+  organizationIds: readonly string[],
   db: typeof dbPool,
   hatchetConfigured: boolean,
   hatchetPushEvent: typeof pushEvent,
@@ -114,15 +117,7 @@ export const executePublishEvent = async (
     throw new GraphQLError("Unauthorized");
   }
 
-  const membership = await db.query.userOrganizationTable.findFirst({
-    where: (table, { and: andFn, eq: eqFn }) =>
-      andFn(
-        eqFn(table.userId, observer.id),
-        eqFn(table.organizationId, organizationId),
-      ),
-  });
-
-  if (!membership) {
+  if (!organizationIds.includes(organizationId)) {
     throw new GraphQLError("Not a member of this workspace");
   }
 
@@ -162,7 +157,7 @@ export const executePublishEvent = async (
     logger.warn("Failed to persist event to Iggy", {
       eventId,
       type,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 
@@ -185,7 +180,7 @@ export const executePublishEvent = async (
     logger.error("Failed to query event routing rules", {
       eventId,
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
 
     throw new GraphQLError(
@@ -210,9 +205,12 @@ export const executePublishEvent = async (
     workflowsById = new Map();
   } else
     try {
+      // Only the event's own organization's workflows: a rule that points at
+      // another organization's workflow never dispatches into it
       const workflows = await db.query.workflowTable.findMany({
         where: drizzleAnd(
           inArray(wfTable.id, workflowIds),
+          drizzleEq(wfTable.organizationId, organizationId),
           drizzleEq(wfTable.isActive, true),
         ),
       });
@@ -221,7 +219,7 @@ export const executePublishEvent = async (
       logger.error("Failed to batch-fetch workflows for routing rules", {
         eventId,
         workflowIds,
-        error: logSafeError(err),
+        error: describeError(err),
       });
 
       throw new GraphQLError(
@@ -294,10 +292,7 @@ export const executePublishEvent = async (
         } catch (hatchetErr) {
           logger.warn("Hatchet dispatch failed, trying Temporal fallback", {
             workflowId: workflow.id,
-            error:
-              hatchetErr instanceof Error
-                ? hatchetErr.message
-                : String(hatchetErr),
+            error: describeError(hatchetErr),
           });
         }
       }
@@ -343,7 +338,7 @@ export const executePublishEvent = async (
     } catch (err) {
       logger.error("Failed to trigger workflow", {
         workflowId: workflow.id,
-        error: logSafeError(err),
+        error: describeError(err),
       });
       dispatchErrors++;
       // Continue with other workflows even if one fails
@@ -480,16 +475,17 @@ const PublishEventPlugin = makeExtendSchemaPlugin(() => ({
           return function plan(_$root: any, fieldArgs: any) {
             const $input = fieldArgs.get("input");
             const $observer = context().get("observer");
-            const $db = context().get("db");
+            const $organizationIds = context().get("organizationIds");
 
             // Use lambda to combine values and execute the mutation
             const $result = lambda(
-              [$input, $observer, $db],
+              [$input, $observer, $organizationIds],
               // biome-ignore lint/suspicious/noExplicitAny: Grafast lambda callback
               (values: any) =>
                 executePublishEvent(
                   values[0] as PublishEventInput,
                   values[1] as SelectUser | null,
+                  (values[2] as string[] | undefined) ?? [],
                   dbPool,
                   isConfigured(),
                   pushEvent,

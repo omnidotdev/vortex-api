@@ -104,7 +104,9 @@ class World {
           ? `Backup failed for ${data.serviceName} in ${data.namespace}`
           : body.templateId === "backup-stale"
             ? `Backups stalled for ${data.serviceName ?? data.resourceName} in ${data.namespace}`
-            : `Deletion held for ${data.projectName}`;
+            : body.templateId === "capacity-low"
+              ? `Fractal ${data.pool} pool is ${data.level}`
+              : `Deletion held for ${data.projectName}`;
       return json({
         subject,
         html: JSON.stringify({
@@ -224,6 +226,32 @@ const staleEvent = (timestamp: string, service: string, data: Json = {}) => ({
     workspace: "acme",
     project: "shop",
     displayName: "Shop",
+    ...data,
+  },
+});
+
+const capacityEvent = (timestamp: string, data: Json = {}) => ({
+  type: "fractal.capacity.low",
+  source: "omni.fractal",
+  timestamp,
+  data: {
+    pool: "app",
+    level: "low",
+    reasons: ["5 free volume slots (low at 6)"],
+    nodes: 4,
+    volumeLimit: 64,
+    volumesUsed: 59,
+    freeSlots: 5,
+    placeableSmall: 5,
+    memoryRequestedPercent: 46,
+    memoryUsedPercent: 47,
+    memoryAllocatableGib: 53,
+    asleepGameServers: 0,
+    wakeReserve: 0,
+    pendingVolumePods: 0,
+    acceptingNewVolumes: true,
+    acceptingNewDatabases: true,
+    measuredAt: timestamp,
     ...data,
   },
 });
@@ -597,6 +625,75 @@ describe("stalled backup alerts", () => {
     expect(Object.keys(failed?.payloadSchema.properties as Json)).toContain(
       "message",
     );
+  });
+});
+
+describe("capacity alerts", () => {
+  it("email each staff recipient once a UTC day per pool and level, and again when a pool goes from low to full", async () => {
+    const world = new World();
+    for (const at of ["2026-12-13T01:00:00Z", "2026-12-13T09:00:00Z"]) {
+      await world.alert(capacityEvent(at));
+    }
+    await world.alert(capacityEvent("2026-12-13T10:00:00Z", { level: "full" }));
+    await world.alert(capacityEvent("2026-12-13T11:00:00Z", { level: "full" }));
+    await world.alert(
+      capacityEvent("2026-12-13T12:00:00Z", { pool: "database" }),
+    );
+    await world.alert(capacityEvent("2026-12-14T01:00:00Z", { level: "full" }));
+    expect(to(world, "admin@omni.test").map((d) => d.key)).toEqual([
+      "fractal.capacity.low:app:low:2026-12-13:admin@omni.test",
+      "fractal.capacity.low:app:full:2026-12-13:admin@omni.test",
+      "fractal.capacity.low:database:low:2026-12-13:admin@omni.test",
+      "fractal.capacity.low:app:full:2026-12-14:admin@omni.test",
+    ]);
+    // The platform workspace's owners and admins only, never a member
+    expect(to(world, "member@omni.test")).toHaveLength(0);
+    expect(to(world, "owner@omni.test")).toHaveLength(4);
+  });
+
+  it("name the pool and its numbers but link no dashboard page, since they belong to no workspace", async () => {
+    const world = new World();
+    await world.alert(capacityEvent("2026-12-13T01:00:00Z"));
+    expect(world.delivered.every((d) => html(d).link === "")).toBe(true);
+    expect(world.renders[0]).toMatchObject({
+      templateId: "capacity-low",
+      templateData: {
+        pool: "app",
+        level: "low",
+        reasons: ["5 free volume slots (low at 6)"],
+        freeSlots: 5,
+        acceptingNewVolumes: true,
+      },
+    });
+    expect(world.delivered[0].subject).toBe("Fractal app pool is low");
+  });
+
+  it("are registered with a schema that carries no owner", async () => {
+    let rows: { name: string; source: string; payloadSchema: Json }[] = [];
+    await seedEventSchemas(
+      {
+        insert: () => ({
+          values: (values: typeof rows) => {
+            rows = values;
+            return { onConflictDoUpdate: async () => undefined };
+          },
+        }),
+      },
+      "platform-org",
+    );
+    const low = rows.find((r) => r.name === "fractal.capacity.low");
+    expect(low?.source).toBe("omni.fractal");
+    expect(low?.payloadSchema).toMatchObject({
+      required: ["pool", "level", "reasons", "freeSlots"],
+      additionalProperties: false,
+    });
+    const properties = Object.keys(low?.payloadSchema.properties as Json);
+    expect(properties).not.toContain("owner");
+    expect(properties).not.toContain("workspace");
+    // Every field the operator sends is declared, so the event validates
+    for (const key of Object.keys(capacityEvent("2026-12-13T01:00:00Z").data)) {
+      expect(properties).toContain(key);
+    }
   });
 });
 

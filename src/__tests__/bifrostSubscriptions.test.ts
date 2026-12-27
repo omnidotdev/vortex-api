@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
+import jsonata from "jsonata";
+
 import {
   AETHER_ENTITLEMENT_TRANSFORM,
-  BIFROST_ORG_DELETED_TRANSFORM,
+  IDP_EVENT_TRANSFORM,
+  ORG_DELETED_TRANSFORM,
   bifrostSubscriptions,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
@@ -10,13 +13,19 @@ import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
 const apiUrl = "https://api.bifrost.omni.dev";
 
 describe("Bifrost subscriptions", () => {
-  test("deliver entitlements to /webhooks/billing and org deletion to /webhooks/idp", () => {
-    const [billing, idp] = bifrostSubscriptions({
+  test("deliver entitlements to /webhooks/billing and workspace and account deletions to /webhooks/idp", () => {
+    const subs = bifrostSubscriptions({
       apiUrl,
       billingSecret: "billing-secret",
       idpSecret: "idp-secret",
     });
+    const [billing, idp, account] = subs;
 
+    expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+      ["bifrost-entitlements", "aether.entitlement.*"],
+      ["bifrost-idp-org-deleted", "gatekeeper.organization.deleted"],
+      ["bifrost-idp-user-deleted", "gatekeeper.user.deleted"],
+    ]);
     expect(billing).toMatchObject({
       name: "bifrost-entitlements",
       sourcePattern: "omni.aether",
@@ -33,12 +42,23 @@ describe("Bifrost subscriptions", () => {
       hmacSecret: "idp-secret",
       signatureHeader: "x-idp-signature",
       payloadMode: "envelope",
-      transform: BIFROST_ORG_DELETED_TRANSFORM,
+      transform: ORG_DELETED_TRANSFORM,
+    });
+    expect(account).toMatchObject({
+      name: "bifrost-idp-user-deleted",
+      description:
+        "Deliver gatekeeper.user.deleted to Bifrost to record the account as deleted, clear its applicant details and close its pending applications, remove its workspace memberships, and forget it as a policy notice recipient",
+      sourcePattern: "omni.gatekeeper",
+      targetUrl: `${apiUrl}/webhooks/idp`,
+      hmacSecret: "idp-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
     });
   });
 
   test("match the emitted event types and nothing broader", () => {
-    const [billing, idp] = bifrostSubscriptions({
+    const [billing, idp, account] = bifrostSubscriptions({
       apiUrl,
       billingSecret: "b",
       idpSecret: "i",
@@ -65,6 +85,12 @@ describe("Bifrost subscriptions", () => {
         "gatekeeper.organization.updated",
       ),
     ).toBe(false);
+
+    expect(
+      matchGlobPattern(account?.typePattern ?? "", "gatekeeper.user.deleted"),
+    ).toBe(true);
+    for (const type of ["gatekeeper.user.created", "gatekeeper.user.updated"])
+      expect(matchGlobPattern(account?.typePattern ?? "", type)).toBe(false);
   });
 
   test("skip a subscription whose secret is unset", () => {
@@ -73,7 +99,7 @@ describe("Bifrost subscriptions", () => {
     ).toEqual(["bifrost-entitlements"]);
     expect(
       bifrostSubscriptions({ apiUrl, idpSecret: "i" }).map((s) => s.name),
-    ).toEqual(["bifrost-idp-org-deleted"]);
+    ).toEqual(["bifrost-idp-org-deleted", "bifrost-idp-user-deleted"]);
     expect(bifrostSubscriptions({ apiUrl })).toEqual([]);
   });
 
@@ -82,11 +108,33 @@ describe("Bifrost subscriptions", () => {
       '"eventType": $substringAfter(type, "aether.")',
     );
     expect(AETHER_ENTITLEMENT_TRANSFORM).toContain('"productId": data.appId');
-    expect(BIFROST_ORG_DELETED_TRANSFORM).toContain(
+    expect(ORG_DELETED_TRANSFORM).toContain(
       '"eventType": "organization.deleted"',
     );
-    expect(BIFROST_ORG_DELETED_TRANSFORM).toContain(
+    expect(ORG_DELETED_TRANSFORM).toContain(
       '"organizationId": data.organizationId',
     );
+  });
+
+  test("an account deletion arrives as the flat body bifrost-api switches on", async () => {
+    const account = bifrostSubscriptions({ apiUrl, idpSecret: "i" }).find(
+      (s) => s.name === "bifrost-idp-user-deleted",
+    );
+    expect(account?.transform).toBe(IDP_EVENT_TRANSFORM);
+    const rendered = await jsonata(IDP_EVENT_TRANSFORM).evaluate({
+      specversion: "1.0",
+      id: "evt-1",
+      source: "omni.gatekeeper",
+      type: "gatekeeper.user.deleted",
+      time: "2026-12-26T12:00:00.000Z",
+      data: { userId: "gk-user-1" },
+    });
+
+    // the worker sends JSON.stringify of the result, so compare what arrives
+    expect(JSON.parse(JSON.stringify(rendered))).toEqual({
+      eventType: "user.deleted",
+      userId: "gk-user-1",
+      timestamp: "2026-12-26T12:00:00.000Z",
+    });
   });
 });

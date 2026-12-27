@@ -1,19 +1,21 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import Valkey from "iovalkey";
 
 import resolveAuth from "lib/auth/resolveAuth";
+import { verifyVortexAccessToken } from "lib/auth/session";
 import { recordUsage } from "lib/billing";
 import { cacheClient } from "lib/cache/client";
-import { AUTH_BASE_URL, CACHE_URL } from "lib/config/env.config";
+import { CACHE_URL } from "lib/config/env.config";
 import { generateRequestId } from "lib/context";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import logger from "lib/logger";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 import authorize from "lib/warden/authorize";
+import { cancelRun } from "lib/workflows/waitingRuns";
 
 const OMNI_CLAIMS_ORGANIZATIONS =
   "https://manifold.omni.dev/@omni/claims/organizations";
@@ -24,7 +26,8 @@ interface OrganizationClaim {
 }
 
 /**
- * Validate a session JWT via the Gatekeeper userinfo endpoint and return the
+ * Validate a session access token (a JWT must be a Vortex access token; every
+ * token is checked by Gatekeeper's userinfo endpoint) and return the
  * `organizationId` claim for the given organization.
  *
  * Used as a fallback when the Authorization header carries a session access
@@ -38,28 +41,19 @@ async function resolveOrgFromSession(
 
   const token = authHeader.slice(7);
 
-  let response: Response;
+  let orgClaims: OrganizationClaim[] | undefined;
   try {
-    response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const { claims } = await verifyVortexAccessToken(token);
+    orgClaims = claims[OMNI_CLAIMS_ORGANIZATIONS] as
+      | OrganizationClaim[]
+      | undefined;
   } catch {
     return null;
   }
 
-  if (!response.ok) return null;
-
-  let claims: { [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[] };
-  try {
-    claims = (await response.json()) as {
-      [OMNI_CLAIMS_ORGANIZATIONS]?: OrganizationClaim[];
-    };
-  } catch {
-    return null;
-  }
-
-  const orgClaims = claims[OMNI_CLAIMS_ORGANIZATIONS];
-  const isMember = orgClaims?.some((org) => org.id === organizationId);
+  const isMember =
+    Array.isArray(orgClaims) &&
+    orgClaims.some((org) => org.id === organizationId);
 
   return isMember ? organizationId : null;
 }
@@ -260,7 +254,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
                 .catch((err) => {
                   logger.warn("Redis subscriber quit error", {
                     runId,
-                    error: err instanceof Error ? err.message : String(err),
+                    error: describeError(err),
                   });
                 })
                 .finally(() => {
@@ -300,7 +294,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
             } catch (err) {
               logger.warn("Run status poll failed", {
                 runId,
-                error: logSafeError(err),
+                error: describeError(err),
               });
             }
           }, STATUS_POLL_INTERVAL_MS);
@@ -312,7 +306,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
             subscriber.on("error", (err) => {
               logger.warn("SSE subscriber connection error", {
                 runId,
-                error: err instanceof Error ? err.message : String(err),
+                error: describeError(err),
               });
               enqueue({ error: "Stream connection lost" });
               cleanup();
@@ -339,7 +333,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
               } catch (err) {
                 logger.warn("Failed to parse SSE message", {
                   runId,
-                  error: err instanceof Error ? err.message : String(err),
+                  error: describeError(err),
                 });
               }
             });
@@ -348,7 +342,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
           } catch (err) {
             logger.error("Failed to create SSE subscriber", {
               runId,
-              error: err instanceof Error ? err.message : String(err),
+              error: describeError(err),
             });
             enqueue({ error: "Failed to connect to event stream" });
             cleanup();
@@ -488,7 +482,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
   )
 
   /**
-   * Cancel a running or pending workflow run.
+   * Cancel a running, pending, or waiting workflow run.
    * POST /api/v1/runs/:runId/cancel
    *
    * Marks the run as cancelled and publishes a cancellation event
@@ -540,17 +534,13 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
         return status(404, { error: "Run not found" });
       }
 
-      if (run.status !== "running" && run.status !== "pending") {
+      // A waiting run's saved state is cleared too, so a late resume does
+      // nothing
+      if ((await cancelRun(run)) !== "cancelled") {
         return status(400, {
-          error: "Only running or pending runs can be cancelled",
+          error: "Only running, pending, or waiting runs can be cancelled",
         });
       }
-
-      // Update run status to cancelled
-      await db
-        .update(workflowRunTable)
-        .set({ status: "cancelled", completedAt: sql`now()` })
-        .where(eq(workflowRunTable.id, runId));
 
       // Publish cancellation event via Redis for real-time listeners
       if (cacheClient?.status === "ready") {
@@ -562,7 +552,7 @@ const runsRoutes = new Elysia({ prefix: "/runs" })
         } catch (err) {
           logger.warn("Failed to publish cancellation event", {
             runId,
-            error: err instanceof Error ? err.message : String(err),
+            error: describeError(err),
           });
         }
       }

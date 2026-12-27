@@ -1,3 +1,5 @@
+import describeError from "lib/logging/describeError";
+
 import type { Pool } from "pg";
 
 /**
@@ -62,7 +64,7 @@ export const tuneEventLogAutovacuum = async (
     console.info("[Migrate] Tuned event_log autovacuum");
   } catch (error) {
     log(
-      `[Migrate] Could not tune event_log autovacuum: ${error instanceof Error ? error.message : String(error)}`,
+      `[Migrate] Could not tune event_log autovacuum: ${describeError(error)}`,
     );
   }
 };

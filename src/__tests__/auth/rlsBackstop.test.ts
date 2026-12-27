@@ -34,6 +34,7 @@ const ORG_SCOPED_TABLES = [
   "fn",
   "integration",
   "mcp_server",
+  "membership_removal",
   "oauth_state",
   "oauth_token",
   "plugin",

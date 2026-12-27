@@ -33,6 +33,8 @@ const gatekeeperPayload = {
   slug: "acme",
   logo: null,
   banner: "https://img.omni.dev/sig/plain/s3://omni-identity/org/org-1/b.jpeg",
+  description: "Tools for makers",
+  links: [{ url: "https://acme.example", title: "Website" }],
   organizationType: "team",
 };
 
@@ -57,7 +59,10 @@ describe("gatekeeper.organization.updated schema", () => {
       "personal",
       "team",
     ]);
-    // Type is optional: Gatekeeper sends it only when known
-    expect(schema.required).not.toContain("organizationType");
+    expect(schema.properties.description?.type).toEqual(["string", "null"]);
+    expect(schema.properties.links?.type).toBe("array");
+    // Type, description, and links are optional: older senders omit them
+    for (const key of ["organizationType", "description", "links"])
+      expect(schema.required).not.toContain(key);
   });
 });

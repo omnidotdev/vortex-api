@@ -12,7 +12,12 @@
  * scheduled for deletion (its access is suspended until restored).
  */
 
-import type { WardenTuple } from "./syncQueue";
+/** A Warden relationship tuple */
+interface WardenTuple {
+  user: string;
+  relation: string;
+  object: string;
+}
 
 /** Roles that make up an organization-membership tuple, highest first */
 const ROLE_PRECEDENCE = ["owner", "admin", "member"] as const;

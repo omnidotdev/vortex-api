@@ -362,6 +362,38 @@ const privateEvents: Omit<
     ),
   },
   {
+    name: "gatekeeper.user.referred",
+    source: "omni.gatekeeper",
+    description:
+      "New user account created through a partner referral code (once per account)",
+    // Mirrors what Gatekeeper's referral outbox sends; the email arrives
+    // hashed so a consumer can refuse a self-referral without receiving it.
+    // `codes` and `emailCanonicalSha256` are optional so events staged before
+    // Gatekeeper sent them still validate
+    payloadSchema: schema(
+      {
+        userId: str("Referred user ID"),
+        code: str("Newest normalized referral code"),
+        codes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 3,
+          items: { type: "string" },
+          description:
+            "Every recent normalized referral code, newest first (at most 3)",
+        },
+        emailSha256: str(
+          "Hex SHA-256 of the user's trimmed, lowercased email address",
+        ),
+        emailCanonicalSha256: str(
+          "Hex SHA-256 of the user's canonical email address (plus tag dropped, and dots for Gmail)",
+        ),
+        referredAt: iso("When the referral was recorded"),
+      },
+      ["userId", "code", "emailSha256", "referredAt"],
+    ),
+  },
+  {
     name: "gatekeeper.user.updated",
     source: "omni.gatekeeper",
     description:
@@ -403,7 +435,7 @@ const privateEvents: Omit<
     name: "gatekeeper.organization.updated",
     source: "omni.gatekeeper",
     description:
-      "Organization display identity (name, slug, logo, banner) or type changed",
+      "Organization display identity (name, slug, logo, banner, description, public links) or type changed",
     // Mirrors what Gatekeeper's emitOrganizationUpdated sends
     payloadSchema: schema(
       {
@@ -417,6 +449,28 @@ const privateEvents: Omit<
         banner: {
           type: ["string", "null"],
           description: "New organization banner URL, or null when removed",
+        },
+        description: {
+          type: ["string", "null"],
+          description:
+            "The workspace's public description (its bio), or null when removed",
+        },
+        links: {
+          type: "array",
+          description:
+            "The workspace's public links (website, socials), in order. Members-only links are never sent",
+          items: {
+            type: "object",
+            properties: {
+              url: str("Link URL"),
+              title: {
+                type: ["string", "null"],
+                description: "Link title, or null for none",
+              },
+            },
+            required: ["url"],
+            additionalProperties: false,
+          },
         },
         organizationType: {
           type: "string",
@@ -436,6 +490,34 @@ const privateEvents: Omit<
         organizationId: str("Deleted organization ID"),
       },
       ["organizationId"],
+    ),
+  },
+  {
+    name: "gatekeeper.member.removed",
+    source: "omni.gatekeeper",
+    description: "Member removed from an organization",
+    // Mirrors what Gatekeeper's emitMemberRemoved sends
+    payloadSchema: schema(
+      {
+        organizationId: str("Organization the member left"),
+        userId: str("Removed member's user ID"),
+      },
+      ["organizationId", "userId"],
+    ),
+  },
+  {
+    name: "gatekeeper.member.role_changed",
+    source: "omni.gatekeeper",
+    description: "Member's role in an organization changed",
+    // Mirrors what Gatekeeper's emitMemberRoleChanged sends
+    payloadSchema: schema(
+      {
+        organizationId: str("Organization the member belongs to"),
+        userId: str("Member's user ID"),
+        oldRole: str("Role before the change"),
+        newRole: str("Role after the change"),
+      },
+      ["organizationId", "userId"],
     ),
   },
   // Gatekeeper account-security events (audit/fan-out; the user-facing alert is
@@ -783,6 +865,50 @@ const privateEvents: Omit<
       ["policy", "namespace", "lastSuccess", "schedule"],
     ),
   },
+  {
+    name: "fractal.capacity.low",
+    source: "omni.fractal",
+    description:
+      "A Fractal node pool is low on room for databases, volumes, and game servers, or full (new ones wait)",
+    payloadSchema: schema(
+      {
+        pool: str("Node pool: app or database"),
+        level: {
+          type: "string",
+          enum: ["low", "full"],
+          description: "low: act soon; full: new volume-backed workloads wait",
+        },
+        reasons: {
+          type: "array",
+          items: { type: "string" },
+          description: "Which thresholds the level comes from",
+        },
+        nodes: num("Nodes in the pool that can take new pods"),
+        volumeLimit: num("Volume attach slots across the pool's nodes"),
+        volumesUsed: num("Volume attach slots in use"),
+        freeSlots: num(
+          "Free volume slots after holding room for pending pods and game server wakes",
+        ),
+        placeableSmall: num(
+          "More small (256 MiB) volume-backed workloads that fit after the reserve",
+        ),
+        memoryRequestedPercent: num("Share of allocatable memory requested"),
+        memoryUsedPercent: {
+          type: ["number", "null"],
+          description:
+            "Share of allocatable memory in use, null when pod metrics were unreadable",
+        },
+        memoryAllocatableGib: num("Allocatable memory across the pool, GiB"),
+        asleepGameServers: num("Game servers asleep until a player joins"),
+        wakeReserve: num("Game server wakes the pool keeps room for"),
+        pendingVolumePods: num("Volume-backed pods waiting for a node"),
+        acceptingNewVolumes: bool("Whether new volumes may be created"),
+        acceptingNewDatabases: bool("Whether new databases may be created"),
+        measuredAt: iso("When the operator measured the pool"),
+      },
+      ["pool", "level", "reasons", "freeSlots"],
+    ),
+  },
   // Vortex email pipeline (raised by the fractal-email-send workflow's event step)
   {
     name: "vortex.email_suppression.key_rejected",
@@ -893,6 +1019,116 @@ const privateEvents: Omit<
       "Orphan subscription reconciler found buyer subscriptions still charging with no live store or buyer",
     payloadSchema: orphanSubscriptionsFoundSchema(),
   },
+  {
+    name: "aether.billing.metering_gap_detected",
+    source: "omni.aether",
+    description:
+      "A billed period has whole hours with no usage recorded between hours that have some (a metering or usage intake outage)",
+    payloadSchema: schema(
+      {
+        billingAccountId: str("Aether billing account ID"),
+        entityType: str(
+          "What the billing account belongs to (user, organization)",
+        ),
+        entityId: str("ID of the user or workspace the account belongs to"),
+        appId: str("Product the period bills (e.g. fractal)"),
+        invoiceId: {
+          type: ["string", "null"],
+          description: "Processor invoice that billed the period",
+        },
+        subscriptionId: {
+          type: ["string", "null"],
+          description: "Processor subscription the period belongs to",
+        },
+        periodStart: iso("Start of the billed period"),
+        periodEnd: iso("End of the billed period"),
+        missingHours: num("Unmetered hours across every gap"),
+        gaps: {
+          type: "array",
+          maxItems: 20,
+          description: "The gaps, oldest first, at most 20",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              from: iso("Start of the first unmetered hour"),
+              until: iso("End of the last unmetered hour"),
+              hours: num("Unmetered hours in the gap"),
+            },
+            required: ["from", "until", "hours"],
+          },
+        },
+        unlistedGaps: num("Gaps found beyond the ones listed"),
+      },
+      [
+        "billingAccountId",
+        "appId",
+        "periodStart",
+        "periodEnd",
+        "missingHours",
+        "gaps",
+      ],
+    ),
+  },
+  {
+    name: "aether.billing.courtesy_credit_checked",
+    source: "omni.aether",
+    description:
+      "A listed subscription reached one of its courtesy credit invoices: the credit taken off it, or why none was",
+    payloadSchema: schema(
+      {
+        workspace: str("Workspace slug the courtesy credit is listed for"),
+        subscriptionId: str("Processor subscription the invoice belongs to"),
+        billingAccountId: str("Aether billing account ID"),
+        invoiceId: str("Processor invoice, still a draft"),
+        invoiceNumber: {
+          type: ["string", "null"],
+          description: "Invoice number, assigned when the invoice finalizes",
+        },
+        ordinal: num("Which of the courtesy invoices this is, from 1"),
+        of: num("How many invoices the courtesy credit reaches"),
+        applied: bool("Whether a courtesy credit line was added"),
+        reason: {
+          type: ["string", "null"],
+          description: "Why no credit was applied, or null when one was",
+        },
+        amountCents: num("Listed courtesy amount: the most off one invoice"),
+        creditCents: num("What this invoice's courtesy credit line takes off"),
+        computeOverageCents: {
+          type: ["number", "null"],
+          description: "The invoice's compute overage, when known",
+        },
+        overageLineCents: {
+          type: ["number", "null"],
+          description: "What the invoice's overage line charges, if any",
+        },
+        invoiceTotalCents: {
+          type: ["number", "null"],
+          description: "Invoice total after the courtesy credit, when known",
+        },
+        currency: str("Invoice currency"),
+        periodStart: {
+          type: ["string", "null"],
+          description: "Start of the period the invoice bills",
+        },
+        periodEnd: {
+          type: ["string", "null"],
+          description: "End of the period the invoice bills",
+        },
+      },
+      [
+        "workspace",
+        "subscriptionId",
+        "billingAccountId",
+        "invoiceId",
+        "ordinal",
+        "of",
+        "applied",
+        "amountCents",
+        "creditCents",
+      ],
+    ),
+  },
   // Arbor (git host)
   {
     name: "arbor.repository.created",
@@ -955,6 +1191,86 @@ const privateEvents: Omit<
         mergedBy: str("User ID who merged"),
       },
       ["repositoryId", "pullRequestId", "number", "targetBranch"],
+    ),
+  },
+  {
+    name: "arbor.product_grant.created",
+    source: "omni.arbor",
+    description:
+      "A repository admin granted a first-party product access to a repository",
+    payloadSchema: schema(
+      {
+        grantId: str("Product repository grant ID"),
+        repositoryId: str("Granted repository ID"),
+        organizationId: str(
+          "Organization (workspace) that owns the repository",
+        ),
+        serviceUserId: str("The product's service user ID"),
+        grantedById: str("User ID of the repository admin who granted access"),
+        refPatterns: {
+          type: "array",
+          items: { type: "string" },
+          description: "Refs the product may write, e.g. refs/heads/halcyon/**",
+        },
+        landWhenChecksPass: bool(
+          "Whether the product may land its changes once required checks pass",
+        ),
+        createdAt: iso("When the grant was created"),
+      },
+      ["grantId", "repositoryId", "organizationId", "serviceUserId"],
+    ),
+  },
+  {
+    name: "arbor.product_grant.revoked",
+    source: "omni.arbor",
+    description:
+      "A first-party product's access to a repository was revoked, by the product itself or a repository admin",
+    payloadSchema: schema(
+      {
+        grantId: str("Product repository grant ID"),
+        repositoryId: str("Repository the grant covered"),
+        organizationId: str(
+          "Organization (workspace) that owns the repository",
+        ),
+        serviceUserId: str("The product's service user ID"),
+        revokedById: {
+          type: ["string", "null"],
+          description:
+            "User ID of the repository admin who revoked access, null when the product revoked its own grant",
+        },
+        revokedAt: iso("When the grant was revoked"),
+      },
+      ["grantId", "repositoryId", "organizationId", "serviceUserId"],
+    ),
+  },
+  {
+    name: "arbor.verification_check.reported",
+    source: "omni.arbor",
+    description: "A verification check result was reported on a change",
+    payloadSchema: schema(
+      {
+        changeId: str("Change the check runs on"),
+        repositoryId: str("Repository the change belongs to"),
+        pullRequestId: {
+          type: ["string", "null"],
+          description: "Pull request the change is linked to, if any",
+        },
+        name: str("Check name, e.g. unit-tests, lint"),
+        status: {
+          type: "string",
+          enum: [
+            "pending",
+            "running",
+            "passed",
+            "failed",
+            "errored",
+            "skipped",
+          ],
+          description: "Check status",
+        },
+        required: bool("Whether the check blocks merge"),
+      },
+      ["changeId", "repositoryId", "name", "status", "required"],
     ),
   },
   // Trellis (knowledge garden)

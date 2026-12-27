@@ -12,6 +12,7 @@ import { and, eq, gt, lt } from "drizzle-orm";
 import { encrypt } from "lib/crypto/encryption";
 import { dbPool as db } from "lib/db/db";
 import { oauthStateTable } from "lib/db/schema";
+import knownError from "lib/logging/knownError";
 import { generatePkcePair } from "./pkce";
 import { getOAuthProvider } from "./providers";
 
@@ -111,7 +112,7 @@ export async function validateOAuthState(
   });
 
   if (!record) {
-    throw new Error("Invalid or expired OAuth state");
+    throw knownError("OAuthStateInvalid", "Invalid or expired OAuth state");
   }
 
   // Delete the state (one-time use)

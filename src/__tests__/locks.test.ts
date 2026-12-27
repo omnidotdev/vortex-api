@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
-import {
-  acquireWorkflowCronLock,
-  releaseWorkflowCronLock,
-} from "lib/cache/locks";
+import { claimCronOccurrence } from "lib/cache/locks";
 
 import type { cacheClient } from "lib/cache/client";
 
@@ -24,141 +21,74 @@ afterEach(() => {
   mockEval.mockImplementation(async () => 1);
 });
 
-describe("acquireWorkflowCronLock", () => {
-  it("returns a token on success", async () => {
-    const token = await acquireWorkflowCronLock("wf-1", fakeClient);
+const OCCURRENCE = new Date("2026-12-14T15:00:00.000Z");
 
-    expect(token).toBeString();
-    expect(token).not.toBeEmpty();
+describe("claimCronOccurrence", () => {
+  it("claims an occurrence by workflow and scheduled time, with a long expiry", async () => {
+    expect(await claimCronOccurrence("wf-1", OCCURRENCE, fakeClient)).toBe(
+      true,
+    );
     expect(mockSet).toHaveBeenCalledTimes(1);
 
-    // Verify correct key pattern and SET EX NX positional args
-    const [key, value, exFlag, ttl, nxFlag] = mockSet.mock
-      .calls[0] as unknown as [string, string, string, number, string];
-    expect(key).toBe("vortex:cron:lock:wf-1");
-    expect(value).toBe(token as string);
-    expect(exFlag).toBe("EX");
-    expect(ttl).toBe(90);
-    expect(nxFlag).toBe("NX");
-  });
-
-  it("returns null when lock is already held", async () => {
-    mockSet.mockImplementation(async () => null);
-
-    const token = await acquireWorkflowCronLock("wf-2", fakeClient);
-
-    expect(token).toBeNull();
-    expect(mockSet).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns null on cache error", async () => {
-    mockSet.mockImplementation(async () => {
-      throw new Error("connection refused");
-    });
-
-    const token = await acquireWorkflowCronLock("wf-3", fakeClient);
-
-    expect(token).toBeNull();
-  });
-});
-
-describe("concurrent lock acquisition", () => {
-  it("should only allow one caller to acquire a workflow lock", async () => {
-    // Simulate NX: first SET succeeds, second returns null (key already exists)
-    let callCount = 0;
-
-    mockSet.mockImplementation(async () => {
-      callCount++;
-      return callCount === 1 ? "OK" : null;
-    });
-
-    const [resultA, resultB] = await Promise.all([
-      acquireWorkflowCronLock("wf-123", fakeClient),
-      acquireWorkflowCronLock("wf-123", fakeClient),
-    ]);
-
-    const results = [resultA, resultB];
-    const winners = results.filter((r) => r !== null);
-    const losers = results.filter((r) => r === null);
-
-    expect(winners).toHaveLength(1);
-    expect(losers).toHaveLength(1);
-    expect(winners[0]).toBeString();
-    expect(mockSet).toHaveBeenCalledTimes(2);
-  });
-
-  it("should allow locking different workflows concurrently", async () => {
-    // Both SET NX calls succeed because they target different keys
-    mockSet.mockImplementation(async () => "OK");
-
-    const [tokenA, tokenB] = await Promise.all([
-      acquireWorkflowCronLock("wf-aaa", fakeClient),
-      acquireWorkflowCronLock("wf-bbb", fakeClient),
-    ]);
-
-    expect(tokenA).toBeString();
-    expect(tokenB).toBeString();
-    expect(tokenA).not.toBe(tokenB);
-    expect(mockSet).toHaveBeenCalledTimes(2);
-
-    // Verify each call targeted the correct key
-    const keys = mockSet.mock.calls.map(
-      (call) => (call as unknown as [string])[0],
-    );
-
-    expect(keys).toContain("vortex:cron:lock:wf-aaa");
-    expect(keys).toContain("vortex:cron:lock:wf-bbb");
-  });
-});
-
-describe("releaseWorkflowCronLock", () => {
-  it("returns true when token matches", async () => {
-    const released = await releaseWorkflowCronLock(
-      "wf-1",
-      "my-token",
-      fakeClient,
-    );
-
-    expect(released).toBe(true);
-    expect(mockEval).toHaveBeenCalledTimes(1);
-
-    // Verify Lua compare-and-delete script positional arguments
-    const [script, numKeys, key, arg] = mockEval.mock.calls[0] as unknown as [
+    const [key, , exFlag, ttl, nxFlag] = mockSet.mock.calls[0] as unknown as [
+      string,
+      string,
       string,
       number,
       string,
-      string,
     ];
-    expect(script).toContain("redis.call('get'");
-    expect(script).toContain("redis.call('del'");
-    expect(numKeys).toBe(1);
-    expect(key).toBe("vortex:cron:lock:wf-1");
-    expect(arg).toBe("my-token");
+    expect(key).toBe(`vortex:cron:fired:wf-1:${OCCURRENCE.getTime()}`);
+    expect(exFlag).toBe("EX");
+    expect(ttl).toBeGreaterThanOrEqual(3600);
+    expect(nxFlag).toBe("NX");
+    // never released: the claim must outlive every instance's check
+    expect(mockEval).not.toHaveBeenCalled();
   });
 
-  it("returns false when token does not match", async () => {
-    mockEval.mockImplementation(async () => 0);
-
-    const released = await releaseWorkflowCronLock(
-      "wf-2",
-      "wrong-token",
-      fakeClient,
+  it("refuses an occurrence another instance already claimed", async () => {
+    mockSet.mockImplementation(async () => null);
+    expect(await claimCronOccurrence("wf-2", OCCURRENCE, fakeClient)).toBe(
+      false,
     );
-
-    expect(released).toBe(false);
   });
 
-  it("returns false on cache error", async () => {
-    mockEval.mockImplementation(async () => {
+  it("refuses on a cache error rather than risk a duplicate run", async () => {
+    mockSet.mockImplementation(async () => {
       throw new Error("connection refused");
     });
-
-    const released = await releaseWorkflowCronLock(
-      "wf-3",
-      "my-token",
-      fakeClient,
+    expect(await claimCronOccurrence("wf-3", OCCURRENCE, fakeClient)).toBe(
+      false,
     );
+  });
 
-    expect(released).toBe(false);
+  it("lets exactly one of two instances run the same occurrence", async () => {
+    // NX: the first SET wins, the second finds the key
+    let calls = 0;
+    mockSet.mockImplementation(async () => {
+      calls++;
+      return calls === 1 ? "OK" : null;
+    });
+
+    const claims = await Promise.all([
+      claimCronOccurrence("wf-123", OCCURRENCE, fakeClient),
+      claimCronOccurrence("wf-123", OCCURRENCE, fakeClient),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("claims different workflows and different occurrences separately", async () => {
+    const next = new Date(OCCURRENCE.getTime() + 86_400_000);
+    await claimCronOccurrence("wf-aaa", OCCURRENCE, fakeClient);
+    await claimCronOccurrence("wf-bbb", OCCURRENCE, fakeClient);
+    await claimCronOccurrence("wf-aaa", next, fakeClient);
+
+    const keys = mockSet.mock.calls.map(
+      (call) => (call as unknown as [string])[0],
+    );
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it("always claims without a cache (single instance)", async () => {
+    expect(await claimCronOccurrence("wf-4", OCCURRENCE, null)).toBe(true);
   });
 });

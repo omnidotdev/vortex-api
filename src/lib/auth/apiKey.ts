@@ -1,6 +1,7 @@
+import isInternalApiSecret from "lib/auth/isInternalApiSecret";
 import { AUTH_BASE_URL, INTERNAL_API_SECRET } from "lib/config/env.config";
-import secretsMatch from "lib/crypto/secretsMatch";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 type ApiKeyInfo = {
   organizationId: string;
@@ -49,11 +50,7 @@ const validateApiKey = async (
     : authHeader;
 
   // Check internal service key first (service-to-service auth)
-  if (
-    INTERNAL_API_SECRET &&
-    SERVICE_ORG_ID &&
-    secretsMatch(key, INTERNAL_API_SECRET)
-  ) {
+  if (INTERNAL_API_SECRET && SERVICE_ORG_ID && isInternalApiSecret(key)) {
     return {
       organizationId: SERVICE_ORG_ID,
       name: "Service Key",
@@ -80,7 +77,7 @@ const validateApiKey = async (
     });
   } catch (err) {
     logger.error("Failed to reach Gatekeeper for API key verification", {
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
     return null;
   }

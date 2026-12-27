@@ -1,4 +1,5 @@
 import { integrationIconPath } from "lib/integrations/icons";
+import describeError from "lib/logging/describeError";
 
 import type { AuthFields } from "../schema/integrationDefinition.table";
 
@@ -1789,7 +1790,7 @@ async function loadCatalog(): Promise<CatalogEntry[]> {
   } catch (error) {
     console.warn(
       "Failed to load catalog.json, skipping auto-discovery:",
-      error,
+      describeError(error),
     );
     console.warn("To generate: cd ../vortex-worker && bun catalog:generate\n");
     return [];

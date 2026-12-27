@@ -1,7 +1,5 @@
 import * as Sentry from "@sentry/bun";
 
-import { redactQueryParams } from "lib/logging/logSafeError";
-
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
   environment: process.env.NODE_ENV ?? "development",
@@ -20,10 +18,12 @@ Sentry.init({
     if (event.exception?.values) {
       for (const ex of event.exception.values) {
         if (ex.value) {
-          ex.value = redactQueryParams(ex.value).replace(
-            /(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|VALUES)\b[^"']*/gi,
-            "[SQL REDACTED]",
-          );
+          ex.value = ex.value
+            .replace(/\nparams: [\s\S]*/, "\nparams: [redacted]")
+            .replace(
+              /(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|VALUES)\b[^"']*/gi,
+              "[SQL REDACTED]",
+            );
         }
       }
     }

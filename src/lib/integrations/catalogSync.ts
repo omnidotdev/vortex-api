@@ -1,3 +1,5 @@
+import knownError from "lib/logging/knownError";
+
 /**
  * Catalog sync logic for fetching Activepieces integration metadata from npm
  *
@@ -185,7 +187,11 @@ async function fetchCatalogFromNpm(): Promise<CatalogResult> {
     const response = await fetch(url);
 
     if (!response.ok) {
-      throw new Error(`npm registry error: ${response.status}`);
+      throw knownError(
+        "NpmRefused",
+        `npm registry error: ${response.status}`,
+        response.status,
+      );
     }
 
     const data = (await response.json()) as NpmSearchResult;

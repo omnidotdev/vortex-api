@@ -16,6 +16,8 @@ import { dbPool as db } from "lib/db/db";
 import { workflowExecutorConfigTable } from "lib/db/schema";
 import { pushEvent } from "lib/hatchet/client";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
+import knownError from "lib/logging/knownError";
 
 import type { InferSelectModel } from "drizzle-orm";
 import type { workflowRunTable, workflowTable } from "lib/db/schema";
@@ -69,7 +71,7 @@ async function publishLifecycleEvent(
     logger.warn("Failed to publish lifecycle event", {
       type,
       workflowId: workflow.id,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 }
@@ -93,7 +95,7 @@ async function getPlatformTemporalClient(): Promise<Client | null> {
       .catch((err) => {
         temporalClientPromise = null; // Allow retry on next call
         logger.error("Failed to connect to platform Temporal", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return null;
       });
@@ -122,7 +124,7 @@ async function getCustomTemporalClient(
         logger.error("Failed to connect to custom Temporal", {
           configId,
           address: temporalConfig.address,
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
         return null;
       });
@@ -173,7 +175,8 @@ export async function dispatchWorkflow(
     if (executor === "temporal") {
       const client = await getPlatformTemporalClient();
       if (!client) {
-        throw new Error(
+        throw knownError(
+          "TemporalNotConfigured",
           "Temporal executor requested but TEMPORAL_ADDRESS is not configured",
         );
       }
@@ -204,7 +207,8 @@ export async function dispatchWorkflow(
     );
 
     if (!executorConfig) {
-      throw new Error(
+      throw knownError(
+        "UnknownExecutor",
         `Unknown executor "${executor}" for org ${workflow.organizationId}, register it in workflow_executor_config`,
       );
     }
@@ -216,7 +220,8 @@ export async function dispatchWorkflow(
         temporalConfig,
       );
       if (!client) {
-        throw new Error(
+        throw knownError(
+          "TemporalUnreachable",
           `Failed to connect to custom Temporal cluster for executor "${executor}"`,
         );
       }
@@ -234,7 +239,8 @@ export async function dispatchWorkflow(
       return;
     }
 
-    throw new Error(
+    throw knownError(
+      "UnsupportedExecutor",
       `Unsupported executor type "${executorConfig.type}" for executor "${executor}"`,
     );
   } catch (err) {

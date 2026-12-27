@@ -14,7 +14,7 @@
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable } from "lib/db/schema";
 import logger from "lib/logger";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 
 /** User-facing reason stored on the marker run */
 const RUN_LIMIT_REACHED_MESSAGE =
@@ -66,7 +66,7 @@ export async function recordRunLimitReached(
   } catch (err) {
     logger.error("Failed to record run limit marker", {
       workflowId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
 
     return false;

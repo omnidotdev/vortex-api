@@ -13,12 +13,14 @@ import secretsMatch from "lib/crypto/secretsMatch";
 import { dbPool as db } from "lib/db/db";
 import { workflowRunTable, workflowTable } from "lib/db/schema";
 import { dispatchWorkflow } from "lib/dispatch";
+import { hasEmailTrigger } from "lib/email/emailTriggerWorkflows";
+import { selectEmailWorkflows } from "lib/email/inboundRouting";
 import { entitlementsWebhook } from "lib/entitlements";
 import { reserveExecutions } from "lib/entitlements/enforce";
 import { isConfigured, pushEvent } from "lib/hatchet/client";
 import { idpWebhook } from "lib/idp";
 import logger from "lib/logger";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 
 /**
  * Best-effort publish to Iggy so webhook events are available for replay/audit
@@ -39,7 +41,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 }
@@ -167,7 +169,7 @@ const handleWorkflowWebhook = async ({
       const message = err instanceof Error ? err.message : String(err);
 
       logger.error("Workflow webhook trigger failed", {
-        error: logSafeError(err),
+        error: describeError(err),
       });
 
       if (runId) {
@@ -182,7 +184,7 @@ const handleWorkflowWebhook = async ({
           .catch((dbErr) => {
             logger.error("Failed to mark run as failed", {
               runId,
-              error: logSafeError(dbErr),
+              error: describeError(dbErr),
             });
           });
       }
@@ -321,7 +323,7 @@ const handleAuthzWebhook = async ({
       };
     } catch (err) {
       logger.error("AuthZ webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to trigger authz sync" });
     }
@@ -411,7 +413,7 @@ const searchBootstrapWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("Search bootstrap webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to trigger search bootstrap" });
     }
@@ -480,7 +482,7 @@ const auditWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("Audit webhook failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to queue audit events" });
     }
@@ -644,7 +646,7 @@ const s3Webhook = new Elysia().post(
 
             logger.error("S3 webhook dispatch failed for record", {
               workflowId: workflow.id,
-              error: logSafeError(recordErr),
+              error: describeError(recordErr),
             });
 
             if (runId) {
@@ -659,7 +661,7 @@ const s3Webhook = new Elysia().post(
                 .catch((dbErr) => {
                   logger.error("Failed to mark run as failed", {
                     runId,
-                    error: logSafeError(dbErr),
+                    error: describeError(dbErr),
                   });
                 });
             }
@@ -674,7 +676,7 @@ const s3Webhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("S3 webhook failed", {
-        error: logSafeError(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to process S3 events" });
     }
@@ -859,7 +861,7 @@ const cdcWebhook = new Elysia().post(
 
           logger.error("CDC webhook dispatch failed", {
             workflowId: workflow.id,
-            error: logSafeError(dispatchErr),
+            error: describeError(dispatchErr),
           });
 
           if (runId) {
@@ -874,7 +876,7 @@ const cdcWebhook = new Elysia().post(
               .catch((dbErr) => {
                 logger.error("Failed to mark run as failed", {
                   runId,
-                  error: logSafeError(dbErr),
+                  error: describeError(dbErr),
                 });
               });
           }
@@ -890,7 +892,7 @@ const cdcWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("CDC webhook failed", {
-        error: logSafeError(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to process CDC event" });
     }
@@ -906,7 +908,9 @@ const cdcWebhook = new Elysia().post(
  * Inbound email webhook handler.
  *
  * Receives inbound email events from Resend and triggers matching
- * workflows with `trigger.type === "email"`.
+ * workflows with `trigger.type === "email"`. The secret is platform-wide, so
+ * it identifies the forwarder, not a workspace: delivery is decided by the
+ * recipient address alone (see `selectEmailWorkflows`).
  *
  * Configure Resend to forward inbound emails to:
  * POST /webhooks/email/:secret
@@ -974,58 +978,32 @@ const emailWebhook = new Elysia().post(
         data: emailData,
       });
 
-      // Find active workflows with email triggers matching this recipient
+      // Every workspace's email-triggered workflows, paused ones included,
+      // since a paused workflow still claims its address. selectEmailWorkflows
+      // keeps only active ones whose trigger names a recipient no other
+      // workspace claims
       const workflows = await db.query.workflowTable.findMany({
-        where: eq(workflowTable.isActive, true),
+        where: hasEmailTrigger,
         columns: {
           id: true,
           organizationId: true,
           definition: true,
           executor: true,
+          isActive: true,
         },
       });
 
-      const matchingWorkflows = workflows.filter((w) => {
-        const def = w.definition as {
-          steps?: Array<{
-            type: string;
-            trigger?: { type: string; config: Record<string, unknown> };
-          }>;
-        };
-        const triggerStep = def?.steps?.find((s) => s.type === "trigger");
-        if (triggerStep?.trigger?.type !== "email") return false;
+      const { matched: matchingWorkflows, contested } = selectEmailWorkflows(
+        workflows,
+        emailData,
+      );
 
-        const config = triggerStep.trigger.config;
-
-        // Match recipient address
-        const address = config.address as string | undefined;
-        if (address && address !== emailData.to) return false;
-
-        // Apply optional sender/subject glob filters
-        const filters = config.filters as
-          | { from?: string; subject?: string }
-          | undefined;
-
-        if (filters?.from) {
-          const fromPattern = filters.from;
-          const fromRegex = new RegExp(
-            `^${fromPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-            "i",
-          );
-          if (!fromRegex.test(emailData.from)) return false;
-        }
-
-        if (filters?.subject) {
-          const subjectPattern = filters.subject;
-          const subjectRegex = new RegExp(
-            `^${subjectPattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
-            "i",
-          );
-          if (!subjectRegex.test(emailData.subject)) return false;
-        }
-
-        return true;
-      });
+      if (contested.length > 0) {
+        logger.warn("Inbound email address claimed by several workspaces", {
+          messageId: emailData.messageId,
+          contestedCount: contested.length,
+        });
+      }
 
       let triggeredCount = 0;
 
@@ -1100,7 +1078,7 @@ const emailWebhook = new Elysia().post(
 
           logger.error("Email webhook dispatch failed", {
             workflowId: workflow.id,
-            error: logSafeError(dispatchErr),
+            error: describeError(dispatchErr),
           });
 
           if (runId) {
@@ -1115,7 +1093,7 @@ const emailWebhook = new Elysia().post(
               .catch((dbErr) => {
                 logger.error("Failed to mark run as failed", {
                   runId,
-                  error: logSafeError(dbErr),
+                  error: describeError(dbErr),
                 });
               });
           }
@@ -1130,7 +1108,7 @@ const emailWebhook = new Elysia().post(
       };
     } catch (err) {
       logger.error("Email webhook failed", {
-        error: logSafeError(err),
+        error: describeError(err),
       });
       return status(500, { error: "Failed to process email event" });
     }

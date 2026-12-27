@@ -1,37 +1,32 @@
 /**
  * IDP (Identity Provider) webhook handler.
  *
- * Receives organization lifecycle events from the IDP (Gatekeeper).
- * Handles cleanup of organization data when organizations are deleted.
+ * Receives organization lifecycle events from the IDP (Gatekeeper) and keeps
+ * Vortex's own copy of memberships (`user_organization`) and per-workflow
+ * grants in line with them. Workspace role tuples in the shared Warden
+ * (`user:<id>#<role>@organization:<id>`) are Gatekeeper's: it grants and
+ * revokes them on every membership change and reconciles them every 15
+ * minutes, so nothing here writes or deletes one. When Vortex wrote them too,
+ * a late, replayed, or out-of-order event rewrote access Gatekeeper had since
+ * changed, for every product reading the shared store.
+ *
+ * A deleted account (`user.deleted`) loses everything Vortex keeps for it
+ * (see `MembershipStore.deleteAccountData`), and is recorded so a token still
+ * valid afterwards cannot create it again
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { eq, sql } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
-import {
-  AUTHZ_API_URL,
-  IDP_WEBHOOK_SECRET,
-  isAuthzEnabled,
-} from "lib/config/env.config";
+import { IDP_WEBHOOK_SECRET, PLATFORM_ORG_ID } from "lib/config/env.config";
 import { dbPool } from "lib/db/db";
 import { userOrganizationTable } from "lib/db/schema";
-import { FEATURE_KEYS } from "lib/entitlements/constants";
-import {
-  checkFeatureEnabled,
-  checkOrganizationLimit,
-} from "lib/entitlements/enforce";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
-import { logSafeError } from "lib/logging/logSafeError";
-import { deleteTuples, writeTuples } from "lib/warden/client";
-import { transferOrganizationOwnership } from "lib/warden/organization";
-import { enqueueTupleOps, supersedeQueuedTuples } from "lib/warden/syncQueue";
+import describeError from "lib/logging/describeError";
 
-import type { MemberRole } from "lib/db/schema/userOrganization.table";
 import type { MembershipStore } from "lib/idp/membershipStore";
-import type { TupleOperation, WardenTuple } from "lib/warden/syncQueue";
 
 /**
  * Best-effort publish to Iggy so IDP webhook events are available
@@ -52,7 +47,7 @@ async function publishEventBestEffort(params: {
   } catch (err) {
     logger.warn("Failed to persist webhook event to Iggy", {
       type: params.type,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
   }
 }
@@ -104,13 +99,57 @@ interface MemberRoleChangedPayload {
   timestamp: string;
 }
 
+interface UserDeletedPayload {
+  eventType: "user.deleted";
+  userId: string;
+  deletedAt?: string;
+  timestamp: string;
+}
+
 type IdpWebhookPayload =
+  | UserDeletedPayload
   | OrganizationCreatedPayload
   | OrganizationDeletedPayload
   | OrganizationUpdatedPayload
   | MemberAddedPayload
   | MemberRemovedPayload
   | MemberRoleChangedPayload;
+
+/** Gatekeeper user ids are UUIDs, as is the column they are stored in */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Workspace ids Gatekeeper issues; anything else is refused before any delete */
+const ORGANIZATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const isUserId = (value: unknown) =>
+  typeof value === "string" && UUID.test(value);
+const isOrganizationId = (value: unknown) =>
+  typeof value === "string" && ORGANIZATION_ID.test(value);
+
+/**
+ * The id a known event is missing or carries malformed, if any. A signed event
+ * without one is refused (400, so it dead-letters) rather than acknowledged
+ * with nothing done
+ */
+const invalidEventId = (body: unknown): "userId" | "organizationId" | null => {
+  const event: Record<string, unknown> =
+    body && typeof body === "object" ? { ...body } : {};
+  switch (event.eventType) {
+    case "user.deleted":
+      return isUserId(event.userId) ? null : "userId";
+    case "organization.created":
+    case "organization.deleted":
+    case "organization.updated":
+      return isOrganizationId(event.organizationId) ? null : "organizationId";
+    case "member.added":
+    case "member.removed":
+    case "member.role_changed":
+      if (!isOrganizationId(event.organizationId)) return "organizationId";
+      return isUserId(event.userId) ? null : "userId";
+    default:
+      return null;
+  }
+};
 
 /**
  * Verify HMAC-SHA256 signature from IDP.
@@ -138,302 +177,198 @@ const verifySignature = (
   }
 };
 
+interface IdpWebhookOptions {
+  /** The secret deliveries are signed with (unset refuses every delivery) */
+  secret?: string;
+  /** Membership store the handlers write through, for tests */
+  store?: MembershipStore;
+  /** The platform workspace, which no event deletes (defaults to PLATFORM_ORG_ID) */
+  platformOrgId?: string;
+}
+
 /**
  * IDP webhook receiver.
- * Receives organization lifecycle events from the identity provider.
+ * Receives organization, membership, and account lifecycle events from the
+ * identity provider.
  */
-const idpWebhook = new Elysia().post(
-  "/idp",
-  async ({ request, headers, set }) => {
-    const signature = headers["x-idp-signature"];
-    const eventType = headers["x-idp-event"];
+export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
+  const deps = options.store ? { store: options.store } : undefined;
 
-    try {
-      const rawBody = await request.text();
+  return new Elysia().post(
+    "/idp",
+    async ({ body: raw, headers, set }) => {
+      const signature = headers["x-idp-signature"];
+      const eventType = headers["x-idp-event"];
 
-      // Fail closed: without a configured secret the caller cannot be
-      // authenticated, so reject rather than process an unverified webhook
-      if (!IDP_WEBHOOK_SECRET) {
-        logger.warn(
-          "IDP_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
-        );
-        set.status = 503;
-        return { error: "Webhook secret not configured" };
+      try {
+        // The signature covers the raw bytes, so the route takes its body as
+        // text (`parse: "text"`): a global hook that reads `body` makes Elysia
+        // parse JSON before this runs, after which `request.text()` fails
+        const rawBody = typeof raw === "string" ? raw : "";
+        const secret =
+          "secret" in options ? options.secret : IDP_WEBHOOK_SECRET;
+
+        // Fail closed: without a configured secret the caller cannot be
+        // authenticated, so reject rather than process an unverified webhook
+        if (!secret) {
+          logger.warn(
+            "IDP_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
+          );
+          set.status = 503;
+          return { error: "Webhook secret not configured" };
+        }
+
+        if (!signature) {
+          set.status = 401;
+          return { error: "Missing signature" };
+        }
+
+        if (!verifySignature(rawBody, signature, secret)) {
+          set.status = 401;
+          return { error: "Invalid signature" };
+        }
+
+        let body: IdpWebhookPayload;
+        try {
+          body = JSON.parse(rawBody) as IdpWebhookPayload;
+        } catch {
+          set.status = 400;
+          return { error: "Invalid body" };
+        }
+
+        const invalidId = invalidEventId(body);
+        if (invalidId) {
+          set.status = 400;
+          return { error: `Invalid ${invalidId}` };
+        }
+
+        const persist = () =>
+          publishEventBestEffort({
+            type: "idp.event",
+            source: "idp",
+            // A deleted workspace's id would bring its event log and topic back
+            organizationId:
+              "organizationId" in body &&
+              body.eventType !== "organization.deleted"
+                ? body.organizationId
+                : "system",
+            subject: body.eventType,
+            data: body as unknown as Record<string, unknown>,
+          });
+
+        // An account's deletion is recorded before anything else, so a slow
+        // event store cannot leave time for its user to be created again
+        if (body.eventType !== "user.deleted") await persist();
+
+        switch (body.eventType) {
+          case "user.deleted":
+            await handleUserDeleted(body, deps);
+            await persist();
+            break;
+          case "organization.created":
+            // Gatekeeper grants the creator; Vortex keeps nothing for a new
+            // workspace until a member signs in
+            break;
+          case "organization.deleted":
+            // The platform workspace holds every product's subscriptions and
+            // schemas, so no event deletes it
+            if (
+              (options.platformOrgId ?? PLATFORM_ORG_ID) === body.organizationId
+            ) {
+              logger.error("Refusing to delete the platform workspace's data", {
+                organizationId: body.organizationId,
+              });
+              set.status = 400;
+              return { error: "Invalid organizationId" };
+            }
+            await handleOrganizationDeleted(body, deps);
+            break;
+          case "organization.updated":
+            await handleOrganizationUpdated(body, deps);
+            break;
+          case "member.added":
+            await handleMemberAdded(body);
+            break;
+          case "member.removed":
+            await handleMemberRemoved(body, deps);
+            break;
+          case "member.role_changed":
+            await handleMemberRoleChanged(body, deps);
+            break;
+          default:
+            logger.warn("Unknown IDP event type", { eventType });
+        }
+
+        set.status = 200;
+        return { received: true };
+      } catch (err) {
+        logger.error("Error processing IDP webhook", {
+          error: describeError(err),
+        });
+        set.status = 500;
+        return { error: "Internal Server Error" };
       }
-
-      if (!signature) {
-        set.status = 401;
-        return { error: "Missing signature" };
-      }
-
-      if (!verifySignature(rawBody, signature, IDP_WEBHOOK_SECRET)) {
-        set.status = 401;
-        return { error: "Invalid signature" };
-      }
-
-      const body = JSON.parse(rawBody) as IdpWebhookPayload;
-
-      await publishEventBestEffort({
-        type: "idp.event",
-        source: "idp",
-        organizationId:
-          "organizationId" in body ? body.organizationId : "system",
-        subject: body.eventType,
-        data: body as unknown as Record<string, unknown>,
-      });
-
-      switch (body.eventType) {
-        case "organization.created":
-          await handleOrganizationCreated(body);
-          break;
-        case "organization.deleted":
-          await handleOrganizationDeleted(body);
-          break;
-        case "organization.updated":
-          await handleOrganizationUpdated(body);
-          break;
-        case "member.added":
-          await handleMemberAdded(body);
-          break;
-        case "member.removed":
-          await handleMemberRemoved(body);
-          break;
-        case "member.role_changed":
-          await handleMemberRoleChanged(body);
-          break;
-        default:
-          logger.warn("Unknown IDP event type", { eventType });
-      }
-
-      set.status = 200;
-      return { received: true };
-    } catch (err) {
-      logger.error("Error processing IDP webhook", {
-        error: logSafeError(err),
-      });
-      set.status = 500;
-      return { error: "Internal Server Error" };
-    }
-  },
-  {
-    headers: t.Object({
-      "x-idp-signature": t.Optional(t.String()),
-      "x-idp-event": t.Optional(t.String()),
-    }),
-  },
-);
-
-/** Every role a user can hold on an organization */
-const ORGANIZATION_ROLES: readonly MemberRole[] = ["owner", "admin", "member"];
-
-/** OpenFGA caps a write transaction at 100 tuples */
-const WARDEN_BATCH_SIZE = 100;
-
-/** An organization-membership tuple, keyed on the Gatekeeper user id */
-const orgTuple = (
-  idpUserId: string,
-  relation: MemberRole,
-  organizationId: string,
-): WardenTuple => ({
-  user: `user:${idpUserId}`,
-  relation,
-  object: `organization:${organizationId}`,
-});
-
-/** Every role tuple the user could hold on the organization, minus `keep` */
-const orgRoleTuples = (
-  idpUserId: string,
-  organizationId: string,
-  keep?: MemberRole,
-): WardenTuple[] =>
-  ORGANIZATION_ROLES.filter((role) => role !== keep).map((role) =>
-    orgTuple(idpUserId, role, organizationId),
+    },
+    {
+      parse: "text",
+      headers: t.Object({
+        "x-idp-signature": t.Optional(t.String()),
+        "x-idp-event": t.Optional(t.String()),
+      }),
+    },
   );
+};
+
+const idpWebhook = createIdpWebhook();
 
 /**
  * Collaborators for the membership handlers. Each defaults to the real
- * implementation; tests inject fakes to drive a handler without a database or
- * Warden.
+ * implementation; tests inject fakes to drive a handler without a database
  */
 export interface IdpWebhookDeps {
   store: MembershipStore;
-  warden: {
-    enabled: boolean;
-    writeTuples: (tuples: WardenTuple[]) => Promise<void>;
-    deleteTuples: (tuples: WardenTuple[]) => Promise<void>;
-    transferOwnership: (
-      organizationId: string,
-      previousOwnerIdpUserId: string,
-      newOwnerIdpUserId: string,
-    ) => Promise<void>;
-  };
-  queue: {
-    enqueue: (
-      operation: TupleOperation,
-      tuples: WardenTuple[],
-      description: string,
-    ) => Promise<void>;
-    supersede: (tuples: WardenTuple[], before: Date) => Promise<void>;
-  };
 }
 
 const defaultDeps = (): IdpWebhookDeps => ({
   store: createMembershipStore(),
-  warden: {
-    enabled: isAuthzEnabled && !!AUTHZ_API_URL,
-    writeTuples: (tuples) => writeTuples(AUTHZ_API_URL as string, tuples),
-    deleteTuples: (tuples) => deleteTuples(AUTHZ_API_URL as string, tuples),
-    transferOwnership: transferOrganizationOwnership,
-  },
-  queue: {
-    enqueue: (operation, tuples, description) =>
-      enqueueTupleOps(operation, tuples, description),
-    supersede: (tuples, before) => supersedeQueuedTuples(tuples, { before }),
-  },
 });
 
 /**
- * Queue a failed tuple op for background retry instead of dropping it
+ * Handle user deleted event.
+ * Deletes what Vortex keeps for the account itself, never a workspace's data
+ * (see `MembershipStore.deleteAccountData`). Gatekeeper redelivers the event, and a
+ * second delivery finds no account and changes nothing
  */
-async function enqueueRetry(
-  deps: IdpWebhookDeps,
-  operation: TupleOperation,
-  tuples: WardenTuple[],
-  description: string,
-): Promise<void> {
-  try {
-    await deps.queue.enqueue(operation, tuples, description);
-  } catch (enqueueErr) {
-    logger.error(`Failed to enqueue Warden sync retry: ${description}`, {
-      error: logSafeError(enqueueErr),
-    });
-  }
-}
-
-/**
- * Apply a Warden tuple op now. On failure it is queued for background retry;
- * on success, retries queued for the same tuples before it started are
- * superseded, so the poller never replays a stale intent over this one
- */
-async function syncWardenBestEffort(
-  deps: IdpWebhookDeps,
-  operation: TupleOperation,
-  tuples: WardenTuple[],
-  description: string,
-): Promise<void> {
-  if (!deps.warden.enabled) return;
-
-  for (let i = 0; i < tuples.length; i += WARDEN_BATCH_SIZE) {
-    const batch = tuples.slice(i, i + WARDEN_BATCH_SIZE);
-    const startedAt = new Date();
-
-    try {
-      await (operation === "write"
-        ? deps.warden.writeTuples(batch)
-        : deps.warden.deleteTuples(batch));
-    } catch (err) {
-      logger.warn(
-        `Warden tuple sync failed, enqueuing for retry: ${description}`,
-        { error: err instanceof Error ? err.message : String(err) },
-      );
-      await enqueueRetry(deps, operation, batch, description);
-      continue;
-    }
-
-    try {
-      await deps.queue.supersede(batch, startedAt);
-    } catch (err) {
-      logger.warn(`Failed to supersede queued Warden retries: ${description}`, {
-        error: logSafeError(err),
-      });
-    }
-  }
-}
-
-/**
- * Atomically move the single `owner` tuple from the previous owner to the new
- * owner via {@link transferOrganizationOwnership} (write new, then delete old).
- *
- * On failure the two constituent tuple ops are enqueued for background retry so
- * a transient Warden outage is not silently dropped. The redundant write on the
- * retry path is idempotent.
- */
-async function syncOwnershipTransferBestEffort(
-  deps: IdpWebhookDeps,
-  organizationId: string,
-  previousOwnerIdpUserId: string,
-  newOwnerIdpUserId: string,
-): Promise<void> {
-  if (!deps.warden.enabled) return;
-
-  const newOwner = orgTuple(newOwnerIdpUserId, "owner", organizationId);
-  const previousOwner = orgTuple(
-    previousOwnerIdpUserId,
-    "owner",
-    organizationId,
-  );
-  const startedAt = new Date();
-
-  try {
-    await deps.warden.transferOwnership(
-      organizationId,
-      previousOwnerIdpUserId,
-      newOwnerIdpUserId,
-    );
-  } catch (err) {
-    logger.warn("Warden ownership transfer failed, enqueuing for retry", {
-      organizationId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-
-    await enqueueRetry(
-      deps,
-      "write",
-      [newOwner],
-      `transfer ownership (write new owner) org=${organizationId} user=${newOwnerIdpUserId}`,
-    );
-    await enqueueRetry(
-      deps,
-      "delete",
-      [previousOwner],
-      `transfer ownership (delete old owner) org=${organizationId} user=${previousOwnerIdpUserId}`,
-    );
-    return;
-  }
-
-  try {
-    await deps.queue.supersede([newOwner, previousOwner], startedAt);
-  } catch (err) {
-    logger.warn("Failed to supersede queued Warden retries after transfer", {
-      organizationId,
-      error: logSafeError(err),
-    });
-  }
-}
-
-/**
- * Handle organization created event.
- * Grants the creator the owner role in Warden
- */
-async function handleOrganizationCreated(
-  payload: OrganizationCreatedPayload,
+export async function handleUserDeleted(
+  payload: UserDeletedPayload,
   deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
-  const { organizationId, creatorUserId } = payload;
+  const { userId: idpUserId } = payload;
 
-  await syncWardenBestEffort(
-    deps,
-    "write",
-    [orgTuple(creatorUserId, "owner", organizationId)],
-    `grant org creation org=${organizationId} user=${creatorUserId}`,
-  );
+  try {
+    const deleted = await deps.store.deleteAccountData(idpUserId);
+
+    logger.info(
+      deleted
+        ? "Deleted the account's Vortex data"
+        : "No Vortex data kept for the deleted account",
+    );
+  } catch (err) {
+    logger.error("Failed to delete the account's Vortex data", {
+      error: describeError(err),
+    });
+    throw err;
+  }
 }
 
 /**
  * Handle organization deleted event.
- * Cleans up all organization-related data and revokes every role tuple its
- * members could hold, keyed on the Gatekeeper user id Warden tuples use (the
- * local membership uuid never matches a Warden subject).
+ * Cleans up everything Vortex keeps for the organization. Its members' role
+ * tuples are Gatekeeper's to revoke (see the module doc). This is the only
+ * path that deletes a workspace's data, a personal workspace's included
+ * (Gatekeeper sends this event for it when its owner deletes their account).
+ * Deletes only, so a redelivery, or the owner's `user.deleted` landing before
+ * or after it, changes nothing more
  */
 export async function handleOrganizationDeleted(
   payload: OrganizationDeletedPayload,
@@ -442,23 +377,11 @@ export async function handleOrganizationDeleted(
   const { organizationId } = payload;
 
   try {
-    // Read the members before their rows go so their tuples can be revoked
-    const memberIdpUserIds = await deps.store.listMemberIdpIds(organizationId);
-
     await deps.store.deleteOrganizationData(organizationId);
-
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      memberIdpUserIds.flatMap((idpUserId) =>
-        orgRoleTuples(idpUserId, organizationId),
-      ),
-      `revoke org access org=${organizationId} members=${memberIdpUserIds.length}`,
-    );
   } catch (err) {
     logger.error("Failed to clean up organization data", {
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -469,28 +392,29 @@ export async function handleOrganizationDeleted(
  * Reconciles the cached org identity (name, slug) on every membership row for
  * the org. Gatekeeper owns org identity and these are snapshots, so a rename
  * would otherwise leave them stale (slug was only ever stub-filled with the org
- * id and name left null until this event).
+ * id and name left null until this event). A rename confirms no membership, so
+ * when each was last confirmed (`syncedAt`) is left as it is
  */
-async function handleOrganizationUpdated(
+export async function handleOrganizationUpdated(
   payload: OrganizationUpdatedPayload,
+  deps: IdpWebhookDeps = defaultDeps(),
 ): Promise<void> {
   const { organizationId, name, slug } = payload;
 
   try {
-    const result = await dbPool
-      .update(userOrganizationTable)
-      .set({ name, slug, syncedAt: new Date().toISOString() })
-      .where(eq(userOrganizationTable.organizationId, organizationId))
-      .returning({ userId: userOrganizationTable.userId });
+    const rows = await deps.store.renameOrganization(organizationId, {
+      name,
+      slug,
+    });
 
     logger.info("Reconciled cached org identity from IDP", {
       organizationId,
-      rows: result.length,
+      rows,
     });
   } catch (err) {
     logger.error("Failed to reconcile cached org identity", {
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -524,37 +448,6 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
       return;
     }
 
-    // Gate SSO-originated member additions behind entitlement
-    const ssoEnabled = await checkFeatureEnabled(
-      organizationId,
-      FEATURE_KEYS.SSO_ENABLED,
-    );
-    if (!ssoEnabled) {
-      logger.warn("SSO login attempted for org without SSO entitlement", {
-        organizationId,
-      });
-    }
-
-    // Enforce MAX_USERS entitlement
-    const [{ count: memberCount }] = await dbPool
-      .select({ count: sql<number>`count(*)::int` })
-      .from(userOrganizationTable)
-      .where(eq(userOrganizationTable.organizationId, organizationId));
-    const withinLimit = await checkOrganizationLimit(
-      organizationId,
-      FEATURE_KEYS.MAX_USERS,
-      memberCount,
-    );
-    if (!withinLimit) {
-      logger.warn("Organization has exceeded MAX_USERS entitlement limit", {
-        organizationId,
-        currentCount: memberCount,
-      });
-      throw new Error(
-        `Member limit reached for organization ${organizationId} (${memberCount} members). Upgrade plan to add more members.`,
-      );
-    }
-
     await dbPool
       .insert(userOrganizationTable)
       .values({
@@ -573,30 +466,38 @@ async function handleMemberAdded(payload: MemberAddedPayload): Promise<void> {
           syncedAt: new Date().toISOString(),
         },
       });
-
-    await syncWardenBestEffort(
-      defaultDeps(),
-      "write",
-      [orgTuple(idpUserId, role, organizationId)],
-      `grant role org=${organizationId} user=${idpUserId} role=${role}`,
-    );
   } catch (err) {
     logger.error("Failed to add member to organization", {
       idpUserId,
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
     throw err;
   }
 }
 
 /**
+ * When an event happened, from its `timestamp` (the CloudEvent time), or
+ * undefined when it carries none that parses
+ */
+const eventTime = (timestamp: unknown): Date | undefined => {
+  if (typeof timestamp !== "string" || !timestamp) return undefined;
+  const at = new Date(timestamp);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+};
+
+/**
  * Handle member removed event.
  * Removes the membership in that organization only (the user keeps their other
- * memberships), with their per-workflow grants there, and revokes every role
- * tuple they could hold on it, whatever role vortex last mirrored. The revoke
- * keys on the Gatekeeper user id from the payload, so it runs even when vortex
- * never mirrored the user.
+ * memberships), with their per-workflow grants there. Their role tuples are
+ * Gatekeeper's to revoke (see the module doc).
+ *
+ * A removal older than the membership vortex holds changes nothing: a
+ * membership synced after the event (the user signed in, or rejoined and was
+ * synced, since) was re-confirmed by Gatekeeper after the removal, so a late
+ * or redelivered event must not undo it. The event's `timestamp` is when the
+ * membership ended (Gatekeeper's `removedAt`), not when it was delivered. An
+ * event without a usable timestamp removes whatever is there.
  */
 export async function handleMemberRemoved(
   payload: MemberRemovedPayload,
@@ -607,25 +508,30 @@ export async function handleMemberRemoved(
   try {
     const vortexUserId = await deps.store.findUserIdByIdpId(idpUserId);
 
-    if (vortexUserId) {
-      await deps.store.removeMembership(vortexUserId, organizationId);
-    } else {
-      logger.warn("User not found in Vortex, revoking Warden tuples only", {
+    if (!vortexUserId) {
+      logger.info("User not found in Vortex, nothing to remove", {
         idpUserId,
       });
+      return;
     }
 
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      orgRoleTuples(idpUserId, organizationId),
-      `revoke roles org=${organizationId} user=${idpUserId}`,
+    const outcome = await deps.store.removeMembership(
+      vortexUserId,
+      organizationId,
+      { syncedBefore: eventTime(payload.timestamp) },
     );
+
+    if (outcome === "kept-newer") {
+      logger.info(
+        "Membership re-confirmed after the removal event, keeping it",
+        { idpUserId, organizationId, eventTimestamp: payload.timestamp },
+      );
+    }
   } catch (err) {
     logger.error("Failed to remove member from organization", {
       idpUserId,
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
     throw err;
   }
@@ -635,8 +541,16 @@ export async function handleMemberRemoved(
  * Handle member role changed event.
  * Updates the role in that organization only: the event names one
  * organization, and the user's role in their other organizations is unrelated.
- * Revokes every other role tuple the user could hold on it, then grants the new
- * role (or moves the single owner tuple on a transfer).
+ * The role tuples are Gatekeeper's (see the module doc).
+ *
+ * A promotion to owner changes only that member: a workspace can have several
+ * owners (a collaborator made a co-owner keeps the workspace's own owner), and
+ * Gatekeeper announces any demotion as its own role change, so nothing here
+ * takes the owner role from anyone else.
+ *
+ * Events apply in the order they happened: the membership is stamped with the
+ * event's time, and an event older than the membership vortex holds (a later
+ * role change, or a sign-in, already synced it) changes nothing.
  */
 export async function handleMemberRoleChanged(
   payload: MemberRoleChangedPayload,
@@ -657,47 +571,25 @@ export async function handleMemberRoleChanged(
       return;
     }
 
-    await deps.store.setRole(vortexUserId, organizationId, newRole);
-
-    await syncWardenBestEffort(
-      deps,
-      "delete",
-      orgRoleTuples(idpUserId, organizationId, newRole),
-      `revoke other roles org=${organizationId} user=${idpUserId} role=${newRole}`,
+    const outcome = await deps.store.setRole(
+      vortexUserId,
+      organizationId,
+      newRole,
+      { at: eventTime(payload.timestamp) },
     );
 
-    // A role change to `owner` is an ownership-transfer signal. An org has
-    // exactly one `owner` tuple, so rather than a plain grant we atomically move
-    // it off the previous owner. The previous owner's local role is corrected by
-    // the separate role_changed webhook Gatekeeper emits for their demotion.
-    if (newRole === "owner") {
-      const previousOwnerIdpUserId = await deps.store.findOtherOwnerIdpId(
-        organizationId,
+    if (outcome === "kept-newer") {
+      logger.info("Membership synced after the role change event, keeping it", {
         idpUserId,
-      );
-
-      if (previousOwnerIdpUserId) {
-        await syncOwnershipTransferBestEffort(
-          deps,
-          organizationId,
-          previousOwnerIdpUserId,
-          idpUserId,
-        );
-        return;
-      }
+        organizationId,
+        eventTimestamp: payload.timestamp,
+      });
     }
-
-    await syncWardenBestEffort(
-      deps,
-      "write",
-      [orgTuple(idpUserId, newRole, organizationId)],
-      `grant new role org=${organizationId} user=${idpUserId} role=${newRole}`,
-    );
   } catch (err) {
     logger.error("Failed to update member role in organization", {
       idpUserId,
       organizationId,
-      error: logSafeError(err),
+      error: describeError(err),
     });
     throw err;
   }

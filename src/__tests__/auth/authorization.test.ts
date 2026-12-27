@@ -58,12 +58,11 @@ describe("API key idpUserId propagation", () => {
   });
 });
 
-describe("user seat enforcement", () => {
-  it("IDP webhooks should hard-enforce MAX_USERS limit", async () => {
+describe("member sync", () => {
+  it("IDP webhooks never cap workspace members (no plan has a member limit)", async () => {
     const source = await Bun.file("src/lib/idp/webhooks.ts").text();
-    // Should throw when over limit, not just warn
-    expect(source).toContain("Member limit reached");
-    expect(source).toContain("throw new Error");
+    expect(source).not.toContain("MAX_USERS");
+    expect(source).not.toContain("Member limit reached");
   });
 });
 

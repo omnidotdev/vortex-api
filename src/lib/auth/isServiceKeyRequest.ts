@@ -1,4 +1,4 @@
-import secretsMatch from "lib/crypto/secretsMatch";
+import isInternalApiSecret from "lib/auth/isInternalApiSecret";
 
 /**
  * Whether an Authorization header carries the internal service key, the
@@ -13,19 +13,25 @@ import secretsMatch from "lib/crypto/secretsMatch";
  * behalf of any org), so the IP limit adds no protection for it. Tenant keys and
  * sessions are not service keys and stay limited by IP
  * @param authHeader - Authorization header value, with or without `Bearer `
- * @param serviceKey - The configured internal service key
+ * @param serviceKeys - The accepted internal service key, or keys while one is
+ * rotated out
  */
 const isServiceKeyRequest = (
   authHeader: string | null | undefined,
-  serviceKey: string | undefined,
+  serviceKeys: string | undefined | ReadonlyArray<string | undefined>,
 ): boolean => {
-  if (!authHeader || !serviceKey) return false;
+  if (!authHeader) return false;
 
   const key = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7)
     : authHeader;
 
-  return secretsMatch(key, serviceKey);
+  return isInternalApiSecret(
+    key,
+    typeof serviceKeys === "string" || serviceKeys === undefined
+      ? [serviceKeys]
+      : serviceKeys,
+  );
 };
 
 export default isServiceKeyRequest;

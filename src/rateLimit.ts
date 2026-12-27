@@ -1,13 +1,22 @@
-import { rateLimit } from "elysia-rate-limit";
+import { clientIpKey } from "@omnidotdev/providers";
 
 import isServiceKeyRequest from "lib/auth/isServiceKeyRequest";
 import {
   EMAIL_SUPPRESSION_LOOKUP_KEY,
   INTERNAL_API_SECRET,
+  INTERNAL_API_SECRET_PREVIOUS,
 } from "lib/config/env.config";
+import { refundingRateLimit } from "lib/rateLimit/refundingRateLimit";
 import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
 import type { Options } from "elysia-rate-limit";
+
+/**
+ * Reverse proxies in front of Vortex that append to `x-forwarded-for`:
+ * api.vortex.omni.dev resolves straight to the Fractal ingress, which records
+ * the client
+ */
+const TRUSTED_PROXY_HOPS = 1;
 
 /**
  * Whether a request is an entitlement delivery from Aether. The worker sends
@@ -33,7 +42,10 @@ const isRateLimitExempt = (req: Request): boolean => {
     url.pathname === "/health" ||
     url.pathname === "/ready" ||
     isEntitlementsWebhookRequest(req.method, url.pathname) ||
-    isServiceKeyRequest(authorization, INTERNAL_API_SECRET) ||
+    isServiceKeyRequest(authorization, [
+      INTERNAL_API_SECRET,
+      INTERNAL_API_SECRET_PREVIOUS,
+    ]) ||
     isSuppressionLookupRequest(
       url.pathname,
       authorization,
@@ -47,15 +59,23 @@ const isRateLimitExempt = (req: Request): boolean => {
  * (see isRateLimitExempt)
  * @param overrides - Option overrides, for tests
  */
-export const createRateLimit = (overrides: Partial<Options> = {}) =>
-  rateLimit({
+export const createRateLimit = (
+  overrides: Partial<Pick<Options, "duration" | "max">> = {},
+) =>
+  refundingRateLimit({
     max: 100,
     duration: 60_000,
-    generator: (req) =>
-      req.headers.get("cf-connecting-ip") ??
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      req.headers.get("x-real-ip") ??
-      "unknown",
+    // The client address the ingress recorded: only the entry it appended to
+    // `x-forwarded-for` is read, never client-written entries, `x-real-ip` or
+    // `cf-connecting-ip` (api.vortex.omni.dev is not behind Cloudflare, so a
+    // client can send that header itself). A request with no forwarded entry
+    // (cluster-internal) keys on its socket address
+    generator: (req, server) =>
+      clientIpKey({
+        headers: req.headers,
+        socketIp: server?.requestIP(req)?.address,
+        trustedProxyHops: TRUSTED_PROXY_HOPS,
+      }),
     skip: isRateLimitExempt,
     ...overrides,
   });

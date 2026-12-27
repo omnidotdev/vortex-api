@@ -11,6 +11,7 @@ import {
   BILLING_SERVICE_API_KEY,
 } from "lib/config/env.config";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 const APP_ID = "vortex";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -67,7 +68,7 @@ async function aetherFetch<T>(
   } catch (err) {
     logger.warn("Failed to reach Aether usage API", {
       path,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err),
     });
     return null;
   }

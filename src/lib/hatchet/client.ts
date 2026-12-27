@@ -8,6 +8,7 @@
 
 import { INTERNAL_API_SECRET, WORKER_URL } from "lib/config/env.config";
 import logger from "lib/logger";
+import knownError from "lib/logging/knownError";
 
 /**
  * Push an event to Hatchet via the worker's HTTP relay.
@@ -31,7 +32,11 @@ export async function pushEvent(
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`Hatchet push-event failed (${res.status}): ${body}`);
+    throw knownError(
+      "HatchetRefused",
+      `Hatchet push-event failed (${res.status}): ${body}`,
+      res.status,
+    );
   }
 
   logger.info("Event pushed via worker relay", { key });
