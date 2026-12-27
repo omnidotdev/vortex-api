@@ -150,6 +150,14 @@ const ARBOR_IDP_WEBHOOK_SECRET = process.env.ARBOR_IDP_WEBHOOK_SECRET;
 // The secret must equal runa-api's IDP_WEBHOOK_SECRET; seeded only when both
 // are set
 const RUNA_IDP_WEBHOOK_SECRET = process.env.RUNA_IDP_WEBHOOK_SECRET;
+// Workspace and account deletions to backfeed-api and synapse-api (Runa's use
+// the secret above): Vortex delivers gatekeeper.organization.deleted and
+// gatekeeper.user.deleted to their /webhooks/idp (at BACKFEED_API_URL and
+// SYNAPSE_API_URL, declared above). Each secret must equal the receiver's
+// AUTH_WEBHOOK_SECRET; a missing subscription is created only when both are set
+// and an existing one is never changed
+const BACKFEED_IDP_WEBHOOK_SECRET = process.env.BACKFEED_IDP_WEBHOOK_SECRET;
+const SYNAPSE_IDP_WEBHOOK_SECRET = process.env.SYNAPSE_IDP_WEBHOOK_SECRET;
 // Fractal workspace teardown: Vortex delivers gatekeeper.organization.deleted
 // to fractal-api's /webhooks/idp, which deletes the workspace's projects, and
 // gatekeeper.organization.updated, which moves a renamed workspace's projects to
@@ -495,6 +503,7 @@ export {
   AUTH_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
+  BACKFEED_IDP_WEBHOOK_SECRET,
   // Beacon account-deletion delivery
   BEACON_API_URL,
   BEACON_GATEWAY_URL,
@@ -633,6 +642,7 @@ export {
   SYNAPSE_API_URL,
   SYNAPSE_BILLING_WEBHOOK_SECRET,
   SYNAPSE_GATEWAY_URL,
+  SYNAPSE_IDP_WEBHOOK_SECRET,
   // Temporal workflow engine
   TEMPORAL_ADDRESS,
   TEMPORAL_NAMESPACE,

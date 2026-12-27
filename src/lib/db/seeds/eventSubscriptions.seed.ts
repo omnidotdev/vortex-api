@@ -10,6 +10,7 @@ import {
   AURA_IDP_WEBHOOK_SECRET,
   BACKFEED_API_URL,
   BACKFEED_BILLING_WEBHOOK_SECRET,
+  BACKFEED_IDP_WEBHOOK_SECRET,
   BEACON_API_URL,
   BEACON_GATEWAY_URL,
   BEACON_IDP_WEBHOOK_SECRET,
@@ -83,6 +84,7 @@ import {
   SYNAPSE_API_URL,
   SYNAPSE_BILLING_WEBHOOK_SECRET,
   SYNAPSE_GATEWAY_URL,
+  SYNAPSE_IDP_WEBHOOK_SECRET,
   TRELLIS_API_URL,
   TRELLIS_BILLING_WEBHOOK_SECRET,
   TRELLIS_IDP_WEBHOOK_SECRET,
@@ -830,8 +832,8 @@ export const AETHER_ENTITLEMENT_TRANSFORM = [
 
 /**
  * JSONata transform: Gatekeeper organization.deleted envelope to the flat shape
- * Bifrost's and Arbor's /webhooks/idp dispatch on (`eventType`,
- * `organizationId`). `deletedAt` is the event time: Gatekeeper's event carries
+ * Bifrost's, Arbor's, Runa's, Backfeed's and Synapse's /webhooks/idp dispatch
+ * on (`eventType`, `organizationId`). `deletedAt` is the event time: Gatekeeper's event carries
  * none, and Arbor stamps it on the deleted workspace, failing a delivery
  * without one
  */
@@ -1976,6 +1978,87 @@ export const workspaceDeletionSubscriptions = (
     },
   );
 
+/** A product whose identity-deletion rows were first registered by hand */
+export interface IdentityDeletionReceiver {
+  /** Product id, the prefix of its rows' names */
+  product: string;
+  /** Public API URL */
+  apiUrl?: string;
+  /** The receiver's own identity webhook secret */
+  secret?: string;
+  /** What the product does when a workspace is deleted */
+  purpose: string;
+  /** What the product does when an account is deleted */
+  accountPurpose: string;
+}
+
+/**
+ * Products whose workspace and account deletion rows were registered by hand
+ * (scripts/seedSubscriptions.ts), so only the database held them. Runa's
+ * secret is runa-api's IDP_WEBHOOK_SECRET; Backfeed's and Synapse's are their
+ * AUTH_WEBHOOK_SECRET
+ */
+export const identityDeletionReceivers = (): IdentityDeletionReceiver[] => [
+  {
+    product: "runa",
+    apiUrl: RUNA_API_URL,
+    secret: RUNA_IDP_WEBHOOK_SECRET,
+    purpose:
+      "revoke the workspace's API tokens and delete everything it keeps for the workspace",
+    accountPurpose: "revoke the account's API tokens and delete its user",
+  },
+  {
+    product: "backfeed",
+    apiUrl: BACKFEED_API_URL,
+    secret: BACKFEED_IDP_WEBHOOK_SECRET,
+    purpose: "delete the workspace's projects and status templates",
+    accountPurpose: "delete the account's user",
+  },
+  {
+    product: "synapse",
+    apiUrl: SYNAPSE_API_URL,
+    secret: SYNAPSE_IDP_WEBHOOK_SECRET,
+    purpose:
+      "revoke and delete the workspace's API keys, with their usage and its workspaces",
+    accountPurpose:
+      "revoke the account's API keys and erase its personal data and provider keys",
+  },
+];
+
+/**
+ * `<product>-idp-org-deleted` and `<product>-idp-user-deleted` for each
+ * receiver whose URL and secret are set, warning for the rest. The names are
+ * the hand-registered ones, so {@link createMissingSubscription} recognizes the
+ * rows that already exist
+ */
+export const identityDeletionSubscriptions = (
+  receivers: IdentityDeletionReceiver[] = identityDeletionReceivers(),
+  warn: (message: string) => void = console.warn,
+) =>
+  receivers.flatMap(({ product, apiUrl, secret, purpose, accountPurpose }) => {
+    if (!apiUrl || !secret) {
+      const name = product.toUpperCase();
+      warn(
+        `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, a missing ${product} workspace-deletion or account-deletion subscription is not created`,
+      );
+      return [];
+    }
+    return idpSubscriptions({
+      product,
+      apiUrl: apiUrl.replace(/\/+$/, ""),
+      secret,
+      events: [
+        {
+          type: "gatekeeper.organization.deleted",
+          name: `${product}-idp-org-deleted`,
+          transform: ORG_DELETED_TRANSFORM,
+          purpose,
+        },
+        { type: "gatekeeper.user.deleted", purpose: accountPurpose },
+      ],
+    });
+  });
+
 /**
  * JSONata transform: a Mantle CloudEvent envelope to the `{ event, data }` body
  * MyFi's /api/webhooks/mantle dispatches on (`event` is the full CloudEvent
@@ -2592,6 +2675,40 @@ export const upsertSeededSubscription = async (
 };
 
 /**
+ * Create a subscription for an organization only when it has no row of that
+ * name. Unlike {@link upsertSeededSubscription}, an existing row is left
+ * exactly as it is (target, secret, transform and whether it is enabled), so a
+ * live hand-registered row keeps delivering unchanged and one an operator
+ * turned off stays off. It also means a rotated secret or a new URL does not
+ * reach an existing row from here
+ * @returns Whether a row was created
+ */
+export const createMissingSubscription = async (
+  // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
+  db: any,
+  organizationId: string,
+  subscription: ReturnType<typeof identityDeletionSubscriptions>[number],
+): Promise<boolean> => {
+  const created = await db
+    .insert(eventSubscriptionTable)
+    .values({
+      ...subscription,
+      ...targetColumns(subscription.targetUrl),
+      organizationId,
+      enabled: true,
+    })
+    .onConflictDoNothing({
+      target: [
+        eventSubscriptionTable.organizationId,
+        eventSubscriptionTable.name,
+      ],
+    })
+    .returning({ id: eventSubscriptionTable.id });
+
+  return created.length > 0;
+};
+
+/**
  * Subscriptions this seed deletes at boot: ones registered by hand (or by
  * scripts/seedSubscriptions.ts) that are replaced or no longer needed, so
  * retiring one is a reviewed change here rather than a manual DB edit.
@@ -2609,14 +2726,26 @@ export const RETIRED_SUBSCRIPTIONS: readonly string[] = [
 
 /**
  * Seed system event subscriptions for the platform organization.
+ * @param db - Database client.
+ * @param organizationId - Platform organization that owns the rows.
+ * @param identityReceivers - Products whose missing deletion rows are created.
  */
-// biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
-async function seedEventSubscriptions(db: any, organizationId: string) {
+async function seedEventSubscriptions(
+  // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
+  db: any,
+  organizationId: string,
+  identityReceivers: IdentityDeletionReceiver[] = identityDeletionReceivers(),
+) {
   let seeded = 0;
 
   for (const subscription of buildSubscriptions()) {
     await upsertSeededSubscription(db, organizationId, subscription);
     seeded++;
+  }
+
+  for (const subscription of identityDeletionSubscriptions(identityReceivers)) {
+    if (await createMissingSubscription(db, organizationId, subscription))
+      seeded++;
   }
 
   const entitlements = await seedEntitlementSubscriptions(db, organizationId);
