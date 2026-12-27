@@ -4,8 +4,8 @@
  * and an opaque token must come from Vortex's own client. `log` mode (the
  * default) accepts a token refused only by that policy (an ID token too, as
  * before) and warns; `enforce` refuses it. Forged tokens and userinfo
- * refusals are refused in both modes, and a userinfo outage keeps the
- * signed-out path
+ * refusals are refused in both modes. In a userinfo outage GraphQL answers
+ * that the session cannot be confirmed, never that the caller is signed out
  */
 
 import {
@@ -315,11 +315,13 @@ describe("access token policy", () => {
     expect(await rest(token)).toBe("org-a");
   });
 
-  test("signs out a token userinfo cannot check and never verified", async () => {
+  test("never accepts a token userinfo cannot check, nor signs GraphQL out", async () => {
     const { graphql, rest } = setup("enforce", "down");
     const token = await accessToken(VORTEX);
 
-    expect(await graphql(token)).toBeNull();
+    await expect(graphql(token)).rejects.toMatchObject({
+      extensions: { code: "SERVICE_UNAVAILABLE" },
+    });
     expect(await rest(token)).toBeNull();
   });
 

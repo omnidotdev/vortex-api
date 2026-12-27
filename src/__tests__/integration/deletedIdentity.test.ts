@@ -19,6 +19,7 @@ import {
 } from "bun:test";
 import { createHmac, randomUUID } from "node:crypto";
 
+import { ACCESS_TOKEN_ERROR, AuthenticationError } from "@omnidotdev/providers";
 import {
   deletedIdentityContractMismatches,
   deletedIdentityHash,
@@ -26,10 +27,14 @@ import {
 import { eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
+import { createSchema, createYoga } from "graphql-yoga";
 import { Pool } from "pg";
 
 import * as schema from "lib/db/schema";
-import { createResolveUser } from "lib/graphql/plugins/authentication.plugin";
+import {
+  createAuthenticationPlugin,
+  createResolveUser,
+} from "lib/graphql/plugins/authentication.plugin";
 import { createMembershipStore } from "lib/idp/membershipStore";
 import logger from "lib/logger";
 
@@ -87,14 +92,65 @@ const newIdentity = () => {
 
 const emailOf = (identity: string) => `${identity}@example.test`;
 
-/** The faked token check: a token is `<subject>|<email>`, always valid */
-const resolveUser = createResolveUser(async (token) => {
+/** The faked token check: a token is `<subject>|<email>`, or `refused` */
+const resolveUserFn = createResolveUser(async (token) => {
+  if (token === "refused")
+    throw new AuthenticationError(
+      "Userinfo refused the token (401)",
+      ACCESS_TOKEN_ERROR.userinfoRejected,
+    );
+
   const [sub, email] = token.split("|");
   return {
     claims: { sub: sub as string, email, name: "Test Person" },
     checkedAt: Date.now(),
   };
-}) as unknown as (ctx: unknown) => Promise<{ id: string } | null>;
+});
+const resolveUser = resolveUserFn as unknown as (
+  ctx: unknown,
+) => Promise<{ id: string } | null>;
+
+/** The real authentication plugins in front of a one-field schema */
+const yoga = createYoga({
+  schema: createSchema({
+    typeDefs: "type Query { ok: Boolean }",
+    resolvers: { Query: { ok: () => true } },
+  }),
+  plugins: createAuthenticationPlugin(resolveUserFn),
+  context: () => ({ db }),
+  logging: false,
+});
+
+/** What a GraphQL request with this bearer token answers */
+const request = async (token: string) => {
+  const response = await yoga.fetch("http://vortex.test/graphql", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ query: "{ ok }" }),
+  });
+  const body = (await response.json()) as {
+    data?: { ok: boolean } | null;
+    errors?: { message: string; extensions?: { code?: string } }[];
+  };
+
+  return {
+    status: response.status,
+    ok: body.data?.ok,
+    code: body.errors?.[0]?.extensions?.code,
+    message: body.errors?.[0]?.message,
+  };
+};
+
+const SIGNED_OUT = { ok: undefined, code: "UNAUTHENTICATED" };
+const UNAVAILABLE = {
+  status: 503,
+  ok: undefined,
+  code: "SERVICE_UNAVAILABLE",
+  message: "We couldn't confirm your session. Try again in a moment.",
+};
 
 /** Sign in; the local user id, or null when refused */
 const signIn = async (identity: string, email = emailOf(identity)) =>
@@ -232,6 +288,50 @@ describe.skipIf(!databaseAvailable)("deleted accounts", () => {
     expect((await usersOf(identity)).map((row) => row.email)).toEqual([email]);
   });
 
+  test("a failed lookup is an outage, not a sign-out, for a new and an existing user", async () => {
+    const [existing, fresh, gone] = [
+      newIdentity(),
+      newIdentity(),
+      newIdentity(),
+    ];
+    await signIn(existing);
+    await deleteAccount(gone);
+    const tokenOf = (identity: string) => `${identity}|${emailOf(identity)}`;
+
+    const error = spyOn(logger, "error").mockImplementation(() => {});
+    try {
+      await db.execute(
+        sql`alter table deleted_identity rename to deleted_identity_away`,
+      );
+      try {
+        expect(await request(tokenOf(fresh))).toEqual(UNAVAILABLE);
+        // An existing user's lookup does not read the record
+        expect(await request(tokenOf(existing))).toMatchObject({ ok: true });
+      } finally {
+        await db.execute(
+          sql`alter table deleted_identity_away rename to deleted_identity`,
+        );
+      }
+
+      await db.execute(sql`alter table "user" rename to user_away`);
+      try {
+        expect(await request(tokenOf(fresh))).toEqual(UNAVAILABLE);
+        expect(await request(tokenOf(existing))).toEqual(UNAVAILABLE);
+      } finally {
+        await db.execute(sql`alter table user_away rename to "user"`);
+      }
+      expect(JSON.stringify(error.mock.calls)).not.toContain(existing);
+
+      // Back up, everyone is who they were
+      expect(await request(tokenOf(existing))).toMatchObject({ ok: true });
+      expect(await request(tokenOf(fresh))).toMatchObject({ ok: true });
+      expect(await request(tokenOf(gone))).toMatchObject(SIGNED_OUT);
+      expect(await request("refused")).toMatchObject(SIGNED_OUT);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   test("an address another account holds is refused, without its details in the log", async () => {
     const holder = newIdentity();
     const identity = newIdentity();
@@ -239,7 +339,9 @@ describe.skipIf(!databaseAvailable)("deleted accounts", () => {
 
     const error = spyOn(logger, "error");
     try {
-      expect(await signIn(identity, emailOf(holder))).toBeNull();
+      await expect(signIn(identity, emailOf(holder))).rejects.toMatchObject({
+        extensions: { code: "SERVICE_UNAVAILABLE" },
+      });
       expect(error).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(error.mock.calls)).not.toContain(holder);
     } finally {
