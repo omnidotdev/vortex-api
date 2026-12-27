@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  ERASURE_RETRY_POLICY,
-  consentSourcesSubscriptions,
-} from "lib/db/seeds/eventSubscriptions.seed";
+import { consentSourcesSubscriptions } from "lib/db/seeds/eventSubscriptions.seed";
 import { matchGlobPattern } from "lib/graphql/plugins/publishEvent.plugin";
 
 /**
@@ -58,15 +55,15 @@ describe("omni-api consent source subscriptions", () => {
     expect(matches("herald.message.delivered")).toBe(false);
   });
 
-  test("retry an account deletion for hours, so an omni-api restart does not lose it", () => {
+  test("leave the deletion's retry policy to the boot seed", () => {
     const deleted = subs.find(
       (s) => s.name === "omni-api-consent-account-deleted",
     );
 
-    // vortex-worker allows at most 10 attempts, so 9 retries is the most a
-    // subscription can get
-    expect(ERASURE_RETRY_POLICY.maxRetries).toBe(9);
-    expect(deleted).toMatchObject(ERASURE_RETRY_POLICY);
+    // seedEventSubscriptions gives every deletion subscription
+    // DELETION_RETRY_POLICY; one set here would lower a longer one at boot
+    expect(deleted).toBeDefined();
+    expect(deleted).not.toHaveProperty("maxRetries");
   });
 
   test("have stable, unique names (idempotent re-seed keys)", () => {

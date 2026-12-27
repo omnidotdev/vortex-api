@@ -46,6 +46,7 @@ describe("retired event subscriptions", () => {
       query: {
         eventSubscriptionTable: { findFirst: async () => ({ id: "x" }) },
       },
+      select: () => ({ from: () => ({ where: async () => [] }) }),
       update: () => ({ set: () => ({ where: async () => undefined }) }),
       insert: () => ({ values: async () => undefined }),
       delete: (table: unknown) => {

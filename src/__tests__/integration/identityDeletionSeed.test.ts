@@ -24,7 +24,10 @@ import { Pool } from "pg";
 
 import * as schema from "lib/db/schema";
 import seedEventSubscriptions, {
+  DELETION_RETRY_POLICY,
+  ERASURE_RETRY_POLICY,
   identityDeletionReceivers,
+  raiseDeletionRetryPolicy,
 } from "lib/db/seeds/eventSubscriptions.seed";
 import { openTargetUrl, targetColumns } from "lib/subscriptions/targetUrl";
 
@@ -136,7 +139,7 @@ describe.skipIf(!databaseAvailable)("identity deletion boot seed", () => {
     }
   });
 
-  test("existing rows are left exactly as they are, on every boot", async () => {
+  test("existing rows keep everything but their retry policy, on every boot", async () => {
     await db.insert(eventSubscriptionTable).values(
       NAMES.map((name) => ({
         ...handRegistered(name),
@@ -150,7 +153,9 @@ describe.skipIf(!databaseAvailable)("identity deletion boot seed", () => {
     await seedEventSubscriptions(db, PLATFORM, RECEIVERS);
     await seedEventSubscriptions(db, PLATFORM, RECEIVERS);
 
-    expect(await deletionRows()).toEqual(before);
+    expect(await deletionRows()).toEqual(
+      before.map((row) => ({ ...row, ...DELETION_RETRY_POLICY })),
+    );
   });
 
   test("only the missing rows are created", async () => {
@@ -166,7 +171,7 @@ describe.skipIf(!databaseAvailable)("identity deletion boot seed", () => {
 
     const rows = await deletionRows();
     expect(rows.map((row) => row.name)).toEqual(NAMES);
-    expect(rows[0]).toEqual(existing);
+    expect(rows[0]).toEqual({ ...existing!, ...DELETION_RETRY_POLICY });
   });
 
   test("another organization's row of the same name is neither used nor changed", async () => {
@@ -193,7 +198,45 @@ describe.skipIf(!databaseAvailable)("identity deletion boot seed", () => {
       RECEIVERS.map((receiver) => ({ ...receiver, secret: undefined })),
     );
 
-    expect(await deletionRows()).toEqual(before);
+    expect(await deletionRows()).toEqual(
+      before.map((row) => ({ ...row, ...DELETION_RETRY_POLICY })),
+    );
+  });
+
+  test("a deletion subscription is raised to the deletion retry policy, never lowered", async () => {
+    const policies = {
+      "default-user-deleted": {},
+      "erasure-user-deleted": ERASURE_RETRY_POLICY,
+      // retries for longer than the policy: hourly from the start
+      "longer-org-deleted": {
+        maxRetries: 29,
+        initialBackoffMs: 3_600_000,
+        backoffMultiplier: 1,
+      },
+    };
+    await db.insert(eventSubscriptionTable).values([
+      ...Object.entries(policies).map(([name, policy]) => ({
+        ...handRegistered(name),
+        ...policy,
+      })),
+      // the same products' other events keep theirs
+      {
+        ...handRegistered("other-event"),
+        typePattern: "gatekeeper.member.removed",
+      },
+    ]);
+    const before = await rowsOf(PLATFORM);
+
+    expect(await raiseDeletionRetryPolicy(db, PLATFORM)).toBe(2);
+    expect(await raiseDeletionRetryPolicy(db, PLATFORM)).toBe(0);
+
+    expect(await rowsOf(PLATFORM)).toEqual(
+      before.map((row) =>
+        ["default-user-deleted", "erasure-user-deleted"].includes(row.name)
+          ? { ...row, ...DELETION_RETRY_POLICY }
+          : row,
+      ),
+    );
   });
 });
 
