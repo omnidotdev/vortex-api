@@ -6,6 +6,8 @@ import {
   ARBOR_API_URL,
   ARBOR_BILLING_WEBHOOK_SECRET,
   ARBOR_IDP_WEBHOOK_SECRET,
+  ASPEN_API_URL,
+  ASPEN_IDP_WEBHOOK_SECRET,
   AURA_API_URL,
   AURA_IDP_WEBHOOK_SECRET,
   BACKFEED_API_URL,
@@ -33,6 +35,8 @@ import {
   CRYSTAL_IDP_WEBHOOK_SECRET,
   EYRIE_API_URL,
   EYRIE_IDP_WEBHOOK_SECRET,
+  FACET_API_URL,
+  FACET_IDP_WEBHOOK_SECRET,
   FIREFLY_API_URL,
   FIREFLY_IDP_WEBHOOK_SECRET,
   FRACTAL_API_URL,
@@ -54,6 +58,8 @@ import {
   IDP_WEBHOOK_SECRET,
   KEYSTONE_API_URL,
   KEYSTONE_IDP_WEBHOOK_SECRET,
+  LAUNCHPAD_API_URL,
+  LAUNCHPAD_IDP_WEBHOOK_SECRET,
   LYRA_API_URL,
   LYRA_IDP_WEBHOOK_SECRET,
   MANIFOLD_API_URL,
@@ -74,6 +80,8 @@ import {
   NANO_API_URL,
   NANO_IDP_WEBHOOK_SECRET,
   OMNI_API_URL,
+  PRISM_API_URL,
+  PRISM_IDP_WEBHOOK_SECRET,
   RESONANCE_API_URL,
   RESONANCE_IDP_WEBHOOK_SECRET,
   RUNA_API_URL,
@@ -1769,7 +1777,8 @@ export const beaconSubscriptions = ({
  * (Resonance, Grove, Mastic, Nano) still receives
  * `gatekeeper.organization.deleted`, which it acknowledges (Grove, Mastic and
  * Nano drop their cached workspace lookup), so its receiver is ready if it
- * ever keeps workspace data. `secret` must
+ * ever keeps workspace data. Aspen and Facet acknowledge it too, though Aspen
+ * does keep a workspace's projects and does not delete them yet. `secret` must
  * equal the product's own identity webhook secret (`receiverSecret`); a
  * product whose URL or secret is unset is left out
  */
@@ -1950,6 +1959,43 @@ export const workspaceDeletionReceivers = () => [
       "delete everything in the workspace (posts, media, automations, and connections with their stored platform credentials) and keep its row as a tombstone",
     accountPurpose:
       "delete the account's user, and keep the posts, media, and automations it made in their workspace without an author",
+  },
+  {
+    product: "aspen",
+    apiUrl: ASPEN_API_URL,
+    secret: ASPEN_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "acknowledge it, since Aspen does not delete a workspace's projects yet",
+    accountPurpose:
+      "delete the account's user, posts, and personal projects, and keep the workspace projects it made without an author",
+  },
+  {
+    product: "prism",
+    apiUrl: PRISM_API_URL,
+    secret: PRISM_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "delete the workspace's products with their events, its usage, and its retention floor",
+    accountPurpose: "delete the account's user",
+  },
+  {
+    product: "launchpad",
+    apiUrl: LAUNCHPAD_API_URL,
+    secret: LAUNCHPAD_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "delete the workspace's listings with their releases, stats, and reports",
+    accountPurpose: "delete the account's user",
+  },
+  {
+    product: "facet",
+    apiUrl: FACET_API_URL,
+    secret: FACET_IDP_WEBHOOK_SECRET,
+    receiverSecret: "AUTH_WEBHOOK_SECRET",
+    purpose:
+      "acknowledge it, since only billing rows are kept for the workspace",
+    accountPurpose: "delete the account's user, posts, and generation jobs",
   },
 ];
 

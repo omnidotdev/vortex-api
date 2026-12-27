@@ -782,6 +782,9 @@ describe("workspace-deletion subscriptions", () => {
     ([product]) => product,
   );
 
+  /** Four more with account data, each verifying its AUTH_WEBHOOK_SECRET */
+  const ASPEN_PRISM_LAUNCHPAD_FACET = ["aspen", "prism", "launchpad", "facet"];
+
   const receiver = (product: string, apiUrl?: string, secret?: string) => ({
     product,
     apiUrl,
@@ -904,7 +907,7 @@ describe("workspace-deletion subscriptions", () => {
     }
   });
 
-  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, Chronicle so the account is cleared from its audit events, and eleven more products so the account's data is deleted", () => {
+  test("Crystal and Halo get account deletions so their subscriptions are canceled, Signet and Halcyon so their API keys are revoked, Mantle so the account leaves Omni's partner program, Chronicle so the account is cleared from its audit events, and fifteen more products so the account's data is deleted", () => {
     expect(
       workspaceDeletionReceivers()
         .filter((r) => "accountPurpose" in r)
@@ -918,6 +921,7 @@ describe("workspace-deletion subscriptions", () => {
       "chronicle",
       ...ACCOUNT_DATA_PRODUCTS,
       ...NANO_MANIFOLD_CHANNEL_PRODUCTS,
+      ...ASPEN_PRISM_LAUNCHPAD_FACET,
     ]);
   });
 
@@ -984,6 +988,7 @@ describe("workspace-deletion subscriptions", () => {
       "chronicle",
       ...ACCOUNT_DATA_PRODUCTS,
       ...NANO_MANIFOLD_CHANNEL_PRODUCTS,
+      ...ASPEN_PRISM_LAUNCHPAD_FACET,
     ]);
   });
 
@@ -1266,6 +1271,70 @@ describe("workspace-deletion subscriptions", () => {
       "MANIFOLD_API_URL / MANIFOLD_IDP_WEBHOOK_SECRET not set, manifold workspace-deletion delivery disabled",
       "CHANNEL_API_URL / CHANNEL_IDP_WEBHOOK_SECRET not set, channel workspace-deletion delivery disabled",
     ]);
+  });
+
+  test("Aspen, Prism, Launchpad and Facet get workspace and account deletions at their /webhooks/idp, verified with their AUTH_WEBHOOK_SECRET", () => {
+    for (const product of ASPEN_PRISM_LAUNCHPAD_FACET) {
+      const found = workspaceDeletionReceivers().find(
+        (r) => r.product === product,
+      );
+      expect(found).toMatchObject({ receiverSecret: "AUTH_WEBHOOK_SECRET" });
+      expect(found?.purpose).toBeTruthy();
+      expect(found?.accountPurpose).toBeTruthy();
+      expect(found).not.toHaveProperty("memberPurpose");
+
+      const subs = workspaceDeletionSubscriptions(
+        [
+          {
+            ...receiver(product, `https://api.${product}.omni.dev/`, "secret"),
+            purpose: found?.purpose ?? "",
+            accountPurpose: found?.accountPurpose,
+          },
+        ],
+        () => {},
+      );
+
+      expect(subs.map((s) => [s.name, s.typePattern])).toEqual([
+        [
+          `${product}-idp-organization-deleted`,
+          "gatekeeper.organization.deleted",
+        ],
+        [`${product}-idp-user-deleted`, "gatekeeper.user.deleted"],
+      ]);
+      for (const sub of subs)
+        expect(sub).toMatchObject({
+          sourcePattern: "omni.gatekeeper",
+          targetUrl: `https://api.${product}.omni.dev/webhooks/idp`,
+          hmacSecret: "secret",
+          signatureHeader: "x-idp-signature",
+          payloadMode: "envelope",
+          transform: IDP_EVENT_TRANSFORM,
+        });
+    }
+  });
+
+  test("Aspen, Prism, Launchpad and Facet get no subscription until both the URL and the secret are set", () => {
+    for (const product of ASPEN_PRISM_LAUNCHPAD_FACET) {
+      const url = `https://api.${product}.omni.dev`;
+      const name = product.toUpperCase();
+      const warnings: string[] = [];
+      const subs = workspaceDeletionSubscriptions(
+        [
+          receiver(product, url, undefined),
+          receiver(product, undefined, "secret"),
+          // what an unset value in .env.local.template reads as
+          receiver(product, url, ""),
+        ].map((r) => ({ ...r, accountPurpose: "delete the account's data" })),
+        (message) => warnings.push(message),
+      );
+
+      expect(subs).toEqual([]);
+      expect(warnings).toEqual(
+        Array(3).fill(
+          `${name}_API_URL / ${name}_IDP_WEBHOOK_SECRET not set, ${product} workspace-deletion delivery disabled`,
+        ),
+      );
+    }
   });
 });
 
