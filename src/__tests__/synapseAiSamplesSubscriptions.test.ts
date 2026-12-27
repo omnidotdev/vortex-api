@@ -53,8 +53,8 @@ describe("Synapse AI sample erasure subscriptions", () => {
     ).toBe(false);
   });
 
-  test("retry for hours, so a gateway restart does not lose an erasure", () => {
-    const subscriptions = synapseAiSamplesSubscriptions({
+  test("retry a withdrawal for hours, so a gateway restart does not lose an erasure", () => {
+    const [consent, deleted] = synapseAiSamplesSubscriptions({
       gatewayUrl,
       secret: "s",
     });
@@ -65,8 +65,9 @@ describe("Synapse AI sample erasure subscriptions", () => {
     expect(ERASURE_RETRY_POLICY.initialBackoffMs).toBeGreaterThanOrEqual(
       60_000,
     );
-    for (const subscription of subscriptions)
-      expect(subscription).toMatchObject(ERASURE_RETRY_POLICY);
+    expect(consent).toMatchObject(ERASURE_RETRY_POLICY);
+    // the boot seed gives every deletion subscription DELETION_RETRY_POLICY
+    expect(deleted).not.toHaveProperty("maxRetries");
   });
 
   test("the seed writes the retry policy when updating or creating", async () => {

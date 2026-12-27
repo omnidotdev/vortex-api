@@ -96,10 +96,11 @@ import { eventSubscriptionTable } from "lib/db/schema";
 import { targetColumns } from "lib/subscriptions/targetUrl";
 
 /**
- * Retry policy for deliveries that erase personal data (AI training samples, a
- * deleted account's consents). The column default, 5 retries from 1 second, is
- * spent in about 30 seconds, so a receiver restart would drop the erasure for
- * good. vortex-worker caps a delivery at 10 attempts and one backoff at 1 hour,
+ * Retry policy for a delivery that erases personal data when a person withdraws
+ * a consent (AI training samples). The column default, 5 retries from 1 second,
+ * is spent in about 30 seconds, so a receiver restart would drop the erasure
+ * for good. Account and workspace deletions use {@link DELETION_RETRY_POLICY}.
+ * vortex-worker caps a delivery at 10 attempts and one backoff at 1 hour,
  * so 9 retries from 5 minutes keep trying for about 6 hours. A delivery that
  * still fails is dead-lettered (status `dlq`), which the worker logs at error
  * and reports to Sentry (one issue per subscription), and can be redelivered
@@ -108,6 +109,27 @@ export const ERASURE_RETRY_POLICY = {
   maxRetries: 9,
   initialBackoffMs: 5 * 60 * 1000,
   backoffMultiplier: 2,
+} as const;
+
+/** The deletions every product acts on, whose loss leaves data behind */
+export const DELETION_EVENT_TYPES = [
+  "gatekeeper.user.deleted",
+  "gatekeeper.organization.deleted",
+] as const;
+
+/**
+ * Retry policy for every account and workspace deletion subscription, applied
+ * by {@link raiseDeletionRetryPolicy}. A subscription has one backoff curve, so
+ * a steep one does both jobs: retries after about 5 seconds, 30 seconds, 3
+ * minutes and 18 minutes clear a restart quickly, then vortex-worker's 1 hour
+ * ceiling on a backoff makes the other 24 hourly, for 19 to 24 hours in all
+ * (jitter only shortens an hourly wait). vortex-worker allows a deletion 30
+ * attempts and any other event 10
+ */
+export const DELETION_RETRY_POLICY = {
+  maxRetries: 28,
+  initialBackoffMs: 5_000,
+  backoffMultiplier: 6,
 } as const;
 
 /**
@@ -299,8 +321,8 @@ const heraldVerificationSubscription = () => ({
  * /webhooks/ai-samples, signed with AI_SAMPLES_WEBHOOK_SECRET, which must equal
  * the gateway's. Envelope mode so it reads the CloudEvents type and data
  * directly. Replaces facet-platform-consent: Facet keeps no samples of its own.
- * Both retry for hours (`ERASURE_RETRY_POLICY`), so a gateway restart does not
- * lose an erasure
+ * Both retry for hours (`ERASURE_RETRY_POLICY`, and `DELETION_RETRY_POLICY` for
+ * the deletion), so a gateway restart does not lose an erasure
  */
 export const synapseAiSamplesSubscriptions = ({
   gatewayUrl,
@@ -335,7 +357,6 @@ export const synapseAiSamplesSubscriptions = ({
       signatureHeader: "x-vortex-signature",
       payloadMode: "envelope",
       transform: null,
-      ...ERASURE_RETRY_POLICY,
     },
   ];
 };
@@ -372,7 +393,7 @@ const heraldMarketingConsentSubscription = () => ({
  *   account (source `account_deletion`), and each withdrawal omni-api
  *   announces makes the products erase what they kept under it (the Synapse
  *   gateway, which also erases on the deletion itself, its AI training samples).
- *   It retries for hours (`ERASURE_RETRY_POLICY`), so an omni-api restart does
+ *   It retries for hours (`DELETION_RETRY_POLICY`), so an omni-api restart does
  *   not lose the withdrawal
  * - `herald.contact.unsubscribed` carries an email unsubscribe; omni-api
  *   records an `email_unsubscribe` withdrawal only for the Omni marketing
@@ -416,7 +437,6 @@ export const consentSourcesSubscriptions = ({
       signatureHeader: "x-vortex-signature",
       payloadMode: "envelope",
       transform: null,
-      ...ERASURE_RETRY_POLICY,
     },
     {
       name: "omni-api-consent-email-unsubscribe",
@@ -2677,7 +2697,8 @@ export const upsertSeededSubscription = async (
 /**
  * Create a subscription for an organization only when it has no row of that
  * name. Unlike {@link upsertSeededSubscription}, an existing row is left
- * exactly as it is (target, secret, transform and whether it is enabled), so a
+ * exactly as it is (target, secret, transform and whether it is enabled; only
+ * {@link raiseDeletionRetryPolicy} may raise its retry policy), so a
  * live hand-registered row keeps delivering unchanged and one an operator
  * turned off stays off. It also means a rotated secret or a new URL does not
  * reach an existing row from here
@@ -2706,6 +2727,81 @@ export const createMissingSubscription = async (
     .returning({ id: eventSubscriptionTable.id });
 
   return created.length > 0;
+};
+
+/** vortex-worker's limits on a deletion (its subscription-delivery engine) */
+const WORKER_MAX_DELETION_RETRIES = 29;
+const WORKER_MIN_BACKOFF_MS = 1_000;
+const WORKER_MAX_BACKOFF_MS = 60 * 60 * 1000;
+
+/**
+ * How long vortex-worker keeps retrying a deletion under a policy, before
+ * jitter: the sum of its backoffs, within the worker's limits
+ */
+export const deletionRetryWindowMs = ({
+  maxRetries,
+  initialBackoffMs,
+  backoffMultiplier,
+}: RetryPolicy): number => {
+  let window = 0;
+  let backoff = Math.max(initialBackoffMs, WORKER_MIN_BACKOFF_MS);
+  for (let i = 0; i < Math.min(maxRetries, WORKER_MAX_DELETION_RETRIES); i++) {
+    window += Math.min(backoff, WORKER_MAX_BACKOFF_MS);
+    backoff *= Math.max(backoffMultiplier, 1);
+  }
+  return window;
+};
+
+/**
+ * Give every account and workspace deletion subscription of an organization
+ * {@link DELETION_RETRY_POLICY}, however its row was created, unless its own
+ * policy already retries for at least as long. Only the three retry columns are
+ * written, and only while they still hold the values read, so a change landing
+ * meanwhile is kept. Deliveries already waiting follow the new policy from
+ * their next attempt
+ * @returns How many rows were raised
+ */
+export const raiseDeletionRetryPolicy = async (
+  // biome-ignore lint/suspicious/noExplicitAny: shared db client type, matches sibling seeds
+  db: any,
+  organizationId: string,
+): Promise<number> => {
+  const rows: (RetryPolicy & { id: string })[] = await db
+    .select({
+      id: eventSubscriptionTable.id,
+      maxRetries: eventSubscriptionTable.maxRetries,
+      initialBackoffMs: eventSubscriptionTable.initialBackoffMs,
+      backoffMultiplier: eventSubscriptionTable.backoffMultiplier,
+    })
+    .from(eventSubscriptionTable)
+    .where(
+      and(
+        eq(eventSubscriptionTable.organizationId, organizationId),
+        inArray(eventSubscriptionTable.typePattern, [...DELETION_EVENT_TYPES]),
+      ),
+    );
+
+  const target = deletionRetryWindowMs(DELETION_RETRY_POLICY);
+  let raised = 0;
+
+  for (const row of rows) {
+    if (deletionRetryWindowMs(row) >= target) continue;
+    const updated = await db
+      .update(eventSubscriptionTable)
+      .set({ ...DELETION_RETRY_POLICY })
+      .where(
+        and(
+          eq(eventSubscriptionTable.id, row.id),
+          eq(eventSubscriptionTable.maxRetries, row.maxRetries),
+          eq(eventSubscriptionTable.initialBackoffMs, row.initialBackoffMs),
+          eq(eventSubscriptionTable.backoffMultiplier, row.backoffMultiplier),
+        ),
+      )
+      .returning({ id: eventSubscriptionTable.id });
+    raised += updated.length;
+  }
+
+  return raised;
 };
 
 /**
@@ -2761,9 +2857,12 @@ async function seedEventSubscriptions(
     )
     .returning({ name: eventSubscriptionTable.name });
 
+  // Last, so it covers the rows created above
+  const raised = await raiseDeletionRetryPolicy(db, organizationId);
+
   // biome-ignore lint/suspicious/noConsole: Seed script logging
   console.log(
-    `Seeded ${seeded} event subscriptions${retired.length > 0 ? `, retired ${retired.map((r: { name: string }) => r.name).join(", ")}` : ""}`,
+    `Seeded ${seeded} event subscriptions${retired.length > 0 ? `, retired ${retired.map((r: { name: string }) => r.name).join(", ")}` : ""}${raised > 0 ? `, raised the retry policy of ${raised} deletion subscriptions` : ""}`,
   );
 }
 

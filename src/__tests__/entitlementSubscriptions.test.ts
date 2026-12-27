@@ -70,6 +70,8 @@ const fakeDb = (rows: Row[]) => {
           },
         },
       },
+      // no deletion subscriptions, so the seed has no retry policy to raise
+      select: () => ({ from: () => ({ where: async () => [] }) }),
       update: () => ({
         set: (values: Record<string, unknown>) => ({
           where: async (where: SQL) => {
