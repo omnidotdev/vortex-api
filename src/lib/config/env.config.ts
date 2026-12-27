@@ -181,6 +181,12 @@ const BEACON_GATEWAY_URL = process.env.BEACON_GATEWAY_URL;
 const BEACON_API_URL = process.env.BEACON_API_URL;
 const BEACON_IDP_WEBHOOK_SECRET = process.env.BEACON_IDP_WEBHOOK_SECRET;
 const EYRIE_IDP_WEBHOOK_SECRET = process.env.EYRIE_IDP_WEBHOOK_SECRET;
+// Moment account deletion: Vortex delivers gatekeeper.user.deleted to
+// moment-api's /webhooks/idp, which deletes the account's Moment data. The
+// secret must equal moment-api's AUTH_WEBHOOK_SECRET; seeded only when both are
+// set
+const MOMENT_API_URL = process.env.MOMENT_API_URL;
+const MOMENT_IDP_WEBHOOK_SECRET = process.env.MOMENT_IDP_WEBHOOK_SECRET;
 // Workspace teardown in more products: Vortex delivers
 // gatekeeper.organization.deleted to each product's /webhooks/idp, which
 // deletes what it keeps for the workspace. Each secret must equal the
@@ -633,6 +639,9 @@ export {
   // Account and workspace deletions to Mastic
   MASTIC_API_URL,
   MASTIC_IDP_WEBHOOK_SECRET,
+  // Moment account-deletion delivery
+  MOMENT_API_URL,
+  MOMENT_IDP_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
   // Mantle ledger events to MyFi

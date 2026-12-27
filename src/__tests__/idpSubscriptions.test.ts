@@ -20,6 +20,7 @@ import {
   identityDeletionSubscriptions,
   keystoneHaloSubscriptions,
   keystoneSubscriptions,
+  momentSubscriptions,
   runaSubscriptions,
   vortexSubscriptions,
   workspaceDeletionReceivers,
@@ -198,6 +199,28 @@ describe("Keystone and Fractal identity subscriptions", () => {
       typePattern: "gatekeeper.user.deleted",
       targetUrl: "https://api.eyrie.omni.dev/webhooks/idp",
       hmacSecret: "e-secret",
+      signatureHeader: "x-idp-signature",
+      payloadMode: "envelope",
+      transform: IDP_EVENT_TRANSFORM,
+    });
+    expect(
+      matchGlobPattern(subs[0]?.typePattern ?? "", "gatekeeper.user.created"),
+    ).toBe(false);
+  });
+
+  test("Moment gets account deletions only", () => {
+    const subs = momentSubscriptions({
+      apiUrl: "https://api.moment.omni.dev/",
+      secret: "m-secret",
+    });
+
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).toMatchObject({
+      name: "moment-idp-user-deleted",
+      sourcePattern: "omni.gatekeeper",
+      typePattern: "gatekeeper.user.deleted",
+      targetUrl: "https://api.moment.omni.dev/webhooks/idp",
+      hmacSecret: "m-secret",
       signatureHeader: "x-idp-signature",
       payloadMode: "envelope",
       transform: IDP_EVENT_TRANSFORM,

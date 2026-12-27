@@ -75,6 +75,8 @@ import {
   MARKETING_CONSENT_WEBHOOK_SECRET,
   MASTIC_API_URL,
   MASTIC_IDP_WEBHOOK_SECRET,
+  MOMENT_API_URL,
+  MOMENT_IDP_WEBHOOK_SECRET,
   MYFI_API_URL,
   MYFI_IDP_WEBHOOK_SECRET,
   MYFI_MANTLE_WEBHOOK_SECRET,
@@ -1756,6 +1758,31 @@ export const eyrieSubscriptions = ({
   });
 
 /**
+ * Moment: a deleted account's profile, posts, comments, memories, and unused
+ * uploads are deleted, with the tribes nobody else is in. Moment keeps nothing
+ * per workspace, so it gets account deletions only. The secret is moment-api's
+ * AUTH_WEBHOOK_SECRET
+ */
+export const momentSubscriptions = ({
+  apiUrl,
+  secret,
+}: {
+  apiUrl: string;
+  secret: string;
+}) =>
+  idpSubscriptions({
+    product: "moment",
+    apiUrl: apiUrl.replace(/\/+$/, ""),
+    secret,
+    events: [
+      {
+        type: "gatekeeper.user.deleted",
+        purpose: "delete the account's profile, posts, memories, and uploads",
+      },
+    ],
+  });
+
+/**
  * Beacon: a deleted account's chat history, memories, and settings are deleted
  * by the gateway, whose webhooks live under `/api`, and the memories and
  * settings beacon-api keeps for it (synced memories) by beacon-api when
@@ -2634,6 +2661,19 @@ const buildSubscriptions = () => {
   } else {
     console.warn(
       "EYRIE_API_URL / EYRIE_IDP_WEBHOOK_SECRET not set, Eyrie account-deletion delivery disabled",
+    );
+  }
+
+  if (MOMENT_API_URL && MOMENT_IDP_WEBHOOK_SECRET) {
+    subscriptions.push(
+      ...momentSubscriptions({
+        apiUrl: MOMENT_API_URL,
+        secret: MOMENT_IDP_WEBHOOK_SECRET,
+      }),
+    );
+  } else {
+    console.warn(
+      "MOMENT_API_URL / MOMENT_IDP_WEBHOOK_SECRET not set, Moment account-deletion delivery disabled",
     );
   }
 
