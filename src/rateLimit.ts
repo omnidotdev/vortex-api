@@ -1,5 +1,4 @@
 import { clientIpKey } from "@omnidotdev/providers";
-import { rateLimit } from "elysia-rate-limit";
 
 import isServiceKeyRequest from "lib/auth/isServiceKeyRequest";
 import {
@@ -7,6 +6,7 @@ import {
   INTERNAL_API_SECRET,
   INTERNAL_API_SECRET_PREVIOUS,
 } from "lib/config/env.config";
+import { refundingRateLimit } from "lib/rateLimit/refundingRateLimit";
 import { isSuppressionLookupRequest } from "routes/emailSuppressions";
 
 import type { Options } from "elysia-rate-limit";
@@ -59,8 +59,10 @@ const isRateLimitExempt = (req: Request): boolean => {
  * (see isRateLimitExempt)
  * @param overrides - Option overrides, for tests
  */
-export const createRateLimit = (overrides: Partial<Options> = {}) =>
-  rateLimit({
+export const createRateLimit = (
+  overrides: Partial<Pick<Options, "duration" | "max">> = {},
+) =>
+  refundingRateLimit({
     max: 100,
     duration: 60_000,
     // The client address the ingress recorded: only the entry it appended to

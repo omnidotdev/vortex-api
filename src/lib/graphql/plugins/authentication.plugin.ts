@@ -1,5 +1,7 @@
 import { useGenericAuth } from "@envelop/generic-auth";
 import { AuthenticationError } from "@omnidotdev/providers";
+import { upsertActiveUser } from "@omnidotdev/providers/deleted-identity";
+import { eq } from "drizzle-orm";
 import {
   GraphQLError,
   Kind,
@@ -22,6 +24,7 @@ import {
 } from "lib/config/env.config";
 import { userOrganizationTable, userTable } from "lib/db/schema";
 import logger from "lib/logger";
+import describeError from "lib/logging/describeError";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { DocumentNode, OperationDefinitionNode } from "graphql";
@@ -42,7 +45,8 @@ export const createResolveUser =
       // Self-host single-owner mode: there is no external Gatekeeper to validate
       // a token against, so resolve every request to the fixed owner. Ensure the
       // owner row and its membership exist (workflow `createdBy` and org scoping
-      // FK to them) and pin RLS to the self-host organization
+      // FK to them) and pin RLS to the self-host organization. The owner is a
+      // fixed id, never a Gatekeeper account, so it has no deletion to check
       if (isSelfHost) {
         await ctx.db
           .insert(userTable)
@@ -118,18 +122,39 @@ export const createResolveUser =
 
       const { identityProviderId, ...rest } = insertedUser;
 
-      // Within the 30s userinfo cache a deleted account can be recreated here; Gatekeeper's user.deleted redelivery removes it
-      const [user] = await ctx.db
-        .insert(userTable)
-        .values(insertedUser)
-        .onConflictDoUpdate({
-          target: userTable.identityProviderId,
-          set: {
-            ...rest,
-            updatedAt: new Date().toISOString(),
-          },
-        })
+      // An existing user is refreshed with no identity lock: `user.deleted`
+      // records the account and deletes its user in one transaction, so a user
+      // found here belongs to an account not yet deleted. Every path that
+      // creates a user row must go through `upsertActiveUser`, or this lookup
+      // would let a deleted account back in
+      const [existing] = await ctx.db
+        .update(userTable)
+        .set({ ...rest, updatedAt: new Date().toISOString() })
+        .where(eq(userTable.identityProviderId, identityProviderId))
         .returning();
+
+      // A missing user is created under the identity lock shared with
+      // `user.deleted`, and refused (null) once the account was deleted, since
+      // its token can outlive the deletion
+      const user =
+        existing ??
+        (await upsertActiveUser(ctx.db, identityProviderId, async (tx) => {
+          const [upserted] = await tx
+            .insert(userTable)
+            .values(insertedUser)
+            .onConflictDoUpdate({
+              target: userTable.identityProviderId,
+              set: { ...rest, updatedAt: new Date().toISOString() },
+            })
+            .returning();
+
+          return upserted;
+        }));
+
+      if (!user) {
+        logger.warn("Sign-in refused: the account was deleted");
+        return null;
+      }
 
       // Workspaces from the live claims, written back to Vortex's copy, or
       // without them only the copy's recently confirmed rows
@@ -156,7 +181,7 @@ export const createResolveUser =
         });
       } else {
         logger.error("Unexpected authentication error", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
       }
 

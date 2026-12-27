@@ -11,7 +11,8 @@
  * changed, for every product reading the shared store.
  *
  * A deleted account (`user.deleted`) loses everything Vortex keeps for it
- * (see `MembershipStore.deleteAccountData`)
+ * (see `MembershipStore.deleteAccountData`), and is recorded so a token still
+ * valid afterwards cannot create it again
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -256,22 +257,28 @@ export const createIdpWebhook = (options: IdpWebhookOptions = {}) => {
           return { error: `Invalid ${invalidId}` };
         }
 
-        await publishEventBestEffort({
-          type: "idp.event",
-          source: "idp",
-          // A deleted workspace's id would bring its event log and topic back
-          organizationId:
-            "organizationId" in body &&
-            body.eventType !== "organization.deleted"
-              ? body.organizationId
-              : "system",
-          subject: body.eventType,
-          data: body as unknown as Record<string, unknown>,
-        });
+        const persist = () =>
+          publishEventBestEffort({
+            type: "idp.event",
+            source: "idp",
+            // A deleted workspace's id would bring its event log and topic back
+            organizationId:
+              "organizationId" in body &&
+              body.eventType !== "organization.deleted"
+                ? body.organizationId
+                : "system",
+            subject: body.eventType,
+            data: body as unknown as Record<string, unknown>,
+          });
+
+        // An account's deletion is recorded before anything else, so a slow
+        // event store cannot leave time for its user to be created again
+        if (body.eventType !== "user.deleted") await persist();
 
         switch (body.eventType) {
           case "user.deleted":
             await handleUserDeleted(body, deps);
+            await persist();
             break;
           case "organization.created":
             // Gatekeeper grants the creator; Vortex keeps nothing for a new
@@ -360,13 +367,12 @@ export async function handleUserDeleted(
       deleted
         ? "Deleted the account's Vortex data"
         : "No Vortex data kept for the deleted account",
-      { idpUserId },
     );
   } catch (err) {
-    logger.error("Failed to delete the account's Vortex data", {
-      idpUserId,
-      ...errorFields(err),
-    });
+    logger.error(
+      "Failed to delete the account's Vortex data",
+      errorFields(err),
+    );
     throw err;
   }
 }

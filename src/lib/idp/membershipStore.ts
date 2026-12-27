@@ -7,6 +7,7 @@
  * Handlers take this as a seam so tests can drive them without a database.
  */
 
+import { recordDeletedIdentity } from "@omnidotdev/providers/deleted-identity";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 
 import { dbPool } from "lib/db/db";
@@ -74,7 +75,9 @@ export interface MembershipStore {
   /** Delete everything vortex keeps for the organization */
   deleteOrganizationData(organizationId: string): Promise<void>;
   /**
-   * Delete what vortex keeps for a deleted account and nothing of any
+   * Record a Gatekeeper account as deleted, whether or not vortex knew it, so
+   * a token still valid afterwards cannot create its user again, and in the
+   * same transaction delete what vortex keeps for the account and nothing of any
    * workspace's: its membership removal records and its user row, whose
    * memberships and per-workflow grants cascade. Workflows, versions, plugins,
    * and grants it made stay with their workspaces, their creator cleared by
@@ -290,77 +293,85 @@ export const createMembershipStore = (db: Db = dbPool): MembershipStore => ({
       await deleteOrganizationRows(tx, organizationId);
     }),
 
-  deleteAccountData: async (idpUserId) => {
-    const user = await db.query.userTable.findFirst({
-      where: eq(userTable.identityProviderId, idpUserId),
-      columns: { id: true },
-    });
-    if (!user) return false;
+  deleteAccountData: (idpUserId) =>
+    db.transaction(
+      async (tx) => {
+        // First, since it takes the account's identity lock: before any row lock,
+        // and before the user is read, so a sign-in creating the user either
+        // commits before that read or waits and is refused
+        await recordDeletedIdentity(tx, idpUserId);
 
-    return db.transaction(async (tx) => {
-      // Every workspace whose rows the user delete cascades into: those the
-      // account is a member of, and those holding workflows, versions,
-      // grants, or plugins it made
-      const touched = await tx
-        .select({ organizationId: userOrganizationTable.organizationId })
-        .from(userOrganizationTable)
-        .where(eq(userOrganizationTable.userId, user.id))
-        .union(
-          tx
-            .select({ organizationId: workflowTable.organizationId })
-            .from(workflowTable)
-            .where(eq(workflowTable.createdBy, user.id)),
-        )
-        .union(
-          tx
-            .select({ organizationId: workflowTable.organizationId })
-            .from(workflowTable)
-            .innerJoin(
-              workflowVersionTable,
-              eq(workflowVersionTable.workflowId, workflowTable.id),
-            )
-            .where(eq(workflowVersionTable.createdBy, user.id)),
-        )
-        .union(
-          tx
-            .select({ organizationId: workflowTable.organizationId })
-            .from(workflowTable)
-            .innerJoin(
-              workflowPermissionTable,
-              eq(workflowPermissionTable.workflowId, workflowTable.id),
-            )
-            .where(
-              or(
-                eq(workflowPermissionTable.userId, user.id),
-                eq(workflowPermissionTable.grantedBy, user.id),
+        const [user] = await tx
+          .select({ id: userTable.id })
+          .from(userTable)
+          .where(eq(userTable.identityProviderId, idpUserId));
+        if (!user) return false;
+
+        // Every workspace whose rows the user delete cascades into: those the
+        // account is a member of, and those holding workflows, versions,
+        // grants, or plugins it made
+        const touched = await tx
+          .select({ organizationId: userOrganizationTable.organizationId })
+          .from(userOrganizationTable)
+          .where(eq(userOrganizationTable.userId, user.id))
+          .union(
+            tx
+              .select({ organizationId: workflowTable.organizationId })
+              .from(workflowTable)
+              .where(eq(workflowTable.createdBy, user.id)),
+          )
+          .union(
+            tx
+              .select({ organizationId: workflowTable.organizationId })
+              .from(workflowTable)
+              .innerJoin(
+                workflowVersionTable,
+                eq(workflowVersionTable.workflowId, workflowTable.id),
+              )
+              .where(eq(workflowVersionTable.createdBy, user.id)),
+          )
+          .union(
+            tx
+              .select({ organizationId: workflowTable.organizationId })
+              .from(workflowTable)
+              .innerJoin(
+                workflowPermissionTable,
+                eq(workflowPermissionTable.workflowId, workflowTable.id),
+              )
+              .where(
+                or(
+                  eq(workflowPermissionTable.userId, user.id),
+                  eq(workflowPermissionTable.grantedBy, user.id),
+                ),
               ),
-            ),
-        )
-        .union(
-          tx
-            .select({ organizationId: pluginTable.organizationId })
-            .from(pluginTable)
-            .where(eq(pluginTable.authorId, user.id)),
+          )
+          .union(
+            tx
+              .select({ organizationId: pluginTable.organizationId })
+              .from(pluginTable)
+              .where(eq(pluginTable.authorId, user.id)),
+          );
+
+        // Same order as organization.deleted (see lockOrganizations)
+        await lockOrganizations(
+          tx,
+          touched.map((row) => row.organizationId).sort(),
         );
 
-      // Same order as organization.deleted (see lockOrganizations)
-      await lockOrganizations(
-        tx,
-        touched.map((row) => row.organizationId).sort(),
-      );
+        // Keyed by the local user id without a foreign key, so nothing cascades
+        await tx
+          .delete(membershipRemovalTable)
+          .where(eq(membershipRemovalTable.userId, user.id));
 
-      // Keyed by the local user id without a foreign key, so nothing cascades
-      await tx
-        .delete(membershipRemovalTable)
-        .where(eq(membershipRemovalTable.userId, user.id));
+        // A concurrent delivery may have deleted it already: then nothing is left
+        const deleted = await tx
+          .delete(userTable)
+          .where(eq(userTable.id, user.id))
+          .returning({ id: userTable.id });
 
-      // A concurrent delivery may have deleted it already: then nothing is left
-      const deleted = await tx
-        .delete(userTable)
-        .where(eq(userTable.id, user.id))
-        .returning({ id: userTable.id });
-
-      return deleted.length > 0;
-    });
-  },
+        return deleted.length > 0;
+      },
+      // The identity lock needs it, whatever the database default
+      { isolationLevel: "read committed" },
+    ),
 });

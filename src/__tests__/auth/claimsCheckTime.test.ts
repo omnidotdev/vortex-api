@@ -84,6 +84,15 @@ const recordingDb = () => {
         },
       }),
     }),
+    update: () => ({
+      set: () => ({
+        where: () => ({
+          returning: async () => [
+            { id: "local-alice", identityProviderId: "idp-alice" },
+          ],
+        }),
+      }),
+    }),
     delete: () => ({ where: async () => {} }),
     // no removal is newer than the claims
     select: () => ({ from: () => ({ where: async () => [] }) }),

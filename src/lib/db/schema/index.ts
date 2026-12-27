@@ -2,6 +2,8 @@
 export * from "./approvalRequest.table";
 // Dead letter events
 export * from "./deadLetterEvent.table";
+// Deleted accounts (refuses to create their users again)
+export * from "./deletedIdentity.table";
 // Email suppression list (global never-email)
 export * from "./emailSuppression.table";
 // Event log (audit and replay)

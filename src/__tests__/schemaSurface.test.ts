@@ -125,7 +125,12 @@ describe("GraphQL schema surface", () => {
   });
 
   test("internal tables are not readable", () => {
-    for (const type of ["WardenSyncQueue", "EmailSuppression", "Outbox"]) {
+    for (const type of [
+      "WardenSyncQueue",
+      "EmailSuppression",
+      "Outbox",
+      "DeletedIdentity",
+    ]) {
       expect(schema.getType(type)).toBeUndefined();
     }
   });

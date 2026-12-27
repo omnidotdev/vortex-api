@@ -107,6 +107,15 @@ const fakeDb = () =>
           }),
       }),
     }),
+    update: () => ({
+      set: () => ({
+        where: () => ({
+          returning: async () => [
+            { id: "local-alice", identityProviderId: "idp-alice" },
+          ],
+        }),
+      }),
+    }),
     delete: () => ({ where: async () => {} }),
     select: () => ({ from: () => ({ where: async () => [] }) }),
   }) as unknown as typeof dbPool;
